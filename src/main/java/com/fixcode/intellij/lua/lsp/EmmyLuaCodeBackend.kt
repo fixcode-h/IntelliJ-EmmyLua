@@ -254,11 +254,28 @@ class EmmyLuaCodeBackend(private val project: Project) : LuaCodeBackend {
                     line = r.start.line,
                     col = r.start.character,
                     severity = x.severity?.value ?: 1,
-                    message = x.message.orEmpty(),
+                    message = messageOf(x),
                     code = x.code?.get()?.toString(),
                     endLine = r.end.line,
                 )
             }
+        }
+    }
+
+    /**
+     * Diagnostic.message 在 lsp4j 0.23 是 String，新版（2026.1 起的 IDE 带的 LSP4IJ）改成 Either<String, MarkupContent>：
+     * 直接调 getMessage() 在另一边会 NoSuchMethodError（verifyPlugin 报的），所以按反射取、两种都认。
+     */
+    private fun messageOf(d: Diagnostic): String {
+        val v = runCatching { d.javaClass.getMethod("getMessage").invoke(d) }.getOrNull()
+        return when (v) {
+            null -> ""
+            is String -> v
+            is org.eclipse.lsp4j.jsonrpc.messages.Either<*, *> -> when (val x = v.get()) {
+                is org.eclipse.lsp4j.MarkupContent -> x.value.orEmpty()
+                else -> x?.toString().orEmpty()
+            }
+            else -> v.toString()
         }
     }
 
