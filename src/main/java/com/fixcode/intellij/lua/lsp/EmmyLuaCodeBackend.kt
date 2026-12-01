@@ -1,5 +1,6 @@
 package com.fixcode.intellij.lua.lsp
 
+import com.fixcode.intellij.lua.debugger.mcp.code.CodeDiagnostic
 import com.fixcode.intellij.lua.debugger.mcp.code.CodeLocation
 import com.fixcode.intellij.lua.debugger.mcp.code.DocSymbol
 import com.fixcode.intellij.lua.debugger.mcp.code.LuaCodeBackend
@@ -26,7 +27,12 @@ import com.redhat.devtools.lsp4ij.LSPIJUtils
 import com.redhat.devtools.lsp4ij.LanguageServerItem
 import com.redhat.devtools.lsp4ij.LanguageServerManager
 import com.redhat.devtools.lsp4ij.ServerStatus
+import org.eclipse.lsp4j.DefinitionParams
+import org.eclipse.lsp4j.Diagnostic
+import org.eclipse.lsp4j.DocumentDiagnosticParams
 import org.eclipse.lsp4j.DocumentSymbol
+import org.eclipse.lsp4j.HoverParams
+import org.eclipse.lsp4j.LocationLink
 import org.eclipse.lsp4j.DocumentSymbolParams
 import org.eclipse.lsp4j.Location
 import org.eclipse.lsp4j.Position
@@ -202,6 +208,59 @@ class EmmyLuaCodeBackend(private val project: Project) : LuaCodeBackend {
                 }
             }
         }
+
+    override fun definition(file: LuaFile, line: Int, col: Int): CompletableFuture<List<CodeLocation>> = withServer { item ->
+        val uri = uriOf(item, file) ?: return@withServer CompletableFuture.completedFuture(emptyList())
+        item.server.textDocumentService.definition(DefinitionParams(TextDocumentIdentifier(uri), Position(line, col))).thenApply { either ->
+            when {
+                either == null -> emptyList()
+                either.isLeft -> either.left.orEmpty().mapNotNull { l: Location? ->
+                    val loc = l ?: return@mapNotNull null
+                    val path = pathOf(loc.uri) ?: return@mapNotNull null
+                    CodeLocation(path, loc.range.start.line, loc.range.start.character)
+                }
+                else -> either.right.orEmpty().mapNotNull { l: LocationLink? ->
+                    val link = l ?: return@mapNotNull null
+                    val path = pathOf(link.targetUri) ?: return@mapNotNull null
+                    val start = (link.targetSelectionRange ?: link.targetRange).start
+                    CodeLocation(path, start.line, start.character)
+                }
+            }
+        }
+    }
+
+    override fun hover(file: LuaFile, line: Int, col: Int): CompletableFuture<String?> = withServer { item ->
+        val uri = uriOf(item, file) ?: return@withServer CompletableFuture.completedFuture(null)
+        item.server.textDocumentService.hover(HoverParams(TextDocumentIdentifier(uri), Position(line, col))).thenApply { hover ->
+            val contents = hover?.contents ?: return@thenApply null
+            val text = if (contents.isRight) {
+                contents.right?.value
+            } else {
+                contents.left.orEmpty().mapNotNull { e -> if (e == null) null else if (e.isLeft) e.left else e.right?.value }.joinToString("\n\n")
+            }
+            text?.takeIf { it.isNotBlank() }
+        }
+    }
+
+    /** 拉取式诊断：emmylua_ls 对没打开的文件也按工作区索引给结果；回「没变」（unchanged）时没有条目可给，当作还没结果。 */
+    override fun diagnostics(file: LuaFile): CompletableFuture<List<CodeDiagnostic>?> = withServer { item ->
+        val uri = uriOf(item, file) ?: return@withServer CompletableFuture.completedFuture(null)
+        item.server.textDocumentService.diagnostic(DocumentDiagnosticParams(TextDocumentIdentifier(uri))).thenApply { report ->
+            if (report == null || !report.isRelatedFullDocumentDiagnosticReport) return@thenApply null
+            report.relatedFullDocumentDiagnosticReport.items.orEmpty().mapNotNull { d: Diagnostic? ->
+                val x = d ?: return@mapNotNull null
+                val r = x.range ?: return@mapNotNull null
+                CodeDiagnostic(
+                    line = r.start.line,
+                    col = r.start.character,
+                    severity = x.severity?.value ?: 1,
+                    message = x.message.orEmpty(),
+                    code = x.code?.get()?.toString(),
+                    endLine = r.end.line,
+                )
+            }
+        }
+    }
 
     @Volatile
     private var server: LanguageServerItem? = null
