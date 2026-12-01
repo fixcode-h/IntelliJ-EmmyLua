@@ -11,7 +11,7 @@ import com.fixcode.intellij.lua.debugger.mcp.tools.LuaDebugTools
 
 /**
  * 把工具、权限、调用记录组装起来。IDE 侧只需提供引擎（[backend]）、确认弹窗（[confirmer]）和日志（[logger]），
- * 再把 [dispatcher] 的工具注册到 IDE 自带的 MCP 服务器。给了 [code]（每个打开的项目一个，焦点项目在前）时
+ * 再把 [dispatcher] 交给插件自己的 MCP 服务（[com.fixcode.intellij.lua.debugger.mcp.protocol.McpServer]）。给了 [code]（每个打开的项目一个，焦点项目在前）时
  * 再加上代码查找工具 `lua_code`。
  */
 class EmmyLuaDebugMcp(
@@ -31,8 +31,17 @@ class EmmyLuaDebugMcp(
 
     companion object {
         /**
-         * 完整用法，`lua_debug_session action=help` 返回。IDE 的 MCP 服务器没有给单个插件的 instructions
-         * 和资源，所以调试循环写进工具说明，更长的放这里。
+         * initialize 回给客户端的 instructions：只说这个服务有什么、先调哪个，细节在各工具说明和 [GUIDE]。
+         * 很多客户端把它整段放进系统提示词，所以写短。
+         */
+        val INSTRUCTIONS = """
+            EmmyLua (the user's IDE) for Lua code: find code with `lua_code` (search / files / outline / references), look at a spot with
+            `lua_analyze` (problems — run it on every Lua file you edited; definition; info = types and docs), debug running Lua with `lua_debug_session` / `lua_debug_breakpoints` /
+            `lua_debug_inspect`. Full usage: `lua_debug_session` action=help.
+        """.trimIndent()
+
+        /**
+         * 完整用法，`lua_debug_session action=help` 返回。调试循环也写进工具说明，更长的放这里。
          */
         val GUIDE = """
             # EmmyLua debug tools for agents
@@ -47,7 +56,7 @@ class EmmyLuaDebugMcp(
             | Need | Tool |
             |---|---|
             | What is being debugged, is anything stopped | `lua_debug_session` action=`status` |
-            | Start debugging a run configuration (the IDE's own `execute_run_configuration` only Runs) | `lua_debug_session` action=`configs`, then `launch` config=<name> (debug=false to Run) |
+            | Start debugging a run configuration | `lua_debug_session` action=`configs`, then `launch` config=<name> (debug=false to Run) |
             | Restart the debugged game / re-attach | `lua_debug_session` action=`restart` |
             | Attach to a local process / Android app | `lua_debug_session` action=`targets`, then `attach` (pid / name, or device + package) |
             | Stop at a line | `lua_debug_breakpoints` action=`add` file + line (+ condition, hit_count) |
@@ -82,7 +91,7 @@ class EmmyLuaDebugMcp(
               `permission_denied`, `eval_forbidden`, `not_supported`, `timeout`, `attach_failed`, `target_not_found`, `indexing`, `cancelled`, `internal_error`.
             - `reload` needs UELink (UEKit) in the UE project and UnLua; no UE editor or game running -> `target_not_found`.
 
-            ## Finding Lua code: `lua_code`
+            ## Finding and checking Lua code: `lua_code`, `lua_analyze`
 
             Not a debug tool: it looks up code through the IDE's emmylua_ls (no session needed, read-only).
 
@@ -92,9 +101,13 @@ class EmmyLuaDebugMcp(
             | Which file is a require path / script name | `lua_code` action=`files` query="UI.MainPanel" / "MainPan" |
             | Structure of a big script before reading it | `lua_code` action=`outline` path="UI.MainPanel" (module, absolute or relative path) |
             | Who uses a symbol | `lua_code` action=`references` query="M:Fire", or file + line + col |
+            | Where does the name at a position go (require, call, field) | `lua_analyze` action=`definition` file + line (+ col; without col the first name on the line) |
+            | Type / signature / doc comment of a symbol | `lua_analyze` action=`info` query="M:Fire", or file + line + col |
+            | Did my edit break anything (syntax, undefined names, wrong types) | `lua_analyze` action=`problems` path=<edited file> (severity=error/warning(default)/all) |
 
             - search covers project scripts by default; scope=all adds libraries (UE declarations, extra libraries, emmylua std).
-            - lua_code waits (up to a minute) for emmylua_ls to start and index before answering; `indexing` means it is still not ready after that, retry later. Files emmylua_ls never indexes (excluded in .emmyrc.json) are skipped and named in `note` when nothing matched. `engine_unavailable`: no project / no server, grep instead.
+            - After editing a Lua file, run `lua_analyze` action=`problems` on it before saying you are done.
+            - lua_code / lua_analyze wait (up to a minute) for emmylua_ls to start and index before answering; `indexing` means it is still not ready after that, retry later. Files emmylua_ls never indexes (excluded in .emmyrc.json) are skipped and named in `note` when nothing matched. `engine_unavailable`: no project / no server, grep instead.
             - Fields assigned outside a table constructor (`M.x = 1`) are not listed by emmylua_ls; grep for those.
         """.trimIndent()
     }

@@ -23,6 +23,7 @@ import com.intellij.ui.dsl.builder.columns
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.ui.dsl.builder.toNullableProperty
 import com.fixcode.intellij.lua.debug.api.LuaMcpService
+import com.fixcode.intellij.lua.debug.mcp.LuaDebugMcpTools
 import com.fixcode.intellij.lua.debug.ui.LuaDebugBundle
 import com.fixcode.intellij.lua.debug.ui.mcp.LuaMcpInstallDialog
 import com.fixcode.intellij.lua.debug.ui.mcp.LuaMcpStatusText
@@ -30,13 +31,16 @@ import com.fixcode.intellij.lua.project.SettingsJump
 
 /**
  * `Settings > Tools > EmmyLua 调试`（设计文档 10.5）：MCP、UE、设备、变量视图、日志。
- * 用 Kotlin UI DSL v2 绑定到 [LuaDebugSettings]。MCP 的开关和端口归 IDE 自带的 MCP 服务器，这里显示状态、给入口，
- * 并显示本项目的安装状态（各 Agent 配置里有没有 IDE 服务器的地址）和「安装/更新…」。
+ * 用 Kotlin UI DSL v2 绑定到 [LuaDebugSettings]。MCP 服务是插件自己的：这里改端口、显示状态，
+ * 并显示本项目的安装状态（各 Agent 配置里有没有它的地址）和「安装/更新…」。
  */
 class LuaDebugConfigurable : BoundConfigurable(LuaDebugBundle.message("settings.title")) {
     private val settings get() = LuaDebugSettings.getInstance()
     private val mcpState = JBLabel()
     private val installState = JBLabel()
+
+    /** 打开设置页时的端口，apply 时比较它判断要不要重起服务。 */
+    private var portAtOpen = settings.mcpPort
 
     override fun createPanel(): DialogPanel = panel {
         row {
@@ -49,11 +53,14 @@ class LuaDebugConfigurable : BoundConfigurable(LuaDebugBundle.message("settings.
             row {
                 cell(mcpState)
             }
-            row {
+            row(LuaDebugBundle.message("settings.mcp.port")) {
+                intTextField(1024..65535)
+                    .bindIntText(settings::mcpPort)
+                    .comment(LuaDebugBundle.message("settings.mcp.port.comment"))
                 button(LuaDebugBundle.message("settings.mcp.open")) {
-                    LuaMcpService.getInstance()?.openServerSettings(ProjectUtil.getActiveProject())
+                    LuaDebugMcpTools.getInstance().restart()
                     refreshMcpState()
-                }.enabled(LuaMcpService.getInstance()?.serverState()?.available == true)
+                }
             }
             row(LuaDebugBundle.message("settings.mcp.installState")) {
                 cell(installState)
@@ -159,6 +166,13 @@ class LuaDebugConfigurable : BoundConfigurable(LuaDebugBundle.message("settings.
             }
         }
         onApply {
+            // 改了端口：在新端口上重起（项目配置里的地址要重新「安装/更新」）
+            // （只比设置前后：默认端口被另一个 IDE 占着、这里顺延在别的端口上是正常的，不因此重起）
+            val tools = LuaDebugMcpTools.getInstance()
+            if (!tools.host.isRunning || settings.mcpPort != portAtOpen) tools.restart()
+            portAtOpen = settings.mcpPort
+            refreshMcpState()
+            refreshInstallState()
             // 变量视图设置推给正在调试的会话（variable-view.md 15.3）
             com.fixcode.intellij.lua.debug.xdebugger.LuaVariableViewSync.applyToAllSessions()
         }

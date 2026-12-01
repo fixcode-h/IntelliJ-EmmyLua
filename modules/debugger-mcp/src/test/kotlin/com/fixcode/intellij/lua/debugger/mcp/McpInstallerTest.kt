@@ -3,7 +3,6 @@ package com.fixcode.intellij.lua.debugger.mcp
 import com.fixcode.intellij.lua.debugger.mcp.install.McpClientKind
 import com.fixcode.intellij.lua.debugger.mcp.install.McpInstaller
 import com.fixcode.intellij.lua.debugger.mcp.install.McpServerEndpoint
-import com.fixcode.intellij.lua.debugger.mcp.install.McpTransport
 import com.fixcode.intellij.lua.debugger.mcp.install.VcsRoot
 import com.fixcode.intellij.lua.debugger.mcp.json.Json
 import com.fixcode.intellij.lua.debugger.mcp.json.Jsonc
@@ -23,10 +22,8 @@ class McpInstallerTest {
     private lateinit var home: Path
     private lateinit var installer: McpInstaller
 
-    /** 2026.1 起：Streamable HTTP，条目名按产品名。 */
-    private val stream = McpServerEndpoint(McpInstaller.url(64342, McpTransport.STREAMABLE_HTTP), McpTransport.STREAMABLE_HTTP, "idea")
-    /** 2025.x：只有 SSE，条目名 jetbrains。 */
-    private val sse = McpServerEndpoint(McpInstaller.url(64342, McpTransport.SSE), McpTransport.SSE)
+    /** 插件自己的 MCP 服务。 */
+    private val ep = McpServerEndpoint("http://127.0.0.1:9330/mcp")
 
     @Before
     fun setUp() {
@@ -46,43 +43,33 @@ class McpInstallerTest {
         (Json.parseObject(read(rel))[container] as Map<*, *>)[name] as Map<*, *>
 
     @Test
-    fun `地址是 IDE MCP 服务器的`() {
-        assertEquals("http://127.0.0.1:64342/stream", McpInstaller.url(64342, McpTransport.STREAMABLE_HTTP))
-        assertEquals("http://127.0.0.1:64342/sse", McpInstaller.url(64342, McpTransport.SSE))
-        assertEquals("jetbrains", sse.serverName)
-        assertTrue(McpInstaller.sameUrl("http://localhost:64342/sse/", sse.url))
-        assertTrue(McpInstaller.samePort("http://localhost:64342/sse", stream.url))
-        assertFalse(McpInstaller.samePort("http://127.0.0.1:9330/mcp", stream.url))
+    fun `地址和条目名`() {
+        assertEquals("emmylua", ep.serverName)
+        assertTrue(McpInstaller.sameUrl("http://localhost:9330/mcp/", ep.url))
+        assertTrue(McpInstaller.isLegacyEntry("emmylua-debug", "http://127.0.0.1:9330/mcp"))
+        assertTrue(McpInstaller.isLegacyEntry("idea", "http://127.0.0.1:64342/stream"))
+        assertTrue(McpInstaller.isLegacyEntry("jetbrains", "http://localhost:64342/sse"))
+        assertFalse("用户自己起名 idea 的别的服务不动", McpInstaller.isLegacyEntry("idea", "http://127.0.0.1:8000/mcp"))
+        assertFalse(McpInstaller.isLegacyEntry("uetovs", "http://127.0.0.1:64342/stream"))
     }
 
     @Test
     fun `新建 mcp-json`() {
-        val r = installer.install(root, stream, listOf(McpClientKind.CLAUDE_CODE)).single()
+        val r = installer.install(root, ep, listOf(McpClientKind.CLAUDE_CODE)).single()
         assertTrue(r.success)
         assertTrue(r.created)
-        val e = entry(".mcp.json", "mcpServers", "idea")
+        val e = entry(".mcp.json", "mcpServers", "emmylua")
         assertEquals("http", e["type"])
-        assertEquals(stream.url, e["url"])
+        assertEquals(ep.url, e["url"])
         assertNull(e["headers"])
         assertTrue(read(".mcp.json").endsWith("\n"))
-        assertTrue(installer.isInstalled(root, stream))
-        // IDE 换成只有 SSE 的版本（或端口变了）：算过期
-        assertFalse(installer.isInstalled(root, stream.copy(url = McpInstaller.url(64343, McpTransport.STREAMABLE_HTTP))))
+        assertTrue(installer.isInstalled(root, ep))
+        // 端口变了：算过期
+        assertFalse(installer.isInstalled(root, ep.copy(url = "http://127.0.0.1:9331/mcp")))
     }
 
     @Test
-    fun `SSE 版本写 type sse`() {
-        installer.install(root, sse, listOf(McpClientKind.CLAUDE_CODE, McpClientKind.VSCODE))
-        assertEquals("sse", entry(".mcp.json", "mcpServers", "jetbrains")["type"])
-        val vs = entry(".vscode/mcp.json", "servers", "jetbrains")
-        assertEquals("sse", vs["type"])
-        assertEquals(sse.url, vs["url"])
-        // 已经写成 SSE、IDE 升级到有 Streamable HTTP 后：过期
-        assertFalse(installer.isInstalled(root, sse.copy(transport = McpTransport.STREAMABLE_HTTP)))
-    }
-
-    @Test
-    fun `合并不覆盖：保留其他服务器、用户字段和缩进；删掉旧版 emmylua-debug`() {
+    fun `合并不覆盖：保留其他服务器、用户字段和缩进；删掉旧版 emmylua-debug 和 IDE 自带服务器那一项`() {
         Files.writeString(root.resolve(".mcp.json"), """
             {
                 "mcpServers": {
@@ -95,43 +82,37 @@ class McpInstallerTest {
                         "url": "http://127.0.0.1:9330/mcp"
                     },
                     "idea": {
-                        "type": "sse",
-                        "url": "http://127.0.0.1:1234/sse",
+                        "type": "http",
+                        "url": "http://127.0.0.1:64342/stream",
+                        "headers": { "IJ_MCP_SERVER_PROJECT_PATH": "/x" }
+                    },
+                    "emmylua": {
+                        "type": "http",
+                        "url": "http://127.0.0.1:1234/mcp",
                         "disabled": false
                     }
                 }
             }
         """.trimIndent() + "\n")
-        val status = installer.status(root, stream).first { it.client == McpClientKind.CLAUDE_CODE }
+        val status = installer.status(root, ep).first { it.client == McpClientKind.CLAUDE_CODE }
         assertTrue(status.installed)
         assertTrue(status.outdated)
         assertTrue(status.legacy)
-        assertFalse(installer.isInstalled(root, stream))
+        assertFalse(installer.isInstalled(root, ep))
 
-        val r = installer.install(root, stream, listOf(McpClientKind.CLAUDE_CODE)).single()
+        val r = installer.install(root, ep, listOf(McpClientKind.CLAUDE_CODE)).single()
         assertTrue(r.message, r.success)
         val text = read(".mcp.json")
         assertTrue("应跟随 4 空格缩进：\n$text", text.contains("\n    \"mcpServers\""))
         val servers = Json.parseObject(text)["mcpServers"] as Map<*, *>
-        assertEquals(listOf("uetovs", "idea"), servers.keys.toList())
-        val e = servers["idea"] as Map<*, *>
-        assertEquals(stream.url, e["url"])
+        assertEquals(listOf("uetovs", "emmylua"), servers.keys.toList())
+        val e = servers["emmylua"] as Map<*, *>
+        assertEquals(ep.url, e["url"])
         assertEquals("http", e["type"])
         assertEquals(false, e["disabled"])
-        assertTrue(installer.isInstalled(root, stream))
+        assertTrue(installer.isInstalled(root, ep))
         // 再装一次不改文件
-        assertTrue(installer.install(root, stream, listOf(McpClientKind.CLAUDE_CODE)).single().unchanged)
-    }
-
-    @Test
-    fun `IDE 改用产品名后，指向同一服务器的 jetbrains 项删掉，别的 IDE 的留着`() {
-        Files.writeString(root.resolve(".mcp.json"), """{"mcpServers":{"jetbrains":{"type":"sse","url":"http://localhost:64342/sse"}}}""")
-        installer.install(root, stream, listOf(McpClientKind.CLAUDE_CODE))
-        assertEquals(listOf("idea"), (Json.parseObject(read(".mcp.json"))["mcpServers"] as Map<*, *>).keys.toList())
-
-        Files.writeString(root.resolve(".mcp.json"), """{"mcpServers":{"jetbrains":{"type":"sse","url":"http://localhost:64400/sse"}}}""")
-        installer.install(root, stream, listOf(McpClientKind.CLAUDE_CODE))
-        assertEquals(listOf("jetbrains", "idea"), (Json.parseObject(read(".mcp.json"))["mcpServers"] as Map<*, *>).keys.toList())
+        assertTrue(installer.install(root, ep, listOf(McpClientKind.CLAUDE_CODE)).single().unchanged)
     }
 
     @Test
@@ -139,21 +120,20 @@ class McpInstallerTest {
         Files.createDirectories(root.resolve(".vscode"))
         val original = "{\n  // 我的配置\n  \"servers\": {\n    \"other\": { \"command\": \"x\" }, // 别动\n  },\n}\n"
         Files.writeString(root.resolve(".vscode/mcp.json"), original)
-        val r = installer.install(root, stream, listOf(McpClientKind.VSCODE)).single()
+        val r = installer.install(root, ep, listOf(McpClientKind.VSCODE)).single()
         assertTrue(r.message, r.success)
         val text = read(".vscode/mcp.json")
-        assertTrue(text, text.startsWith("{\n  // 我的配置\n  \"servers\": {\n    \"other\": { \"command\": \"x\" }, // 别动\n    \"idea\": {"))
+        assertTrue(text, text.startsWith("{\n  // 我的配置\n  \"servers\": {\n    \"other\": { \"command\": \"x\" }, // 别动\n    \"emmylua\": {"))
         assertTrue(text, text.endsWith("},\n  },\n}\n"))
         val servers = Jsonc.parseObject(text)["servers"] as Map<*, *>
-        assertEquals(listOf("other", "idea"), servers.keys.toList())
-        assertEquals(stream.url, (servers["idea"] as Map<*, *>)["url"])
-        val status = installer.status(root, stream).first { it.client == McpClientKind.VSCODE }
+        assertEquals(listOf("other", "emmylua"), servers.keys.toList())
+        assertEquals(ep.url, (servers["emmylua"] as Map<*, *>)["url"])
+        val status = installer.status(root, ep).first { it.client == McpClientKind.VSCODE }
         assertTrue(status.installed)
         assertFalse(status.outdated)
-        // 再装一次不改文件
-        assertTrue(installer.install(root, stream, listOf(McpClientKind.VSCODE)).single().unchanged)
+        assertTrue(installer.install(root, ep, listOf(McpClientKind.VSCODE)).single().unchanged)
         // 卸载只删我们那一项，注释留着
-        assertTrue(installer.uninstall(root, stream, listOf(McpClientKind.VSCODE)).single().success)
+        assertTrue(installer.uninstall(root, ep, listOf(McpClientKind.VSCODE)).single().success)
         assertEquals(original, read(".vscode/mcp.json"))
     }
 
@@ -162,7 +142,7 @@ class McpInstallerTest {
         Files.createDirectories(root.resolve(".vscode"))
         val original = "{\n  \"servers\": {\n"
         Files.writeString(root.resolve(".vscode/mcp.json"), original)
-        val r = installer.install(root, stream, listOf(McpClientKind.VSCODE)).single()
+        val r = installer.install(root, ep, listOf(McpClientKind.VSCODE)).single()
         assertFalse(r.success)
         assertNotNull(r.manualSnippet)
         assertTrue(r.manualSnippet!!.contains("\"servers\""))
@@ -171,97 +151,71 @@ class McpInstallerTest {
 
     @Test
     fun `各客户端的格式`() {
-        installer.install(root, stream, listOf(McpClientKind.CURSOR, McpClientKind.VSCODE, McpClientKind.GEMINI))
-        assertEquals(stream.url, entry(".cursor/mcp.json", "mcpServers", "idea")["url"])
-        val vs = entry(".vscode/mcp.json", "servers", "idea")
-        assertEquals("http", vs["type"])
-        assertEquals(stream.url, entry(".gemini/settings.json", "mcpServers", "idea")["httpUrl"])
-        assertTrue(installer.status(root, stream).filter { it.client.projectLevel && it.client != McpClientKind.CLAUDE_CODE }.all { it.installed && !it.outdated })
-
-        // Gemini 在 SSE 版本用 url，换成 Streamable HTTP 后 httpUrl 取代 url
-        installer.install(root, sse.copy(serverName = "idea"), listOf(McpClientKind.GEMINI))
-        val g = entry(".gemini/settings.json", "mcpServers", "idea")
-        assertEquals(sse.url, g["url"])
-        assertNull(g["httpUrl"])
+        installer.install(root, ep, listOf(McpClientKind.CURSOR, McpClientKind.VSCODE, McpClientKind.GEMINI))
+        assertEquals(ep.url, entry(".cursor/mcp.json", "mcpServers", "emmylua")["url"])
+        assertEquals("http", entry(".vscode/mcp.json", "servers", "emmylua")["type"])
+        assertEquals(ep.url, entry(".gemini/settings.json", "mcpServers", "emmylua")["httpUrl"])
+        assertTrue(installer.status(root, ep).filter { it.client.projectLevel && it.client != McpClientKind.CLAUDE_CODE }.all { it.installed && !it.outdated })
     }
 
     @Test
-    fun `要令牌的 IDE：写成从环境变量展开，不写令牌本身`() {
-        val tok = stream.copy(authHeader = "IJ_MCP_AUTH_TOKEN")
-        installer.install(root, tok, listOf(McpClientKind.CLAUDE_CODE, McpClientKind.VSCODE, McpClientKind.CODEX))
-        assertEquals(mapOf("IJ_MCP_AUTH_TOKEN" to "\${IJ_MCP_AUTH_TOKEN}"), entry(".mcp.json", "mcpServers", "idea")["headers"])
-        assertEquals(mapOf("IJ_MCP_AUTH_TOKEN" to "\${env:IJ_MCP_AUTH_TOKEN}"), entry(".vscode/mcp.json", "servers", "idea")["headers"])
-        assertTrue(Files.readString(home.resolve(".codex/config.toml")).contains("env_http_headers = { \"IJ_MCP_AUTH_TOKEN\" = \"IJ_MCP_AUTH_TOKEN\" }"))
-        assertTrue(installer.isInstalled(root, tok))
-        // 不要令牌的版本：headers 去掉
-        installer.install(root, stream, listOf(McpClientKind.CLAUDE_CODE))
-        assertNull(entry(".mcp.json", "mcpServers", "idea")["headers"])
-    }
-
-    @Test
-    fun `项目级配置写项目路径请求头，IDE 靠它定项目；Codex 是用户级，不写`() {
+    fun `项目级配置写项目头，服务按它选项目；Codex 是用户级，不写`() {
         val project = Files.createDirectories(root.resolve("Game/Content/Script")).toString()
-        val ep = stream.copy(authHeader = "IJ_MCP_AUTH_TOKEN", projectPath = project)
-        installer.install(root, ep, McpClientKind.entries)
-        assertEquals(mapOf("IJ_MCP_AUTH_TOKEN" to "\${IJ_MCP_AUTH_TOKEN}", "IJ_MCP_SERVER_PROJECT_PATH" to project),
-            entry(".mcp.json", "mcpServers", "idea")["headers"])
-        assertEquals(project, (entry(".cursor/mcp.json", "mcpServers", "idea")["headers"] as Map<*, *>)["IJ_MCP_SERVER_PROJECT_PATH"])
-        assertEquals(project, (entry(".gemini/settings.json", "mcpServers", "idea")["headers"] as Map<*, *>)["IJ_MCP_SERVER_PROJECT_PATH"])
-        assertFalse(Files.readString(home.resolve(".codex/config.toml")).contains("IJ_MCP_SERVER_PROJECT_PATH"))
-        assertTrue(installer.status(root, ep).none { it.outdated })
+        val withProject = ep.copy(projectPath = project)
+        installer.install(root, withProject, McpClientKind.entries)
+        assertEquals(mapOf("X-EmmyLua-Project" to project), entry(".mcp.json", "mcpServers", "emmylua")["headers"])
+        assertEquals(project, (entry(".cursor/mcp.json", "mcpServers", "emmylua")["headers"] as Map<*, *>)["X-EmmyLua-Project"])
+        assertEquals(project, (entry(".gemini/settings.json", "mcpServers", "emmylua")["headers"] as Map<*, *>)["X-EmmyLua-Project"])
+        assertFalse(Files.readString(home.resolve(".codex/config.toml")).contains("X-EmmyLua-Project"))
+        assertTrue(installer.status(root, withProject).none { it.outdated })
 
         // 同一份配置提交给全组：别人机器上的路径不同但存在，不算过期，不为这个改文件
         val other = Files.createDirectories(root.resolve("Other")).toString()
         assertFalse(installer.status(root, ep.copy(projectPath = other)).first { it.client == McpClientKind.CLAUDE_CODE }.outdated)
-        // 配置里的路径在本机不存在，或旧版没写这个头：算过期，安装时写成本项目的目录
+        // 配置里的路径在本机不存在，或没写这个头：算过期，安装时写成本项目的目录
         installer.install(root, ep.copy(projectPath = root.resolve("gone").toString()), listOf(McpClientKind.CLAUDE_CODE))
-        assertTrue(installer.status(root, ep).first { it.client == McpClientKind.CLAUDE_CODE }.outdated)
-        installer.install(root, stream, listOf(McpClientKind.CLAUDE_CODE))
-        assertTrue(installer.status(root, stream.copy(projectPath = project)).first { it.client == McpClientKind.CLAUDE_CODE }.outdated)
-        installer.install(root, stream.copy(projectPath = project), listOf(McpClientKind.CLAUDE_CODE))
-        assertFalse(installer.status(root, stream.copy(projectPath = project)).first { it.client == McpClientKind.CLAUDE_CODE }.outdated)
+        assertTrue(installer.status(root, withProject).first { it.client == McpClientKind.CLAUDE_CODE }.outdated)
+        installer.install(root, ep, listOf(McpClientKind.CLAUDE_CODE))
+        assertTrue(installer.status(root, withProject).first { it.client == McpClientKind.CLAUDE_CODE }.outdated)
+        installer.install(root, withProject, listOf(McpClientKind.CLAUDE_CODE))
+        assertFalse(installer.status(root, withProject).first { it.client == McpClientKind.CLAUDE_CODE }.outdated)
     }
 
     @Test
     fun `卸载只删自己那一项，删空了删文件`() {
-        installer.install(root, stream, listOf(McpClientKind.CLAUDE_CODE))
-        assertTrue(installer.uninstall(root, stream, listOf(McpClientKind.CLAUDE_CODE)).single().success)
+        installer.install(root, ep, listOf(McpClientKind.CLAUDE_CODE))
+        assertTrue(installer.uninstall(root, ep, listOf(McpClientKind.CLAUDE_CODE)).single().success)
         assertFalse(Files.exists(root.resolve(".mcp.json")))
 
         Files.createDirectories(root.resolve(".gemini"))
         Files.writeString(root.resolve(".gemini/settings.json"), "{\"theme\": \"dark\"}\n")
-        installer.install(root, stream, listOf(McpClientKind.GEMINI))
-        installer.uninstall(root, stream, listOf(McpClientKind.GEMINI))
+        installer.install(root, ep, listOf(McpClientKind.GEMINI))
+        installer.uninstall(root, ep, listOf(McpClientKind.GEMINI))
         val obj = Json.parseObject(read(".gemini/settings.json"))
         assertEquals("dark", obj["theme"])
         assertTrue((obj["mcpServers"] as Map<*, *>).isEmpty())
     }
 
     @Test
-    fun `Codex 的 toml 段新增、替换、删除，旧版段删掉`() {
+    fun `Codex 的 toml 段新增、替换、删除，旧版段和 IDE 自带服务器的段删掉`() {
         val file = home.resolve(".codex/config.toml")
         Files.createDirectories(file.parent)
-        Files.writeString(file, "model = \"gpt\"\n\n[mcp_servers.emmylua-debug]\nurl = \"http://127.0.0.1:9330/mcp\"\n\n[mcp_servers.other]\ncommand = \"x\"\n")
-        installer.install(root, stream.copy(url = McpInstaller.url(1111, McpTransport.STREAMABLE_HTTP)), listOf(McpClientKind.CODEX))
-        installer.install(root, stream, listOf(McpClientKind.CODEX))
+        Files.writeString(file, "model = \"gpt\"\n\n[mcp_servers.emmylua-debug]\nurl = \"http://127.0.0.1:9330/mcp\"\n\n" +
+            "[mcp_servers.idea]\nurl = \"http://127.0.0.1:64342/stream\"\n\n[mcp_servers.other]\ncommand = \"x\"\n")
+        assertTrue(installer.status(root, ep).first { it.client == McpClientKind.CODEX }.legacy)
+        installer.install(root, ep.copy(url = "http://127.0.0.1:1111/mcp"), listOf(McpClientKind.CODEX))
+        installer.install(root, ep, listOf(McpClientKind.CODEX))
         val text = Files.readString(file)
-        assertEquals(1, Regex("""\[mcp_servers\.idea]""").findAll(text).count())
+        assertEquals(1, Regex("""\[mcp_servers\.emmylua]""").findAll(text).count())
         assertFalse(text.contains("emmylua-debug"))
-        assertTrue(text.contains("url = \"${stream.url}\""))
+        assertFalse(text.contains("mcp_servers.idea"))
+        assertTrue(text.contains("url = \"${ep.url}\""))
         assertTrue(text.contains("[mcp_servers.other]\ncommand = \"x\""))
-        val status = installer.status(root, stream).first { it.client == McpClientKind.CODEX }
+        val status = installer.status(root, ep).first { it.client == McpClientKind.CODEX }
         assertTrue(status.installed && !status.outdated)
-        installer.uninstall(root, stream, listOf(McpClientKind.CODEX))
-        assertFalse(Files.readString(file).contains("mcp_servers.idea"))
+        installer.uninstall(root, ep, listOf(McpClientKind.CODEX))
+        assertFalse(Files.readString(file).contains("mcp_servers.emmylua"))
         assertTrue(Files.readString(file).contains("model = \"gpt\""))
-    }
-
-    @Test
-    fun `Codex 不支持 SSE：不写，说明怎么办`() {
-        val r = installer.install(root, sse, listOf(McpClientKind.CODEX)).single()
-        assertFalse(r.success)
-        assertTrue(r.message!!.contains("Streamable HTTP"))
-        assertFalse(Files.exists(home.resolve(".codex/config.toml")))
     }
 
     @Test

@@ -17,25 +17,16 @@ enum class McpClientKind(val displayName: String, val projectLevel: Boolean) {
     CODEX("Codex", false),
 }
 
-/** IDE 自带 MCP 服务器提供的传输：2025.2–2025.3 只有 SSE（`/sse`），2026.1 起加了 Streamable HTTP（`/stream`）。 */
-enum class McpTransport { STREAMABLE_HTTP, SSE }
-
 /**
- * 写进客户端配置的服务器：IDE 自带 MCP 服务器的地址。
+ * 写进客户端配置的服务器：插件自己的 MCP 服务（Streamable HTTP，`http://127.0.0.1:9330/mcp`）。
  *
- * [serverName] 照 IDE 自己「自动配置」写的条目名（2025.x 是 `jetbrains`，2026.1 起按产品名，如 `idea`、`rider`），
- * 这样用户再点 IDE 的自动配置也只是更新同一项，客户端里不会出现两份同样的工具。
- * [authHeader] 不为空时（IDE 要求全局服务器带令牌的版本），配置里写这个请求头，值是让客户端从同名环境变量展开的占位符，
- * 不把令牌本身写进文件（项目级配置会提交到仓库）。
- * [projectPath] 是安装时 IDE 项目的目录，项目级配置里写成请求头 `IJ_MCP_SERVER_PROJECT_PATH`（和 IDE 自己的自动配置一样）：
- * 新版 IDE 的 MCP 服务器在调用任何工具之前先定项目，调用里没有 `projectPath`、没有这个请求头、客户端也不报 roots 时
- * 直接报「Unable to determine the target project」，连只开一个项目时也这样（用户 2026-11-23 报 lua_code 因此用不了）。
+ * 2026-12-01 起不再写 IDE 自带 MCP 服务器的地址（用户定：全部改走插件自己的服务）。
+ * [projectPath] 是安装时 IDE 项目的目录，项目级配置里写成请求头 `X-EmmyLua-Project`：开着几个项目、几个 IDE 时，
+ * 服务按它选项目、转给开着这个项目的 IDE；Agent 不用传 `projectPath`。
  */
 data class McpServerEndpoint(
     val url: String,
-    val transport: McpTransport,
-    val serverName: String = McpInstaller.DEFAULT_SERVER_NAME,
-    val authHeader: String? = null,
+    val serverName: String = McpInstaller.SERVER_NAME,
     val projectPath: String? = null,
 )
 
@@ -44,11 +35,11 @@ data class McpClientConfigStatus(
     val configFile: Path,
     val detected: Boolean,
     val installed: Boolean,
-    /** 已安装但地址、传输和 IDE 现在的不一致，或者还留着旧版插件自己服务的 `emmylua-debug` 项。 */
+    /** 已安装但地址和现在的不一致，或者还留着旧条目（见 [legacy]）。 */
     val outdated: Boolean = false,
     /** 配置里现在写的地址。 */
     val currentUrl: String? = null,
-    /** 还有旧版（插件自己的 9330 服务）留下的 `emmylua-debug` 项，安装时会删掉。 */
+    /** 还有旧条目：旧版的 `emmylua-debug`，或以前装的 IDE 自带 MCP 服务器那一项（`idea`、`jetbrains`…）。安装时删掉。 */
     val legacy: Boolean = false,
     val error: String? = null,
 )
@@ -67,8 +58,8 @@ data class McpInstallOutcome(
 /**
  * 每个客户端一个写入器，格式变了只改对应的那个（各客户端的配置格式以官方文档为准）。
  *
- * 规则：合并不覆盖，只增改 [McpServerEndpoint.serverName] 这一项，顺手删掉旧版的 `emmylua-debug`、
- * 和指向同一个服务器的 IDE 旧条目名；其余原样保留。带注释、尾逗号的 JSONC 按结构只改这几项的原文，注释和排版不动；
+ * 规则：合并不覆盖，只增改 [McpServerEndpoint.serverName] 这一项，顺手删掉旧条目（[McpInstaller.isLegacyEntry]）；
+ * 其余原样保留。带注释、尾逗号的 JSONC 按结构只改这几项的原文，注释和排版不动；
  * 解析失败不写，给出手动粘贴的片段；
  * 配置里只有本机回环地址，没有密钥，可以安全提交到仓库。
  */
@@ -104,8 +95,6 @@ open class JsonMcpConfigWriter(
     private val urlKeys: List<String> = listOf("url"),
     /** 我们管理的字段：重写时先删掉这些，再写 [entry] 给的，用户加的其他字段（例如 disabled）保留。 */
     private val managedKeys: List<String> = listOf("type", "url", "httpUrl", "headers", "command", "args"),
-    /** 请求头里令牌占位符的写法：客户端各自的环境变量展开语法。 */
-    private val tokenPlaceholder: (header: String) -> String = { "\${$it}" },
     private val entry: (endpoint: McpServerEndpoint) -> Map<String, Any?>,
 ) : McpClientConfigWriter {
 
@@ -116,15 +105,12 @@ open class JsonMcpConfigWriter(
 
     private fun fullEntry(endpoint: McpServerEndpoint): Map<String, Any?> {
         val e = LinkedHashMap(entry(endpoint))
-        val headers = linkedMapOf<String, Any?>()
-        endpoint.authHeader?.let { h -> headers[h] = tokenPlaceholder(h) }
-        endpoint.projectPath?.let { headers[McpInstaller.PROJECT_PATH_HEADER] = it }
-        if (headers.isNotEmpty()) e["headers"] = headers
+        endpoint.projectPath?.let { e["headers"] = linkedMapOf(McpInstaller.PROJECT_PATH_HEADER to it) }
         return e
     }
 
     /**
-     * 请求头一致：令牌头逐字比；项目路径头只要有、且指向本机存在的目录就算装好（同一份配置提交给全组，别人的检出路径不同，
+     * 请求头一致：别的头逐字比；项目路径头只要有、且指向本机存在的目录就算装好（同一份配置提交给全组，别人的检出路径不同，
      * 不为这个每个人都改一遍文件）；没有或目录不存在算过期，安装时写成本项目的目录。
      */
     private fun sameHeaders(current: Any?, wanted: Any?): Boolean {
@@ -150,7 +136,7 @@ open class JsonMcpConfigWriter(
             val obj = Jsonc.parseObject(readText(file))
             val container = obj[containerKey] as? Map<*, *>
             val server = container?.get(endpoint.serverName) as? Map<*, *>
-            val legacy = container?.containsKey(McpInstaller.LEGACY_SERVER_NAME) == true
+            val legacy = container?.any { (k, v) -> McpInstaller.isLegacyEntry(k.toString(), urlOf(v as? Map<*, *>)) } == true
             val current = urlOf(server)
             val wanted = fullEntry(endpoint)
             val sameShape = server != null && wanted.all { (k, v) ->
@@ -212,11 +198,10 @@ open class JsonMcpConfigWriter(
         }
     }
 
-    /** 删掉旧版插件服务的 `emmylua-debug`，以及 IDE 旧条目名（`jetbrains`）里指向同一个服务器的那项，免得工具出现两份。 */
+    /** 删掉旧条目（[McpInstaller.isLegacyEntry]），免得工具出现两份、或 Agent 还去连 IDE 自带的服务器。 */
     private fun removeStale(container: MutableMap<String, Any?>, endpoint: McpServerEndpoint) {
-        container.remove(McpInstaller.LEGACY_SERVER_NAME)
-        val old = McpInstaller.DEFAULT_SERVER_NAME
-        if (old != endpoint.serverName && McpInstaller.samePort(urlOf(container[old] as? Map<*, *>), endpoint.url)) container.remove(old)
+        container.keys.filter { it != endpoint.serverName && McpInstaller.isLegacyEntry(it, urlOf(container[it] as? Map<*, *>)) }
+            .forEach { container.remove(it) }
     }
 
     override fun uninstall(root: Path, home: Path, endpoint: McpServerEndpoint): McpInstallOutcome {
@@ -232,15 +217,15 @@ open class JsonMcpConfigWriter(
         @Suppress("UNCHECKED_CAST")
         val container = obj[containerKey] as? MutableMap<String, Any?>
         if (container == null) return McpInstallOutcome(client, file, true, "未安装", unchanged = true)
-        val before = container.size
+        val before = container.keys.toList()
         container.remove(endpoint.serverName)
-        container.remove(McpInstaller.LEGACY_SERVER_NAME)
-        if (container.size == before) return McpInstallOutcome(client, file, true, "未安装", unchanged = true)
+        removeStale(container, endpoint)
+        val removed = before.filter { it !in container }
+        if (removed.isEmpty()) return McpInstallOutcome(client, file, true, "未安装", unchanged = true)
         return try {
             if (jsonc) {
-                // 有注释：只删这两项的原文，文件留着（注释是用户的）
-                val text = listOf(endpoint.serverName, McpInstaller.LEGACY_SERVER_NAME)
-                    .fold(original) { t, name -> Jsonc.removeMember(t, listOf(containerKey), name) }
+                // 有注释：只删这几项的原文，文件留着（注释是用户的）
+                val text = removed.fold(original) { t, name -> Jsonc.removeMember(t, listOf(containerKey), name) }
                 McpInstaller.writeAtomically(file, text)
                 McpInstallOutcome(client, file, true, "已移除")
             } else if (container.isEmpty() && obj.size == 1) {
@@ -263,7 +248,7 @@ open class JsonMcpConfigWriter(
 /**
  * Codex：用户级 `~/.codex/config.toml`。只做最小的 TOML 段替换，不引 TOML 库：
  * 找到 `[mcp_servers.<serverName>]` 段就替换段内容，没有就追加到文件末尾；旧版的 `[mcp_servers.emmylua-debug]` 段删掉。
- * Codex 只支持 Streamable HTTP（和 stdio），IDE 只有 SSE 时（2025.x）不写，让用户用 IDE 的自动配置。
+ * 用户级配置不写项目头：开着几个项目时 `lua_code` 按焦点项目或 `project` 参数选。
  */
 class CodexConfigWriter : McpClientConfigWriter {
     override val client = McpClientKind.CODEX
@@ -275,8 +260,6 @@ class CodexConfigWriter : McpClientConfigWriter {
     private fun body(endpoint: McpServerEndpoint): List<String> = buildList {
         add("[mcp_servers.${endpoint.serverName}]")
         add("url = \"${escape(endpoint.url)}\"")
-        // Codex 不展开 http_headers 里的变量：令牌头用 env_http_headers 让它从同名环境变量读（和 IDE 的写法一致）
-        endpoint.authHeader?.let { add("env_http_headers = { \"${escape(it)}\" = \"${escape(it)}\" }") }
     }
 
     override fun snippet(endpoint: McpServerEndpoint): String = body(endpoint).joinToString("\n") + "\n"
@@ -288,7 +271,7 @@ class CodexConfigWriter : McpClientConfigWriter {
         val text = readTextOrNull(file)
             ?: return McpClientConfigStatus(client, file, detected, false, error = "读不了 $file")
         val lines = text.lines()
-        val legacy = findSection(lines, McpInstaller.LEGACY_SERVER_NAME) != null
+        val legacy = legacySections(lines).isNotEmpty()
         val section = findSection(lines, endpoint.serverName)
             ?: return McpClientConfigStatus(client, file, detected, installed = false, outdated = legacy, legacy = legacy)
         val current = lines.subList(section.first + 1, section.last + 1)
@@ -301,20 +284,13 @@ class CodexConfigWriter : McpClientConfigWriter {
 
     override fun install(root: Path, home: Path, endpoint: McpServerEndpoint): McpInstallOutcome {
         val file = configFile(root, home)
-        if (endpoint.transport != McpTransport.STREAMABLE_HTTP) {
-            return McpInstallOutcome(
-                client, file, false,
-                "Codex 只支持 Streamable HTTP，这个版本的 IDE 只提供 SSE（IDE 2026.1 起才有 Streamable HTTP）。" +
-                    "请用「设置 → 工具 → MCP 服务器」里的自动配置给 Codex 配 stdio 方式。",
-            )
-        }
         val existed = Files.isRegularFile(file)
         val original = if (existed) readTextOrNull(file)
             ?: return McpInstallOutcome(client, file, false, "读不了 $file", snippet(endpoint)) else ""
         val eol = if (original.contains("\r\n")) "\r\n" else "\n"
         val lines = original.lines().toMutableList()
         if (lines.lastOrNull() == "") lines.removeAt(lines.size - 1)
-        removeSection(lines, McpInstaller.LEGACY_SERVER_NAME)
+        legacySections(lines).forEach { removeSection(lines, it) }
         val body = body(endpoint)
         val section = findSection(lines, endpoint.serverName)
         if (section != null) {
@@ -348,7 +324,7 @@ class CodexConfigWriter : McpClientConfigWriter {
         val eol = if (original.contains("\r\n")) "\r\n" else "\n"
         val lines = original.lines().toMutableList()
         val a = removeSection(lines, endpoint.serverName)
-        val b = removeSection(lines, McpInstaller.LEGACY_SERVER_NAME)
+        val b = legacySections(lines).map { removeSection(lines, it) }.any { it }
         if (!a && !b) return McpInstallOutcome(client, file, true, "未安装", unchanged = true)
         return try {
             McpInstaller.writeAtomically(file, lines.joinToString(eol).trimEnd() + eol)
@@ -357,6 +333,14 @@ class CodexConfigWriter : McpClientConfigWriter {
             McpInstallOutcome(client, file, false, "写入 $file 失败：${e.message}")
         }
     }
+
+    /** 要删掉的旧段（[McpInstaller.isLegacyEntry]）：段名 + 段里的 url 一起认。 */
+    private fun legacySections(lines: List<String>): List<String> =
+        lines.mapNotNull { SECTION.matchEntire(it.trim())?.groupValues?.get(1)?.trim('"') }.distinct().filter { name ->
+            val range = findSection(lines, name) ?: return@filter false
+            val url = lines.subList(range.first + 1, range.last + 1).firstNotNullOfOrNull { URL_LINE.matchEntire(it.trim())?.groupValues?.get(1) }
+            McpInstaller.isLegacyEntry(name, url)
+        }
 
     private fun removeSection(lines: MutableList<String>, name: String): Boolean {
         val section = findSection(lines, name) ?: return false
@@ -386,6 +370,7 @@ class CodexConfigWriter : McpClientConfigWriter {
 
     companion object {
         private val URL_LINE = Regex("""url\s*=\s*"([^"]*)"\s*(#.*)?""")
+        private val SECTION = Regex("""\[\s*mcp_servers\.("[^"]+"|[\w-]+)\s*]\s*(#.*)?""")
         private val MANAGED_KEYS = listOf("url", "command", "args", "env_http_headers", "http_headers")
     }
 }
@@ -410,7 +395,7 @@ class McpInstaller(
     fun uninstall(root: Path, endpoint: McpServerEndpoint, clients: Collection<McpClientKind>): List<McpInstallOutcome> =
         clients.map { c -> writer(c).uninstall(root, home, endpoint) }
 
-    /** 「已安装」：任一项目级客户端的配置里有 IDE 服务器这一项，且地址指向 IDE 现在的端口和传输。 */
+    /** 「已安装」：任一项目级客户端的配置里有我们这一项，且地址是现在的。 */
     fun isInstalled(root: Path, endpoint: McpServerEndpoint): Boolean =
         status(root, endpoint).any { it.client.projectLevel && it.installed && !it.outdated }
 
@@ -421,47 +406,50 @@ class McpInstaller(
     }
 
     companion object {
-        /** IDE 2025.x「自动配置」写的条目名；2026.1 起 IDE 改用产品名，由 IDE 侧读出来放进 [McpServerEndpoint.serverName]。 */
-        const val DEFAULT_SERVER_NAME = "jetbrains"
+        /** 配置里的条目名。 */
+        const val SERVER_NAME = "emmylua"
 
-        /** 旧版插件自己开的 MCP 服务（127.0.0.1:9330/mcp）的条目名；那个服务已经没有了，安装时删掉。 */
+        /** 更早的版本（插件自己的 9330 服务第一版）的条目名，安装时删掉。 */
         const val LEGACY_SERVER_NAME = "emmylua-debug"
 
-        /** IDE MCP 服务器的默认端口（McpServerSettings.DEFAULT_MCP_PORT，2025.2–2026.3 一致）。 */
-        const val DEFAULT_IDE_PORT = 64342
+        /** 服务按它选项目、转发给开着这个项目的 IDE，见 [McpServerEndpoint.projectPath]。 */
+        const val PROJECT_PATH_HEADER = "X-EmmyLua-Project"
 
-        /** IDE 的 MCP 服务器按它定这次会话的项目（IDE 自己的自动配置也写它），见 [McpServerEndpoint.projectPath]。 */
-        const val PROJECT_PATH_HEADER = "IJ_MCP_SERVER_PROJECT_PATH"
+        /** 以前装的 IDE 自带 MCP 服务器那一项：IDE 自动配置用的条目名（2025.x `jetbrains`，2026.1 起按产品名）。 */
+        private val IDE_ENTRY_NAME = Regex(
+            "^(?:jetbrains|intellij|idea|rider|pycharm|webstorm|goland|clion|phpstorm|rubymine|datagrip|rustrover|android-?studio|aqua)$",
+            RegexOption.IGNORE_CASE,
+        )
 
-        fun url(port: Int, transport: McpTransport): String =
-            "http://127.0.0.1:$port" + if (transport == McpTransport.STREAMABLE_HTTP) "/stream" else "/sse"
+        /** IDE 自带 MCP 服务器的地址：本机、路径 `/sse`（2025.x）或 `/stream`（2026.1 起）。 */
+        private val IDE_URL = Regex("""^https?://(?:127\.0\.0\.1|localhost|\[::1]):\d+/(?:sse|stream)/?$""", RegexOption.IGNORE_CASE)
 
-        private fun transportType(endpoint: McpServerEndpoint) =
-            if (endpoint.transport == McpTransport.STREAMABLE_HTTP) "http" else "sse"
+        /**
+         * 安装时要删掉的旧条目：`emmylua-debug`，以及 IDE 自带 MCP 服务器那一项（按条目名和地址一起认，用户自己配的同名别的服务不动）。
+         * 用户 2026-12-01 定 Lua 全部改走插件自己的服务，留着 IDE 那一项 Agent 还会去调它的 lua_code 老路。
+         */
+        fun isLegacyEntry(name: String, url: String?): Boolean =
+            name == LEGACY_SERVER_NAME || (IDE_ENTRY_NAME.matches(name) && url != null && IDE_URL.matches(url.trim()))
 
         fun defaultWriters(): List<McpClientConfigWriter> = listOf(
             JsonMcpConfigWriter(
                 McpClientKind.CLAUDE_CODE, ".mcp.json", "mcpServers",
                 detectPaths = listOf(".mcp.json", ".claude", "CLAUDE.md"),
-            ) { e -> linkedMapOf("type" to transportType(e), "url" to e.url) },
+            ) { e -> linkedMapOf("type" to "http", "url" to e.url) },
             JsonMcpConfigWriter(
                 McpClientKind.CURSOR, ".cursor/mcp.json", "mcpServers",
                 detectPaths = listOf(".cursor", ".cursorrules"),
-                tokenPlaceholder = { "\${env:$it}" },
             ) { e -> linkedMapOf("url" to e.url) },
             JsonMcpConfigWriter(
                 McpClientKind.VSCODE, ".vscode/mcp.json", "servers",
                 detectPaths = listOf(".vscode"),
-                tokenPlaceholder = { "\${env:$it}" },
-            ) { e -> linkedMapOf("type" to transportType(e), "url" to e.url) },
-            // Gemini CLI：Streamable HTTP 用 httpUrl，SSE 用 url
+            ) { e -> linkedMapOf("type" to "http", "url" to e.url) },
+            // Gemini CLI：Streamable HTTP 用 httpUrl
             JsonMcpConfigWriter(
                 McpClientKind.GEMINI, ".gemini/settings.json", "mcpServers",
                 detectPaths = listOf(".gemini", "GEMINI.md"),
                 urlKeys = listOf("httpUrl", "url"),
-            ) { e ->
-                if (e.transport == McpTransport.STREAMABLE_HTTP) linkedMapOf("httpUrl" to e.url) else linkedMapOf("url" to e.url)
-            },
+            ) { e -> linkedMapOf("httpUrl" to e.url) },
             CodexConfigWriter(),
         )
 
@@ -469,13 +457,6 @@ class McpInstaller(
         fun sameUrl(a: String?, b: String?): Boolean {
             fun norm(s: String?) = s?.trim()?.trimEnd('/')?.replace("://localhost:", "://127.0.0.1:")
             return a != null && norm(a) == norm(b)
-        }
-
-        /** 两个本机地址指向同一个端口（不管路径是 /sse 还是 /stream）。 */
-        fun samePort(a: String?, b: String?): Boolean {
-            fun port(s: String?) = s?.let { Regex("""^https?://(?:127\.0\.0\.1|localhost|\[::1]):(\d+)(?:/|$)""").find(it.trim())?.groupValues?.get(1) }
-            val pa = port(a)
-            return pa != null && pa == port(b)
         }
 
         /** 跟随原文件的换行符和结尾换行；新文件用 \n 结尾。 */

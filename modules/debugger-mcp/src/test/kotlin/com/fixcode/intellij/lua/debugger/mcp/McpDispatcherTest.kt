@@ -51,7 +51,7 @@ class McpDispatcherTest {
     fun `给了代码后端时注册 lua_code`() {
         assertFalse("lua_code" in mcp.dispatcher.toolNames)
         val withCode = EmmyLuaDebugMcp({ FakeBackend() }, FakeConfirmer(), code = { listOf(FakeCodeBackend()) })
-        assertEquals(listOf("lua_debug_session", "lua_debug_breakpoints", "lua_debug_inspect", "lua_code"), withCode.dispatcher.toolNames)
+        assertEquals(listOf("lua_debug_session", "lua_debug_breakpoints", "lua_debug_inspect", "lua_code", "lua_analyze"), withCode.dispatcher.toolNames)
         val r = McpTestClient(withCode.dispatcher).call("lua_code", mapOf("action" to "files", "query" to "x"))
         assertFalse(r.raw, r.isError)
     }

@@ -30,9 +30,9 @@ class McpTool(
     /** 可能结束目标进程或丢数据（例如 stop 时游戏随调试器一起退出）。 */
     val destructive: Boolean = false,
     /**
-     * 不写进 schema、但也接受的参数名。目前只有 IDE 自带工具通用的 `projectPath`，所有工具都接受：
-     * Agent 看惯了 IDE 工具都带它，给我们的工具也会顺手传（用户 2026-11-21 报 lua_code 因此整次失败）；
-     * 新版 IDE 的 MCP 服务器在调用前还要靠它定项目，IDE 适配层把它补进给 IDE 的 schema（`IdeMcpCompat`）。
+     * 不写进 schema、但也接受的参数名。目前只有 `projectPath`，所有工具都接受：
+     * Agent 看惯了 JetBrains 工具都带它，给我们的工具也会顺手传（用户 2026-11-21 报 lua_code 因此整次失败）；
+     * 插件的 MCP 服务也把请求头 `X-EmmyLua-Project`（安装时写进项目配置）转成它，`lua_code` 按它选项目。
      * 它是 camelCase，不进这里的 schema，免得破坏参数命名规范。
      */
     val hiddenArgs: Set<String> = setOf(PROJECT_PATH),
@@ -58,14 +58,15 @@ class McpTool(
     )
 
     companion object {
-        /** IDE 自带工具通用的项目参数（见 [hiddenArgs]）。 */
+        /** 项目参数（见 [hiddenArgs]）。 */
         const val PROJECT_PATH = "projectPath"
     }
 }
 
 /**
  * 工具说明的固定结构（照 UEToVS 的 ToolGuides）：Agent 只看说明就能判断这个工具是否比通用办法好。
- * 拼成 `What USE FIRST WHEN: … INSTEAD OF: … NOT FOR: … Results: …`，总长不超过 1200 字。
+ * 拼成 `What USE FIRST WHEN: … INSTEAD OF: … NOT FOR: … Results: …`。不设字数上限（照面板 ADR 0067，用户 2026-11-30 定），
+ * 但只写 Agent 用得上的。
  */
 class ToolGuide(
     val what: String,
@@ -89,7 +90,7 @@ class ToolCall(
     val client: McpClientSession,
 )
 
-/** 一个 MCP 客户端（按 IDE MCP 服务器给的会话或客户端名区分，见 [McpToolDispatcher.client]）。 */
+/** 一个 MCP 客户端（按 MCP 会话或客户端名区分，见 [McpToolDispatcher.client]）。 */
 class McpClientSession(
     val id: String,
     val clientName: String?,

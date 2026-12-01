@@ -11,8 +11,7 @@ import com.intellij.openapi.project.Project
 /**
  * 调试的全局设置（Settings > Tools > EmmyLua 调试）。
  *
- * MCP 工具、设备、引擎实现都直接读这里，不各自存一份。MCP 的端口和开关归 IDE 自带的 MCP 服务器
- * （设置 → 工具 → MCP 服务器），这里不再存。
+ * MCP 工具、设备、引擎实现都直接读这里，不各自存一份。MCP 服务是插件自己的（2026-12-01 起），端口存这里。
  */
 @Service(Service.Level.APP)
 @State(name = "EmmyLuaDebugSettings", storages = [Storage("emmylua-debug.xml")])
@@ -25,6 +24,8 @@ class LuaDebugSettings : SimplePersistentStateComponent<LuaDebugSettings.State>(
          * 升级后手动关掉的会存成 false。
          */
         var allowAgentLuaEval by property(true)
+        /** 插件 MCP 服务的端口（写进项目配置的地址用它）；被占时自动往后找。 */
+        var mcpPort by property(DEFAULT_MCP_PORT)
         /** 空 = 自动找（ANDROID_HOME / PATH）。 */
         var adbPath by string("")
         /** 未裁剪 so 的搜索目录，分号分隔，支持 $PROJECT_DIR$。 */
@@ -55,6 +56,10 @@ class LuaDebugSettings : SimplePersistentStateComponent<LuaDebugSettings.State>(
         /** 相对项目根；空 = 默认 .emmylua/debug-view.json。 */
         var viewRulesFile by string(VariableViewSettings.DEFAULT_RULES_FILE)
     }
+
+    var mcpPort: Int
+        get() = state.mcpPort.takeIf { it in 1024..65535 } ?: DEFAULT_MCP_PORT
+        set(value) { state.mcpPort = value }
 
     var allowAgentLuaEval: Boolean
         get() = state.allowAgentLuaEval
@@ -133,6 +138,8 @@ class LuaDebugSettings : SimplePersistentStateComponent<LuaDebugSettings.State>(
 
     companion object {
         const val DEFAULT_SYMBOL_DIRS = "\$PROJECT_DIR\$/Binaries/Android;\$PROJECT_DIR\$/Intermediate/Android"
+        /** 插件 MCP 服务的默认端口（和 McpHttpHost.DEFAULT_PORT 一致，写进全组共用的项目配置）。 */
+        const val DEFAULT_MCP_PORT = 9330
 
         fun getInstance(): LuaDebugSettings = service()
     }
@@ -207,7 +214,7 @@ data class VariableViewSettings(
     }
 }
 
-/** 按项目记住的东西：「IDE 的 MCP 服务器没开」和「上手检查」提示是否不再弹、最近附加过的进程。 */
+/** 按项目记住的东西：「MCP 安装」和「上手检查」提示是否不再弹、最近附加过的进程。 */
 @Service(Service.Level.PROJECT)
 @State(name = "EmmyLuaDebugProjectState", storages = [Storage("emmylua-debug.xml")])
 class LuaDebugProjectState : SimplePersistentStateComponent<LuaDebugProjectState.State>(State()) {

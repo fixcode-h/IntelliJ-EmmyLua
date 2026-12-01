@@ -1,6 +1,6 @@
 <!--
-  MCP 的注册（设计文档第 6 节）。工具本身注册在 IDE 自带的 MCP 服务器上，见 plugin.xml 里
-  可选依赖 com.intellij.mcpServer 的 emmylua-mcp.xml；这里只放不依赖它的部分。
+  MCP 的注册（设计文档第 6 节）。工具由插件自己的 MCP 服务提供（127.0.0.1:9330/mcp，LuaDebugMcpTools），
+  2026-12-01 起不再注册到 IDE 自带的 MCP 服务器。
 
   由 emmylua-debug.xml 的「MCP」段用
       <xi:include href="emmylua-debug-mcp.xml" xpointer="xpointer(/idea-plugin/*)"/>
@@ -16,4 +16,14 @@
     <extensions defaultExtensionNs="com.fixcode.intellij.lua">
         <debug.mcpService implementation="com.fixcode.intellij.lua.debug.mcp.LuaMcpServiceImpl"/>
     </extensions>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <!-- 第一个项目打开时起服务，开关项目时更新多 IDE 登记 -->
+        <postStartupActivity implementation="com.fixcode.intellij.lua.debug.mcp.LuaMcpServerStartup"/>
+    </extensions>
+
+    <applicationListeners>
+        <listener class="com.fixcode.intellij.lua.debug.mcp.LuaMcpServerProjectListener"
+                  topic="com.intellij.openapi.project.ProjectCloseListener"/>
+    </applicationListeners>
 </idea-plugin>
