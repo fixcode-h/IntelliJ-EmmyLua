@@ -28,14 +28,13 @@ import com.fixcode.intellij.lua.onboarding.LuaOnboardingPrompt
 import java.nio.file.Path
 
 /**
- * 「MCP 未安装到本项目」的气泡提示，和「IDE 的 MCP 服务器没开」合成一个，不弹两次：
+ * 「MCP 未安装到本项目」的气泡提示，和「MCP 服务没起来」合成一个，不弹两次：
  *
  * - 时机：项目打开后（项目里有 .lua 文件）、第一次启动 Lua 调试会话时；
- * - 一个 IDE 会话里每个项目最多弹一次，「不再提示」按项目记住；IDE 里没有 MCP Server 插件（被禁用）时不提示；
- * - 判定已安装：任一客户端配置里有 IDE 服务器那一项、且地址指向 IDE 现在的端口；装了但端口不对、
- *   或者还留着旧版的 emmylua-debug 时提示更新；
- * - IDE 的 MCP 服务器没开：没装时一个按钮「打开 MCP 服务器并安装」，先开设置页让用户打开服务器，回来后开了就接着安装；
- *   已经装好时只提示去打开服务器。
+ * - 一个 IDE 会话里每个项目最多弹一次，「不再提示」按项目记住；
+ * - 判定已安装：任一客户端配置里有插件服务那一项、且地址是现在的；装了但端口不对、
+ *   或者还留着旧条目（旧版的 emmylua-debug、以前装的 IDE 自带 MCP 服务器那一项）时提示更新；
+ * - 服务没起来（端口都被占）：按钮先打开「设置 → 工具 → EmmyLua 调试」改端口，回来后起来了就接着安装。
  * - UE 项目打开时不单独弹：MCP 是「EmmyLua 上手检查」里的一项，由 [LuaOnboardingPrompt] 合在一个气泡里；
  *   上手检查的气泡弹过后，本次 IDE 会话里第一次开调试会话也不再弹这个。
  */
@@ -142,8 +141,8 @@ object LuaMcpInstallPrompt {
     }
 
     /**
-     * 服务器没开时先打开「设置 → 工具 → MCP 服务器」（模态，用户关掉才返回），开了就接着装；
-     * 用户没开就不装，免得写进一个连不上的地址还以为好了，再提示一句。
+     * 服务没起来时先打开「设置 → 工具 → EmmyLua 调试」（模态，用户关掉才返回，关掉后会再起一次），起来了就接着装；
+     * 还是没起来就不装，免得写进一个连不上的地址还以为好了，再提示一句。
      */
     private fun withServer(project: Project, service: LuaMcpService, running: Boolean, then: () -> Unit) {
         if (running) return then()

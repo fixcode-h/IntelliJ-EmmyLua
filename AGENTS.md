@@ -18,24 +18,24 @@
 
 ## MCP 工具规范
 
-插件把 Lua 调试工具注册到 **IDE 自带的 MCP 服务器**（2025.2 起内置的 MCP Server 插件，`com.intellij.mcpServer`），让 Agent 调试 Lua；工具逻辑在 `modules/debugger-mcp`，主插件只做适配。工具的形状**照 UEToVS 的 MCP**（`fixcode-h/UEToVS` 的 `docs/design/MCP.md`、`docs/design/VS-调试控制.md`、`src/UEToVS.Mcp/Tools/`），同一个 Agent 同时挂着 UEToVS 和 EmmyLua 时用法一致。加工具、改参数或返回前先读完本节。
+插件**自己起 MCP 服务**（`http://127.0.0.1:9330/mcp`，用户 2026-12-01 定：不再挂在 IDE 自带的 MCP 服务器上），让 Agent 调试和查找 Lua；工具逻辑在 `modules/debugger-mcp`，主插件只做适配。工具的形状**照 UEToVS 的 MCP**（`fixcode-h/UEToVS` 的 `docs/design/MCP.md`、`docs/design/VS-调试控制.md`、`src/UEToVS.Mcp/Tools/`），同一个 Agent 同时挂着 UEToVS 和 EmmyLua 时用法一致。加工具、改参数或返回前先读完本节。
 
 ### 命名
 
 - 工具名 `lua_debug_<领域>`，snake_case。按领域合并成少数几个工具，用 `action` 区分动作（对应 UEToVS 的 `debug_session` / `debug_breakpoints` / `debug_inspect`），不为每个动作单开一个工具：工具多了 Agent 选不准，延迟加载工具说明时也更贵。
 - 现有三个：
-  - `lua_debug_session`：`status` / `configs`（运行配置）/ `launch`（按运行配置以 Debug 启动；IDE 自带的 `execute_run_configuration` 只能 Run）/ `targets` / `attach` / `stop` / `restart` / `pause` / `continue` / `step` / `wait` / `reload`（经 UELink 热重载 UE 里的 Lua，不需要会话）/ `help`（完整用法）
+  - `lua_debug_session`：`status` / `configs`（运行配置）/ `launch`（按运行配置以 Debug 启动，也可 `debug=false` 只 Run）/ `targets` / `attach` / `stop` / `restart` / `pause` / `continue` / `step` / `wait` / `reload`（经 UELink 热重载 UE 里的 Lua，不需要会话）/ `help`（完整用法）
   - `lua_debug_breakpoints`：`list` / `add`（`file` + `line`，或 `function` 按函数名下断点，二选一）/ `remove` / `enable` / `clear`
   - `lua_debug_inspect`：`stack` / `vms` / `locals` / `eval` / `set`（改变量，按控制处理）/ `output` / `probes` / `profile` / `errors`（按位置聚合的 Lua 错误，含被 pcall 接住的）
-- 代码查找类的工具不是调试工具，不叫 `lua_debug_*`，叫 `lua_code`：`search`（按名字找声明）/ `files`（按文件名或 require 路径找 .lua）/ `outline`（文件大纲）/ `references`（查引用）。它替代 UEToVS 删掉的 `search_lua` / `search_lua_files` / `get_lua_outline`，参数和返回照它们的形状（字段名按本规范）。逻辑在 `modules/debugger-mcp` 的 `code/` 包（`LuaCodeTools`，经 `LuaCodeBackend` 取数据），IDE 侧 `lsp/EmmyLuaCodeBackend` 只调 emmylua_ls（documentSymbol、workspace/symbol、references）和 IDE 的文件名索引，**不做语义分析**；只读，不弹确认。emmylua_ls 的 documentSymbol 不列表外赋值（`M.Foo = function`、`M.x = 1`），被 `.emmyrc.json` 排除、太大没加载、没索引完的文件也不给结果，所以 `search` / `outline` 再按文本认行首的 `function a.b:c(`、`a.b = function(`、`a.b = …`、`local x = …` 补上（`LuaSymbols.textDeclarations`，只认这几种写法）；emmylua_ls 用不了时 `search` 整份按文本查并在 `note` 里说明。
+- 代码查找类的工具不是调试工具，不叫 `lua_debug_*`，叫 `lua_code`：`search`（按名字找声明）/ `files`（按文件名或 require 路径找 .lua）/ `outline`（文件大纲）/ `references`（查引用）/ `definition`（跳转定义）/ `info`（悬停：类型、签名、注释）/ `problems`（文件诊断，替代 IDE 自带 MCP 的 `get_file_problems`，Agent 改完 Lua 用它自查）。它替代 UEToVS 删掉的 `search_lua` / `search_lua_files` / `get_lua_outline`，参数和返回照它们的形状（字段名按本规范）。逻辑在 `modules/debugger-mcp` 的 `code/` 包（`LuaCodeTools`，经 `LuaCodeBackend` 取数据），IDE 侧 `lsp/EmmyLuaCodeBackend` 只调 emmylua_ls（documentSymbol、workspace/symbol、references、definition、hover、textDocument/diagnostic）和 IDE 的文件名索引，**不做语义分析**；只读，不弹确认。emmylua_ls 的 documentSymbol 不列表外赋值（`M.Foo = function`、`M.x = 1`），被 `.emmyrc.json` 排除、太大没加载、没索引完的文件也不给结果，所以 `search` / `outline` 再按文本认行首的 `function a.b:c(`、`a.b = function(`、`a.b = …`、`local x = …` 补上（`LuaSymbols.textDeclarations`，只认这几种写法）；emmylua_ls 用不了时 `search` 整份按文本查并在 `note` 里说明。
 - `lua_` 前缀是为了和 UEToVS 的 `debug_*`、面板的 `ue_*` 不撞名。工具名一旦发布就不改：Agent 和用户的提示词里写死了它。改名或删掉时，旧名字保留一版，调用时返回「改用哪个」的错误。
-- IDE 的 MCP 服务器里所有插件的工具在同一个列表，所以前缀必须带 `lua_`；设置页里我们的类别是 `LuaDebug`，工具全名 `com.fixcode.intellij.lua.debug.mcp.LuaDebugToolset.<工具名>`（用户在「公开的工具」里的开关按全名记，不改）。
+- Agent 同时挂着别的 MCP 服务（IDE 自带的、UEToVS、面板），所以前缀必须带 `lua_`。
 
 ### 参数
 
 - 参数名 snake_case（`session_id`、`wait_ms`、`timeout_ms`、`hit_count`、`auto_continue`、`max_chars`）。
-- 每个工具的 inputSchema 写 `additionalProperties: false`（IDE 的 MCP 服务器生成 schema 时只取 properties 和 required，所以未知参数靠下一条拒绝），`action` 必填并给出 `enum`；每个参数的 description 用英文写清楚哪些 action 用它、默认值是多少（例：`"step: over (default) / into / out / toLine"`）。
-- **未知参数直接报错**并列出合法的名字（`JsonArgs(raw, allowed)`）：拼错的过滤条件被悄悄忽略比报错更糟。例外：IDE 自带工具通用的 `projectPath`，所有工具经 `McpTool.hiddenArgs` 接受（模块里的 schema 不写它，保持 snake_case）；新版 IDE 的 MCP 服务器在调用工具**之前**就按它（或请求头 `IJ_MCP_SERVER_PROJECT_PATH`、客户端 roots）定项目，定不了直接报「Unable to determine the target project」，工具跑不到，所以 `IdeMcpCompat.withProjectPath` 把它补进给 IDE 的 schema。Agent 没传而 IDE 定了项目时，`LuaMcpToolsProvider` 用 IDE 定的项目目录补上，`lua_code` 按它选项目。类型宽松：`"20"` 当整数、`"a, b"` 当字符串数组；超范围报错并写出范围。
+- 每个工具的 inputSchema 写 `additionalProperties: false`（未知参数也靠下一条拒绝，不依赖客户端校验），`action` 必填并给出 `enum`；每个参数的 description 用英文写清楚哪些 action 用它、默认值是多少（例：`"step: over (default) / into / out / toLine"`）。
+- **未知参数直接报错**并列出合法的名字（`JsonArgs(raw, allowed)`）：拼错的过滤条件被悄悄忽略比报错更糟。例外：`projectPath`（JetBrains 工具的写法，Agent 习惯顺手传），所有工具经 `McpTool.hiddenArgs` 接受（schema 不写它，保持 snake_case）；插件的服务把请求头 `X-EmmyLua-Project`（安装时写进项目配置）转成它，`lua_code` 按它选项目。类型宽松：`"20"` 当整数、`"a, b"` 当字符串数组；超范围报错并写出范围。
 - 行号从 1 开始；帧号 `frame` 从 0（栈顶）开始。
 - 列表分页用 `limit` / `offset`（默认 30–50，最大 200）；日志类增量读取用 `cursor`，值是上次返回的 `next`。
 - 会阻塞等待的动作给上限：`wait` 的 `timeout_ms` ≤ 120000（默认 30000），`step` 的 `wait_ms` 默认 10000、`pause` 默认 5000、`continue` 默认 0。
@@ -56,15 +56,15 @@
 
 - 出错返回 `isError: true` + `{"error": "<code>", "message": "<中文说明>"}`。`message` 原样给用户和 Agent 看，要写清楚**怎么办**（例：「游戏已继续运行，引用失效：先 lua_debug_session action=wait 或 lua_debug_inspect action=stack 取新的。」）。
 - 错误码（snake_case，加新的要在这里登记）：`invalid_argument`、`unknown_tool`、`engine_unavailable`、`no_session`、`no_vm`、`not_paused`、`stale_reference`、`permission_denied`、`eval_forbidden`、`not_supported`、`timeout`、`attach_failed`、`target_not_found`、`indexing`（emmylua_ls 正在启动或建索引，稍后重试；`lua_code` 用）、`cancelled`、`internal_error`。
-- 参数错和权限拒绝是工具错误（`isError`），不是 JSON-RPC 协议错误；协议层的错误由 IDE 的 MCP 服务器处理。
+- 参数错和权限拒绝是工具错误（`isError`），不是 JSON-RPC 协议错误；协议层的错误（方法不存在、JSON 解析失败、会话过期）由 `protocol/McpServer` 按 JSON-RPC 返回。
 
 ### 说明文字
 
-- 每个工具的 description 用 `ToolGuide` 的固定结构（英文，给模型看）：`What` + `USE FIRST WHEN:` + `INSTEAD OF:` + `NOT FOR:` + 可选 `Results:`，总长不超过 1200 字。`UseWhen` 写具体场景和典型调用顺序，`InsteadOf` 写它比通用办法（加 print、读代码猜）好在哪，`NotFor` 写不能做什么、该用什么。
+- 每个工具的 description 用 `ToolGuide` 的固定结构（英文，给模型看）：`What` + `USE FIRST WHEN:` + `INSTEAD OF:` + `NOT FOR:` + 可选 `Results:`。不设字数上限（面板 ADR 0067，用户 2026-11-30），但只写 Agent 用得上的。`UseWhen` 写具体场景和典型调用顺序，`InsteadOf` 写它比通用办法（加 print、读代码猜）好在哪，`NotFor` 写不能做什么、该用什么。
 - `title` 是英文显示名，`_meta.titles` 带 `{"zh", "en"}`，客户端按自己的界面语言选。
 - `annotations`：只读工具 `readOnlyHint: true`；会结束进程或丢数据的 `destructiveHint: true`。
-- IDE 的 MCP 服务器没有给单个插件的 `instructions` 和资源：调试循环写进 `lua_debug_session` 的说明（典型调用顺序），完整用法放 `EmmyLuaDebugMcp.GUIDE`（含 `lua_code` 一节），由 `lua_debug_session action=help` 返回。
-- 单测会检查：三段结构齐全、长度上限、参数名 snake_case（`LuaDebugToolsTest`、`LuaCodeToolsTest`）、`help` 能返回用法（`McpDispatcherTest`）。
+- initialize 回 `EmmyLuaDebugMcp.INSTRUCTIONS`（几行，很多客户端放进系统提示词）；调试循环写进 `lua_debug_session` 的说明（典型调用顺序），完整用法放 `EmmyLuaDebugMcp.GUIDE`（含 `lua_code` 一节），由 `lua_debug_session action=help` 返回。
+- 单测会检查：三段结构齐全、参数名 snake_case（`LuaDebugToolsTest`、`LuaCodeToolsTest`）、`help` 能返回用法（`McpDispatcherTest`）。
 
 ### 权限
 
@@ -73,24 +73,23 @@
 - `attach`、`launch` 每次都确认；`restart` 按控制处理。
 - `profile`（采样性能分析）按只读处理、不弹确认：它不暂停、不改变量、不改执行路径，和 `output` / `probes` 一样只观察；代价是采样期间 Lua 变慢（约 2 倍），所以限时（`duration_ms` ≤ 60000）并由 runtime 到点自动停，IDE 断开也会停。
 - `eval` 默认 `mode=value_path`（只读变量路径）；`mode=lua` 执行任意 Lua，设置里「允许 Agent 执行任意 Lua 表达式」默认开启（2.5.2 起，用户 2026-11-17 定；用户可关），按控制处理（每个会话第一次弹确认）。runtime 侧的 `allowLuaEval` 也由引擎按设置下发，作为第二道保险。
-- 监听地址、来源校验、客户端连接由 IDE 的 MCP 服务器负责，插件不碰。
+- 服务只听 127.0.0.1，校验 `Host`（只认本机名，防 DNS 重绑定）和 `Origin`（有就必须是本机），配置里没有令牌。
 
 ### 传输和接入（和 UEToVS 的差别）
 
-- UEToVS 用 stdio（每个 Agent 会话一个进程，读磁盘索引）。我们**不自己开 MCP 服务**：工具经扩展点 `com.intellij.mcpServer.mcpToolsProvider` 注册到 IDE 自带的 MCP 服务器（`src/main/resources/META-INF/emmylua-mcp.xml`，plugin.xml 里 `optional depends com.intellij.mcpServer`）。调试状态（会话、断点、暂停）只在 IDE 进程里，挂在 IDE 的服务器上最直接；端口和开关归 IDE，插件不占端口。
-- **安装 MCP 到项目**（`LuaMcpInstallDialog` / `LuaMcpInstallPrompt`，安装器在 `modules/debugger-mcp` 的 `install/`）：把 **IDE 自带 MCP 服务器的地址**写进项目里各 Agent 的配置，全组提交一份就能用。
-  - 地址经 `ide/IdeMcpServerInfo` 反射读（它不碰 MCP Server 插件的类型，插件被禁用时也能调）：2025.2–2025.3 只有 SSE `http://127.0.0.1:<端口>/sse`；2026.1 起用 Streamable HTTP `/stream`（IDE 自己的自动配置也优先它）。服务在跑时取 IDE 给的地址和端口，没跑时读设置里的端口，再读不到用默认 64342，弹窗里说明是按默认值写的。主干（2026.3 之后）要求请求头 `IJ_MCP_AUTH_TOKEN`：配置里写成从同名环境变量展开（Claude Code / Gemini `${IJ_MCP_AUTH_TOKEN}`，Cursor / VS Code `${env:IJ_MCP_AUTH_TOKEN}`，Codex `env_http_headers`），令牌本身不进文件。
-  - 条目名照 IDE「自动配置」写的：2025.x `jetbrains`，2026.1 起按产品名（`McpClient.Companion.productSpecificServerKey()`，如 `idea`、`rider`），这样用户再点 IDE 的自动配置也只是更新同一项，客户端里不会出现两份工具。安装时删掉旧版插件服务（127.0.0.1:9330/mcp）的 `emmylua-debug` 项，以及指向同一端口的 `jetbrains` 旧项。
+- UEToVS 用 stdio（每个 Agent 会话一个进程，读磁盘索引）。我们的调试状态（会话、断点、暂停）只在 IDE 进程里，所以服务开在 IDE 进程里：`modules/debugger-mcp` 的 `protocol/McpServer`（JSON-RPC：initialize / ping / tools/list / tools/call，resources、prompts 回空表）+ `http/McpHttpHost`（JDK `HttpServer`，Streamable HTTP，POST 回 `application/json`，GET 回 405，DELETE 结束会话，`Mcp-Session-Id` 头）。IDE 侧 `debug/mcp/LuaDebugMcpTools` 持有它，`LuaMcpServerStartup` 在打开第一个项目时起。
+- **以前挂在 IDE 自带的 MCP 服务器上（2025.2–2026.11），2026-12-01 起不用了**（用户定）：IDE 的服务器每版接口都变（只能反射适配）、新版要令牌、默认把插件工具设成仅路由器（Agent 得经 `execute_tool` 转调），调用前还要先定项目，`lua_code` 一次查找常常要等好几秒。不要再加 `com.intellij.mcpServer` 依赖或反射适配。
+- 端口：设置「EmmyLua 调试 → MCP 端口」（`LuaDebugSettings.mcpPort`，默认 9330）。被占时往后顺延（最多 10 个）。
+- **多个 IDE**：每个 IDE 进程在 `~/.emmylua/mcp-instances/<pid>.json` 登记端口和打开的项目（`http/McpInstances`，进程没了的条目读时忽略并删掉）。请求头 `X-EmmyLua-Project` 指向的项目不在本进程而在别的 IDE 里时，`McpHttpHost` 把请求原样转过去（带 `X-EmmyLua-Forwarded` 防止来回转）。顺延到别的端口的 IDE 每 60 秒试一次挪回首选端口，所以项目配置一直写 9330。
+- **安装 MCP 到项目**（`LuaMcpInstallDialog` / `LuaMcpInstallPrompt`，安装器在 `modules/debugger-mcp` 的 `install/`）：把插件服务的地址写进项目里各 Agent 的配置，全组提交一份就能用。
+  - 条目名 `emmylua`，地址 `http://127.0.0.1:<端口>/mcp`。安装时删掉旧条目（`McpInstaller.isLegacyEntry`）：旧版的 `emmylua-debug`，以及以前写的 IDE 自带 MCP 服务器那一项（条目名 `jetbrains` 或 IDE 产品名，且地址是本机的 `/sse` 或 `/stream`；指向别处的同名项不动）。
   - 安装位置：项目目录往上找版本管理根（`.git` 目录或文件、`.hg`、`.svn` 取连续最外层、`.plastic`、P4CONFIG 文件；都没有时问 `p4 info` 的 client root，包含项目才用）；找不到就往上找含 `.uproject` 的 UE 项目根，再没有用项目目录。版本管理根在 UE 项目里面（脚本目录单独成库）时以 UE 项目为准（`VcsRoot.installRoot`）。
-  - 项目级配置（Claude Code、Cursor、VS Code、Gemini）在 `headers` 里写 `IJ_MCP_SERVER_PROJECT_PATH` = 本项目目录（和 IDE 自动配置一样），IDE 靠它定项目、Agent 不用传 `projectPath`；状态检查时这个头只要指向本机存在的目录就算装好（全组共用一份配置，别人的检出路径不同也不来回改），没有或目录不存在算过期。Codex 是用户级配置，不写。
-  - 写入规则：只合并我们这一项（用户在这一项里加的其他字段保留），其余原样保留；带注释、尾逗号的 JSONC 按结构只改原文里我们那几项（`json/Jsonc`），注释和排版不动；解析不了的不写，给手动片段；跟随原文件的缩进和换行；临时文件原子替换。每个客户端一个 `McpClientConfigWriter`：Claude Code `.mcp.json`（`type` http/sse + `url`）、Cursor `.cursor/mcp.json`（`url`）、VS Code / Copilot `.vscode/mcp.json`（`servers`，`type` + `url`）、Gemini CLI `.gemini/settings.json`（Streamable HTTP 用 `httpUrl`，SSE 用 `url`）、Codex 用户级 `~/.codex/config.toml`（`[mcp_servers.<名>]` 的 `url`；Codex 不支持 SSE，IDE 只有 SSE 时不写、让用户用 IDE 的自动配置）。
-  - 提示：项目打开后（项目里有 .lua 文件）和第一次启动 Lua 调试会话时检查；UE 项目打开时不单独弹，合进「EmmyLua 上手检查」的气泡（`onboarding/LuaOnboardingPrompt`，弹过后本次会话的 MCP 提示也不再弹），一个 IDE 会话每个项目最多弹一次，「不再提示」按项目记住（`LuaDebugProjectState.mcpPromptDismissed`）。IDE 的 MCP 服务器没开时合在同一个气泡里：按钮先打开「设置 → 工具 → MCP 服务器」，回来后开了就接着安装，没开不写；已经装好只差服务器时只提示去打开。MCP Server 插件被禁用时不提示，只是没有这些工具，调试照常。入口还有「工具 → EmmyLua 调试 → 安装 MCP 到项目」和设置页「EmmyLua 调试」（显示本项目安装状态）。
-- **仅路由器模式**（2026.2 起）：IDE 默认把插件工具设成 Router-only（只能经 `execute_tool` 调，没有 schema 校验）。我们的类别 `alwaysIncluded = true`（`IdeMcpCompat.category`），2026.2 在路由器模式下仍直接列出，2026.3 默认不勾 Router-only；用户仍可改。文档和安装弹窗提示别给常用工具勾 Router-only。
-- **中文名**：IDE 的 tools/list 不带 `_meta`（2026.2 前也没有 `title`），中文名由 `IdeMcpCompat.describe` 附在 description 最后一行 `Title (zh): <中文名>`，面板按这个前缀读；改格式要同步面板。
-- **Lua 附加配置也接 Run 执行器**：`LuaDebugRunner` 收到 Run 时换成 Debug 执行器重新启动，所以 IDE 自带的 `execute_run_configuration` 和运行按钮也能开始 Lua 调试。
-- IDE 的 MCP 服务器接口 2025.2–2026.3 每版都在变：只有 `McpTool`、`McpToolsProvider`、`McpToolCallResultContent.Text` 稳定，`McpToolDescriptor`、输入 schema（2025.2 `McpToolInputSchema`，之后 `McpToolSchema`）、`McpToolCallResult`、客户端信息（2025.3 起 `McpCallInfo`）**一律经 `ide/IdeMcpCompat` 反射构造或读取**，不要在代码里直接调它们的构造函数。新版 IDE 改了接口时，在 `IdeMcpCompat` 的版本表里加一行，并用 `McpCompatTest` 验证（见「测试」）。
-- `McpTool.call` 是挂起函数；工具会阻塞（`wait` 最长 2 分钟、等用户确认），在 `runInterruptible(Dispatchers.IO)` 里跑，客户端取消时中断等待并返回 `cancelled`。
-- 旧版的独立 HTTP 服务（端口 9330）已删除；用户项目里旧的 `emmylua-debug` 配置项由「安装 MCP 到项目」删掉并换成 IDE 服务器那一项。
+  - 项目级配置（Claude Code、Cursor、VS Code、Gemini）在 `headers` 里写 `X-EmmyLua-Project` = 本项目目录，服务靠它选项目、Agent 不用传 `projectPath`；状态检查时这个头只要指向本机存在的目录就算装好（全组共用一份配置，别人的检出路径不同也不来回改），没有或目录不存在算过期。Codex 是用户级配置，不写。
+  - 写入规则：只合并我们这一项（用户在这一项里加的其他字段保留），其余原样保留；带注释、尾逗号的 JSONC 按结构只改原文里我们那几项（`json/Jsonc`），注释和排版不动；解析不了的不写，给手动片段；跟随原文件的缩进和换行；临时文件原子替换。每个客户端一个 `McpClientConfigWriter`：Claude Code `.mcp.json`（`type: http` + `url`）、Cursor `.cursor/mcp.json`（`url`）、VS Code / Copilot `.vscode/mcp.json`（`servers`，`type` + `url`）、Gemini CLI `.gemini/settings.json`（`httpUrl`）、Codex 用户级 `~/.codex/config.toml`（`[mcp_servers.emmylua]` 的 `url`）。
+  - 提示：项目打开后（项目里有 .lua 文件）和第一次启动 Lua 调试会话时检查；UE 项目打开时不单独弹，合进「EmmyLua 上手检查」的气泡（`onboarding/LuaOnboardingPrompt`，弹过后本次会话的 MCP 提示也不再弹），一个 IDE 会话每个项目最多弹一次，「不再提示」按项目记住（`LuaDebugProjectState.mcpPromptDismissed`）。服务没起来（端口全被占）时按钮打开「设置 → 工具 → EmmyLua 调试」换端口。入口还有「工具 → EmmyLua 调试 → 安装 MCP 到项目」和设置页「EmmyLua 调试」（显示本项目安装状态）。
+- **中文名**：tools/list 带 `title` 和 `_meta.titles`（`{"zh", "en"}`），面板按 `_meta.titles.zh` 显示。
+- **Lua 附加配置也接 Run 执行器**：`LuaDebugRunner` 收到 Run 时换成 Debug 执行器重新启动，所以运行按钮（和 IDE 自带 MCP 的 `execute_run_configuration`）也能开始 Lua 调试。
+- 工具会阻塞（`wait` 最长 2 分钟、等用户确认），HTTP 服务用 32 个线程的线程池，一个请求占一个线程直到返回，所以等待类动作都有上限（见「参数」）。
 
 ### 日志
 
@@ -101,5 +100,5 @@
 - 安装器（安装位置、各客户端格式、合并规则）用 `McpInstallerTest`。
 - `modules/debugger-mcp` 不依赖 IntelliJ，工具层用 `FakeBackend`（假引擎）单测，分发器（参数校验、错误格式、日志、调用记录）用 `McpDispatcherTest`。改工具时同步改 `LuaDebugToolsTest`。
 - `lua_code` 用 `FakeCodeBackend`（形状照 emmylua_ls 的真实回包）单测（`LuaCodeToolsTest`）；`LuaCodeRealServerTest` 用真的 emmylua_ls 跑一遍，只在环境变量 `EMMYLUA_LS` 指向可执行文件时运行，改了符号整形或 emmylua_ls 升级时跑一次。
-- IDE 适配用主插件的 `McpCompatTest`：编译用的 2025.2 总是测；其他版本把各版本 IDE 的 `plugins/mcpserver*/lib` 里的 MCP 服务器 jar（2026.2 起加 MCP Kotlin SDK 的 jar）放进 `EMMY_MCPSERVER_JARS/<版本>/` 再跑。2026.2 起的 jar 是 Java 25 字节码，在 Java 21 上测时先把类文件主版本号改成 65（只为验证构造参数，不进包）。
+- 服务（协议、会话、转发、Host / Origin 校验）用 `McpServerTest`，起真的 HTTP 服务在随机端口上测。
 - 云端拉不下 IntelliJ SDK 时，可以只用 kotlinc 编这个模块跑单测；主插件交给 CI。

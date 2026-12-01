@@ -104,7 +104,7 @@ object LuaDebugSessionStarter {
         ApplicationManager.getApplication().invokeLater({
             if (!project.isDisposed && !session.isStopped) LuaDebugSessionTabs.install(project, session)
         }, project.disposed)
-        // 第一次启动 Lua 调试会话时检查一次：IDE 的 MCP 服务器开没开、它的地址写进本项目的 Agent 配置没有。
+        // 第一次启动 Lua 调试会话时检查一次：插件的 MCP 服务起没起来、它的地址写进本项目的 Agent 配置没有。
         LuaMcpInstallPrompt.maybeShow(project, LuaMcpInstallPrompt.Trigger.SESSION_START)
     }
 }

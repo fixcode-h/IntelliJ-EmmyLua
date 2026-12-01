@@ -30,7 +30,7 @@ interface LuaDebugBackend {
 
     fun stopSession(sessionId: String): CompletableFuture<Unit>
 
-    // ---- IDE 运行配置（IDE 自带 MCP 的 execute_run_configuration 只能 Run，调试要从这里启动）----
+    // ---- IDE 运行配置（Agent 要以调试启动得从这里）----
 
     /** 项目里的运行配置；[RunConfigInfo.running] 表示正在运行或调试。 */
     fun listRunConfigurations(): List<RunConfigInfo> = emptyList()

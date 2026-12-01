@@ -19,6 +19,13 @@ interface LuaCodeBackend {
     /** 项目里和库目录（UE 声明、设置里的额外库）里的所有 `.lua` 文件。 */
     fun luaFiles(): List<LuaFile>
 
+    /**
+     * 只要项目脚本（[LuaFile.library] 为 false 的）时用这个：UE 项目的库目录（UE 声明）动辄上万个文件，
+     * search / references 每次都把它们列一遍、逐个判库，光这一步就要一两秒，而它们最后都会被滤掉。
+     * IDE 侧按项目范围查文件名索引，不碰库。
+     */
+    fun projectLuaFiles(): List<LuaFile> = luaFiles().filter { !it.library }
+
     /** 解析相对路径和模块名用的根：项目根、脚本根（UE 的 Content/Script）、内容根、库目录。 */
     fun baseDirs(): List<String>
 
@@ -39,6 +46,18 @@ interface LuaCodeBackend {
 
     /** textDocument/references。 */
     fun references(file: LuaFile, line: Int, col: Int, includeDeclaration: Boolean): CompletableFuture<List<CodeLocation>>
+
+    /** textDocument/definition（跳到定义：`require` 的模块、`self.x:Foo()` 这类按名字找不准的）。 */
+    fun definition(file: LuaFile, line: Int, col: Int): CompletableFuture<List<CodeLocation>>
+
+    /** textDocument/hover：类型、签名和注释（Markdown）；这个位置没有东西时 null。 */
+    fun hover(file: LuaFile, line: Int, col: Int): CompletableFuture<String?>
+
+    /**
+     * textDocument/diagnostic（拉取式诊断，emmylua_ls 支持）：文件没打开也能问。服务器还没索引到这个文件时 null。
+     * 替代 IDE 自带 MCP 的 get_file_problems（不再用 IDE 的 MCP 服务器）：Agent 改完 Lua 用它看有没有写错。
+     */
+    fun diagnostics(file: LuaFile): CompletableFuture<List<CodeDiagnostic>?>
 }
 
 sealed class ServerState {
@@ -79,3 +98,13 @@ data class WorkspaceSymbolHit(
 )
 
 data class CodeLocation(val path: String, val line: Int, val col: Int)
+
+/** 一条诊断。[severity] 是 LSP 的数值（1 错误、2 警告、3 信息、4 提示）。 */
+data class CodeDiagnostic(
+    val line: Int,
+    val col: Int,
+    val severity: Int,
+    val message: String,
+    val code: String? = null,
+    val endLine: Int = line,
+)

@@ -7,7 +7,7 @@ import com.intellij.openapi.ui.Messages
 import com.fixcode.intellij.lua.debug.api.LuaMcpService
 import com.fixcode.intellij.lua.debug.ui.LuaDebugBundle
 
-/** Tools > EmmyLua 调试 > 安装 MCP 到项目…：把 IDE 自带 MCP 服务器的地址写进本项目各 Agent 的配置。 */
+/** Tools > EmmyLua 调试 > 安装 MCP 到项目…：把插件 MCP 服务的地址写进本项目各 Agent 的配置。 */
 class InstallMcpAction : DumbAwareAction(
     LuaDebugBundle.message("action.installMcp"),
     LuaDebugBundle.message("action.installMcp.description"),
@@ -24,7 +24,7 @@ class InstallMcpAction : DumbAwareAction(
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
 }
 
-/** Tools > EmmyLua 调试 > 打开 MCP 服务器设置…：Lua 调试工具挂在 IDE 自带的 MCP 服务器上，开关和客户端配置都在那里。 */
+/** Tools > EmmyLua 调试 > MCP 设置…：打开「设置 → 工具 → EmmyLua 调试」（端口、安装状态），关掉后服务没在跑就再起一次。 */
 class OpenMcpServerSettingsAction : DumbAwareAction(
     LuaDebugBundle.message("action.openMcpSettings"),
     LuaDebugBundle.message("action.openMcpSettings.description"),
@@ -41,7 +41,7 @@ class OpenMcpServerSettingsAction : DumbAwareAction(
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
 }
 
-/** Tools > EmmyLua 调试 > MCP 状态：IDE 的 MCP 服务器开没开、地址、注册了哪些 Lua 调试工具。 */
+/** Tools > EmmyLua 调试 > MCP 状态：插件的 MCP 服务在没在跑、地址、提供了哪些工具。 */
 class ShowMcpStatusAction : DumbAwareAction(
     LuaDebugBundle.message("action.mcpStatus"),
     LuaDebugBundle.message("action.mcpStatus.description"),
@@ -61,9 +61,9 @@ object LuaMcpStatusText {
         val s = service.serverState()
         return when {
             !s.available -> LuaDebugBundle.message("mcp.state.unavailable")
-            !s.running -> LuaDebugBundle.message("mcp.state.stopped")
+            !s.running -> LuaDebugBundle.message("mcp.state.stopped", s.error?.let { "$it " } ?: "")
             else -> LuaDebugBundle.message(
-                "mcp.state.running", s.url ?: "", service.toolNames().joinToString(", "), s.activeClients,
+                "mcp.state.running", s.actualUrl?.let { "${s.url} → $it" } ?: s.url ?: "", service.toolNames().joinToString(", "), s.activeClients,
             )
         }
     }

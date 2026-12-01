@@ -185,7 +185,7 @@ object LuaOnboarding {
         val service = LuaMcpService.getInstance()
         val state = service?.serverState()
         if (service == null || state == null || !state.available) {
-            return Item(title, Status.OPTIONAL, "IDE 的 MCP Server 插件没启用：只是没有给 Agent 用的工具，调试照常。")
+            return Item(title, Status.OPTIONAL, "这个插件包里没有给 Agent 用的工具，调试照常。")
         }
         val root = service.installRoots(project).firstOrNull()
             ?: return Item(title, Status.OPTIONAL, "找不到可以安装的目录（项目没有本地目录）。")
@@ -194,26 +194,26 @@ object LuaOnboarding {
         }
         val installed = statuses.filter { it.installed && !it.outdated }
         val outdated = statuses.filter { it.outdated || it.legacy }
-        val openServer = Fix("打开 MCP 服务器设置") { service.openServerSettings(it) }
+        val openServer = Fix("打开 MCP 设置") { service.openServerSettings(it) }
         return when {
             installed.isNotEmpty() && state.running -> Item(
                 title, Status.OK,
-                "已写进 " + installed.joinToString("、") { it.client.displayName } + " 的配置（$root），IDE 的 MCP 服务器在运行。",
+                "已写进 " + installed.joinToString("、") { it.client.displayName } + " 的配置（$root），EmmyLua 的 MCP 服务在运行。",
                 listOf(chooseClients("管理…")),
             )
             installed.isNotEmpty() && outdated.isEmpty() -> Item(
-                title, Status.TODO, "配置已经写好，只差 IDE 的 MCP 服务器没开：Agent 连不上。", listOf(openServer),
+                title, Status.TODO, "配置已经写好，只差 EmmyLua 的 MCP 服务没起来（${state.error ?: "端口被占"}）：Agent 连不上，换个端口。", listOf(openServer),
             )
             outdated.isNotEmpty() -> Item(
                 title, Status.TODO,
-                "需要更新：" + outdated.joinToString("、") { it.client.displayName } + " 里的地址和 IDE 现在的不一致或是旧版的。" +
-                    if (state.running) "" else "IDE 的 MCP 服务器也没开，点更新会先打开它的设置。",
+                "需要更新：" + outdated.joinToString("、") { it.client.displayName } + " 里的地址不对，或还指向 IDE 自带的 MCP 服务器、旧版的 emmylua-debug。" +
+                    if (state.running) "" else "EmmyLua 的 MCP 服务也没起来，点更新会先打开设置换端口。",
                 listOf(Fix("一键更新") { LuaMcpInstallPrompt.installRecommended(it, root) }, chooseClients()),
             )
             else -> Item(
                 title, Status.TODO,
-                "还没安装到项目：Claude Code、Cursor 等 Agent 看不到 Lua 调试工具。安装位置：$root" +
-                    if (state.running) "" else "；IDE 的 MCP 服务器也没开，点安装会先打开它的设置。",
+                "还没安装到项目：Claude Code、Cursor 等 Agent 看不到 Lua 工具。安装位置：$root" +
+                    if (state.running) "" else "；EmmyLua 的 MCP 服务也没起来，点安装会先打开设置换端口。",
                 listOf(Fix("一键安装") { LuaMcpInstallPrompt.installRecommended(it, root) }, chooseClients(), openDoc("说明", DOC_MCP)),
             )
         }

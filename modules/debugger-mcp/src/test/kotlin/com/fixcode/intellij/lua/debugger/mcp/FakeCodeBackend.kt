@@ -1,5 +1,6 @@
 package com.fixcode.intellij.lua.debugger.mcp
 
+import com.fixcode.intellij.lua.debugger.mcp.code.CodeDiagnostic
 import com.fixcode.intellij.lua.debugger.mcp.code.CodeLocation
 import com.fixcode.intellij.lua.debugger.mcp.code.DocSymbol
 import com.fixcode.intellij.lua.debugger.mcp.code.LuaCodeBackend
@@ -48,6 +49,26 @@ class FakeCodeBackend(override val projectName: String = "Game", val root: Strin
         lastReference = Triple(file.path, line, col)
         return CompletableFuture.completedFuture(references)
     }
+
+    var definitions: List<CodeLocation> = emptyList()
+    var lastDefinition: Triple<String, Int, Int>? = null
+    var hoverText: String? = null
+    var lastHover: Triple<String, Int, Int>? = null
+    /** 文件路径 → 诊断；没有的文件回空表，值为 null 表示还没索引到 */
+    val problems = HashMap<String, List<CodeDiagnostic>?>()
+
+    override fun definition(file: LuaFile, line: Int, col: Int): CompletableFuture<List<CodeLocation>> {
+        lastDefinition = Triple(file.path, line, col)
+        return CompletableFuture.completedFuture(definitions)
+    }
+
+    override fun hover(file: LuaFile, line: Int, col: Int): CompletableFuture<String?> {
+        lastHover = Triple(file.path, line, col)
+        return CompletableFuture.completedFuture(hoverText)
+    }
+
+    override fun diagnostics(file: LuaFile): CompletableFuture<List<CodeDiagnostic>?> =
+        CompletableFuture.completedFuture(if (problems.containsKey(file.path)) problems[file.path] else emptyList())
 
     companion object {
         val MAIN_PANEL = """

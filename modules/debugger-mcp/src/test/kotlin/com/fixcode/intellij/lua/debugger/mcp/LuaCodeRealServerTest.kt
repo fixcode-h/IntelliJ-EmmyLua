@@ -1,5 +1,6 @@
 package com.fixcode.intellij.lua.debugger.mcp
 
+import com.fixcode.intellij.lua.debugger.mcp.code.CodeDiagnostic
 import com.fixcode.intellij.lua.debugger.mcp.code.CodeLocation
 import com.fixcode.intellij.lua.debugger.mcp.code.DocSymbol
 import com.fixcode.intellij.lua.debugger.mcp.code.LuaCodeBackend
@@ -111,6 +112,29 @@ class LuaCodeRealServerTest {
         assertFalse(fire.raw, fire.isError)
     }
 
+    @Test
+    fun `真服务器：definition info problems`() {
+        // Gun.lua 第 3 行调 GlobalHelper：跳到 MainPanel.lua 第 16 行的声明
+        val def = client.call(T, mapOf("action" to "definition", "file" to "Weapon/Gun.lua", "line" to 3, "query" to "GlobalHelper"))
+        println("definition GlobalHelper -> ${def.raw}")
+        assertFalse(def.raw, def.isError)
+        assertTrue(def.raw, items(def).any { (it["file"] as String).endsWith("MainPanel.lua") && it["line"] == 16L })
+
+        val info = client.call(T, mapOf("action" to "info", "query" to "GlobalHelper"))
+        println("info GlobalHelper -> ${info.raw}")
+        assertFalse(info.raw, info.isError)
+        assertTrue(info.raw, "GlobalHelper" in (info["info"] as String))
+
+        write("Content/Script/Bad.lua", "local t = {}\nprint(undefinedThing.x)\nlocal function f(a) return a end\nf(1, 2, 3)\n")
+        val bad = root.resolve("Content/Script/Bad.lua").toString()
+        // 新文件要通知服务器（IDE 里 LSP4IJ 会发 didChangeWatchedFiles）
+        server.notify("workspace/didChangeWatchedFiles", mapOf("changes" to listOf(mapOf("uri" to Path.of(bad).toUri().toString(), "type" to 1))))
+        val problems = client.call(T, mapOf("action" to "problems", "path" to "Bad.lua", "severity" to "all"))
+        println("problems Bad.lua -> ${problems.raw}")
+        assertFalse(problems.raw, problems.isError)
+        assertTrue(problems.raw, (problems["count"] as Long) > 0)
+    }
+
     /** 直接读工作区目录的后端，LSP 请求发给真的 emmylua_ls。 */
     private class RealBackend(private val root: Path, private val lsp: StdioLsp) : LuaCodeBackend {
         override val projectName = "real"
@@ -148,6 +172,41 @@ class LuaCodeRealServerTest {
                     val m = e as Map<*, *>
                     val (l, c) = start(m["range"] as Map<*, *>)
                     CodeLocation(path(m["uri"] as String), l, c)
+                }
+            }
+
+        private fun pos(file: LuaFile, line: Int, col: Int) = mapOf(
+            "textDocument" to mapOf("uri" to uri(file.path)),
+            "position" to mapOf("line" to line, "character" to col),
+        )
+
+        override fun definition(file: LuaFile, line: Int, col: Int): CompletableFuture<List<CodeLocation>> =
+            lsp.request("textDocument/definition", pos(file, line, col)).thenApply { r ->
+                val list = (r as? List<*>) ?: listOfNotNull(r)
+                list.mapNotNull { e ->
+                    val m = e as? Map<*, *> ?: return@mapNotNull null
+                    val uri = (m["uri"] ?: m["targetUri"]) as? String ?: return@mapNotNull null
+                    val (l, c) = start((m["range"] ?: m["targetSelectionRange"]) as Map<*, *>)
+                    CodeLocation(path(uri), l, c)
+                }
+            }
+
+        override fun hover(file: LuaFile, line: Int, col: Int): CompletableFuture<String?> =
+            lsp.request("textDocument/hover", pos(file, line, col)).thenApply { r ->
+                when (val c = (r as? Map<*, *>)?.get("contents")) {
+                    is Map<*, *> -> c["value"] as? String
+                    is String -> c
+                    is List<*> -> c.joinToString("\n\n") { (it as? Map<*, *>)?.get("value") as? String ?: it.toString() }
+                    else -> null
+                }
+            }
+
+        override fun diagnostics(file: LuaFile): CompletableFuture<List<CodeDiagnostic>?> =
+            lsp.request("textDocument/diagnostic", mapOf("textDocument" to mapOf("uri" to uri(file.path)))).thenApply { r ->
+                ((r as? Map<*, *>)?.get("items") as? List<*>)?.mapNotNull { e ->
+                    val m = e as? Map<*, *> ?: return@mapNotNull null
+                    val (l, c) = start(m["range"] as Map<*, *>)
+                    CodeDiagnostic(l, c, (m["severity"] as? Number)?.toInt() ?: 1, m["message"] as? String ?: "", m["code"]?.toString())
                 }
             }
 
@@ -195,6 +254,8 @@ class LuaCodeRealServerTest {
             send(mapOf("jsonrpc" to "2.0", "id" to id, "method" to method, "params" to params))
             return f
         }
+
+        fun notify(method: String, params: Any?) = send(mapOf("jsonrpc" to "2.0", "method" to method, "params" to params))
 
         @Synchronized
         private fun send(msg: Map<String, Any?>) {

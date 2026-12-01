@@ -57,34 +57,41 @@ class LuaCodeTools(
 
     fun all(): List<McpTool> = listOf(tool())
 
-    private val actions = arrayOf("search", "files", "outline", "references")
+    private val actions = arrayOf("search", "files", "outline", "references", "definition", "info", "problems")
 
     private fun tool() = McpTool(
         name = NAME,
         title = "Find Lua code",
         titleZh = "Lua 代码查找",
         description = ToolGuide(
-            what = "Finds Lua code via the IDE's EmmyLua language server (UnLua / slua / plain Lua). search: declarations by " +
+            what = "Finds and checks Lua code via the IDE's EmmyLua language server (UnLua / slua / plain Lua). search: declarations by " +
                 "name (functions, methods M:Foo, classes, module tables, fields, file-level variables); files: .lua files by name " +
-                "or require path; outline: one file's declarations in source order; references: where a symbol is used.",
+                "or require path; outline: one file's declarations in source order; references: where a symbol is used; " +
+                "definition: jump from a use (file+line) to its declaration; info: type, signature and doc comment of a symbol; " +
+                "problems: the language server's errors and warnings for a file.",
             useWhen = "you have a Lua name or part of one (function, method, class, GM/debug command, UI handler, name from a " +
                 "Lua error or log) and need file:line: search query='OBC' (CamelHumps -> OnButtonClicked), 'M:Fire', " +
                 "'UI.MainPanel.Show'. A require path or script name: files ('UI.MainPanel', 'MainPan'). Before reading a big " +
-                "script: outline, then read only the lines you need. Who calls it: references.",
+                "script: outline, then read only the lines you need. Who calls it: references. A call like self.x:Foo() or require(...) " +
+                "on a line you are reading: definition file+line+query. Parameter / field types before calling something: info. " +
+                "After editing a .lua file: problems path=<file> (undefined names, wrong arg count, syntax errors).",
             insteadOf = "grep/glob over script folders: one indexed lookup, declarations only, knows require paths and ':' methods.",
-            notFor = "C++ / Blueprint (UE or VS tools); runtime values (lua_debug_*). It waits up to a minute for indexing; on " +
-                "engine_unavailable grep instead.",
+            notFor = "C++ / Blueprint (UE or VS tools); runtime values (lua_debug_*); running the code. It waits up to a minute for " +
+                "indexing; on engine_unavailable grep instead.",
             results = "search: name, kind, container, file, line/col (1-based), sig, module, local, lib; files: name, path, " +
-                "module; outline: file, module, items; references: target, items {file, line, col, text}.",
+                "module; outline: file, module, items; references/definition: target, items {file, line, col, text}; info: target, " +
+                "info (markdown); problems: file, counts, items {line, col, severity, code, message}.",
         ).render(),
         inputSchema = schema {
-            string("action", "What to do: search / files / outline / references.", required = true, enum = actions.toList())
+            string("action", "What to do: search / files / outline / references / definition / info / problems.", required = true, enum = actions.toList())
             string("query", "search: name or fragment, 'Container.Name' / 'Container:Name' restricts the container. " +
-                "files: file name, fragment or module path. references: symbol name (alone, or with file+line to pick the spot).")
-            string("path", "outline: Lua file (absolute, relative to the project or the script root) or module name 'UI.MainPanel'.")
-            string("file", "references: Lua file of the symbol (same forms as path).")
-            integer("line", "references: 1-based line of the symbol in file.", minimum = 1)
-            integer("col", "references: 1-based column on that line (default: where query appears on the line).", minimum = 1)
+                "files: file name, fragment or module path. references/info: symbol name (alone, or with file+line to pick the spot). " +
+                "definition: the name on file+line to jump from.")
+            string("path", "outline/problems: Lua file (absolute, relative to the project or the script root) or module name 'UI.MainPanel'.")
+            string("file", "references/definition/info: Lua file of the symbol (same forms as path).")
+            integer("line", "references/definition/info: 1-based line of the symbol in file.", minimum = 1)
+            integer("col", "references/definition/info: 1-based column on that line (default: where query appears on the line).", minimum = 1)
+            string("severity", "problems: lowest severity to list: error / warning (default) / all.", enum = listOf("error", "warning", "all"))
             string("match", "search: fuzzy (default) or exact (case-sensitive name).", enum = listOf("fuzzy", "exact"))
             stringArray("kinds", "search/outline: filter, any of function (incl. methods), method, class, table (incl. classes), " +
                 "field, variable.", 6)
@@ -94,7 +101,7 @@ class LuaCodeTools(
                 "extra libraries, emmylua std).", enum = listOf("project", "all"))
             boolean("include_declaration", "references: list the declaration too (default true).")
             string("project", "Open IDE project name when several are open (default: the focused one).")
-            integer("limit", "Max items (search/files 30, references 50, outline 100; max 200).", minimum = 1, maximum = 200)
+            integer("limit", "Max items (search/files 30, references/definition 50, outline/problems 100; max 200).", minimum = 1, maximum = 200)
             integer("offset", "Items to skip (use nextOffset from the previous call).", minimum = 0)
         },
         level = PermissionLevel.READ,
@@ -105,7 +112,10 @@ class LuaCodeTools(
             "files" -> files(a)
             "outline" -> outline(a)
             "references" -> references(a)
-            else -> throw ToolArgumentException("缺少参数 'action'（search / files / outline / references）")
+            "definition" -> definition(a)
+            "info" -> info(a)
+            "problems" -> problems(a)
+            else -> throw ToolArgumentException("缺少参数 'action'（${actions.joinToString(" / ")}）")
         }
     }
 
@@ -123,8 +133,11 @@ class LuaCodeTools(
         val container = a.string("container")?.trim()?.takeIf { it.isNotEmpty() } ?: qualifier
 
         val b = pickBackend(a, null)
+        val started = System.nanoTime()
         // emmylua_ls 用不了（没装、被停用）时整份按文本查，不让 Agent 只拿到一句错误
         val down = try { requireServer(b); null } catch (e: ToolException) { if (e.code == "engine_unavailable") e.message else throw e }
+        // workspace/symbol 先发出去，和扫项目文件同时跑：以前扫完才发，两段耗时相加
+        val wsFuture = if (down == null) b.workspaceSymbols(name) else null
         val index = if (down == null) projectIndex(b) else textIndex(b)
         val hits = ArrayList<Hit>()
         val seen = HashSet<String>()
@@ -146,8 +159,10 @@ class LuaCodeTools(
         }
         for ((ctx, decls) in index.files) for (d in decls) consider(ctx, d)
         // workspace/symbol 补上 documentSymbol 不列的类型和全局（含库目录里的，项目范围时滤掉）
-        val ws = if (down != null) emptyList()
-            else runCatching { await(b.workspaceSymbols(name), timeouts.requestMillis, "workspace/symbol") }.getOrNull().orEmpty()
+        val wsAt = System.nanoTime()
+        val ws = if (wsFuture == null) emptyList()
+            else runCatching { await(wsFuture, timeouts.requestMillis, "workspace/symbol") }.getOrNull().orEmpty()
+        index.timing.ws = elapsedMs(wsAt)
         val known = index.byPath
         for (h in ws) {
             val ctx = known[norm(h.path)] ?: FileCtx(LuaFile(h.path, library = true), LuaSymbols.moduleName(h.path, index.bases))
@@ -163,6 +178,8 @@ class LuaCodeTools(
         projectNote(b, m)
         index.note(hits.isEmpty())?.let { m["note"] = it }
         if (down != null) m["note"] = "emmylua_ls 用不了，这次只按文本认了行首的 function / 赋值：$down"
+        index.timing.total = elapsedMs(started)
+        index.timing.json()?.let { m["slow"] = it }
         if (hits.isEmpty() && m["note"] == null) {
             m["note"] = "没有找到名字匹配 '$query' 的 Lua 声明" + (if (!all) "（只查了项目脚本，库里的用 scope=all）" else "") +
                 "。emmylua_ls 不列出 `M.x = 1` 这类在表外赋值的字段：找这种用 grep。"
@@ -222,24 +239,38 @@ class LuaCodeTools(
     private fun references(a: JsonArgs): Map<String, Any?> {
         val includeDecl = a.bool("include_declaration", true)
         val (limit, offset) = paging(a, 50)
+        val b = pickBackend(a, a.string("file")?.trim()?.takeIf { it.isNotEmpty() })
+        requireServer(b)
+        val t = locate(a, b, "references")
+        var note = t.note
+        val locations = await(b.references(t.file, t.line, t.col, includeDecl), timeouts.requestMillis, "textDocument/references")
+            .sortedWith(compareBy<CodeLocation> { it.path.lowercase() }.thenBy { it.line }.thenBy { it.col })
+        val m = obj("target" to targetJson(t))
+        m.putAll(locationsJson(b, locations, offset, limit))
+        projectNote(b, m)
+        if (locations.isEmpty()) note = (note?.let { "$it " } ?: "") + "emmylua_ls 没有找到引用（位置不在名字上时也会这样：检查 line/col）。"
+        note?.let { m["note"] = it }
+        return m
+    }
+
+    /** 要查的位置：file + line（+ col 或 query）给的那一处，或只给名字时按名字找到的声明。 */
+    private class Target(val file: LuaFile, val line: Int, val col: Int, val name: String?, val note: String?)
+
+    private fun locate(a: JsonArgs, b: LuaCodeBackend, action: String, byNameAllowed: Boolean = true): Target {
         val query = a.string("query")?.trim()?.takeIf { it.isNotEmpty() }
         val fileArg = a.string("file")?.trim()?.takeIf { it.isNotEmpty() }
         val line = a.int("line", 1, Int.MAX_VALUE)
         val col = a.int("col", 1, Int.MAX_VALUE)
-        if (fileArg == null && query == null) throw ToolArgumentException("references 要给 'query'（符号名），或 'file' + 'line' + 'col' / 'query'")
+        if (!byNameAllowed && (fileArg == null || line == null)) {
+            throw ToolArgumentException("$action 要给 'file' + 'line'（1 起）+ 'query'（那一行上的名字）或 'col'；只知道名字时用 $NAME action=search")
+        }
+        if (fileArg == null && query == null) throw ToolArgumentException("$action 要给 'query'（符号名），或 'file' + 'line' + 'col' / 'query'")
         if (fileArg != null && line == null) throw ToolArgumentException("给了 'file' 还要给 'line'（1 起）")
         if ((line != null || col != null) && fileArg == null) throw ToolArgumentException("'line' / 'col' 要和 'file' 一起给")
-
-        val b = pickBackend(a, fileArg)
-        requireServer(b)
         val bases = b.baseDirs()
-        var note: String? = null
-        val target: Triple<LuaFile, Int, Int>
-        val targetName: String?
         if (fileArg != null) {
             val file = resolve(b, fileArg, bases)
-            val text = b.readText(file)
-            val lineText = text?.lines()?.getOrNull(line!! - 1)
+            val lineText = b.readText(file)?.lines()?.getOrNull(line!! - 1)
             val c0 = when {
                 col != null -> col - 1
                 query != null -> {
@@ -249,52 +280,124 @@ class LuaCodeTools(
                 }
                 else -> throw ToolArgumentException("给了 'file' + 'line' 还要给 'col' 或 'query'")
             }
-            target = Triple(file, line!! - 1, c0)
-            targetName = query ?: lineText?.let { identifierAt(it, c0) }
-        } else {
-            // 只给名字：先按名字找声明（区分大小写的完全匹配优先），用最好的那个
-            val (qualifier, name) = LuaSymbols.splitQuery(query!!)
-            val index = projectIndex(b)
-            val candidates = ArrayList<Pair<FileCtx, LuaDecl>>()
-            for ((ctx, decls) in index.files) for (d in decls) {
-                if (d.name == name && LuaSymbols.containerMatches(d, ctx.module, qualifier, exact = false)) candidates += ctx to d
-            }
-            if (candidates.isEmpty()) {
-                val ws = runCatching { await(b.workspaceSymbols(name), timeouts.requestMillis, "workspace/symbol") }.getOrNull().orEmpty()
-                for (h in ws.filter { it.name.substringAfterLast(':').substringAfterLast('.') == name }) {
-                    val ctx = index.byPath[norm(h.path)] ?: FileCtx(LuaFile(h.path, library = true), null)
-                    candidates += ctx to LuaSymbols.fromWorkspace(h)
-                }
-            }
-            if (candidates.isEmpty()) {
-                throw ToolException("target_not_found", "没有找到名为 '$query' 的 Lua 声明：先 $NAME action=search 找到它，再用 file + line + col 查引用。")
-            }
-            candidates.sortWith(compareBy<Pair<FileCtx, LuaDecl>> { it.second.isLocal }.thenBy { it.first.file.library }
-                .thenBy { it.second.kind.rank }.thenBy { it.first.file.path.lowercase() }.thenBy { it.second.line })
-            val (ctx, d) = candidates[0]
-            target = Triple(ctx.file, d.line, d.col)
-            targetName = d.qualifiedName
-            if (candidates.size > 1) {
-                note = "'$query' 有 ${candidates.size} 处声明，查的是第一处；别的用 $NAME action=search 找到后给 file + line + col。"
+            return Target(file, line!! - 1, c0, query ?: lineText?.let { identifierAt(it, c0) }, null)
+        }
+        // 只给名字：先按名字找声明（区分大小写的完全匹配优先），用最好的那个
+        val (qualifier, name) = LuaSymbols.splitQuery(query!!)
+        val index = projectIndex(b)
+        val candidates = ArrayList<Pair<FileCtx, LuaDecl>>()
+        for ((ctx, decls) in index.files) for (d in decls) {
+            if (d.name == name && LuaSymbols.containerMatches(d, ctx.module, qualifier, exact = false)) candidates += ctx to d
+        }
+        if (candidates.isEmpty()) {
+            val ws = runCatching { await(b.workspaceSymbols(name), timeouts.requestMillis, "workspace/symbol") }.getOrNull().orEmpty()
+            for (h in ws.filter { it.name.substringAfterLast(':').substringAfterLast('.') == name }) {
+                val ctx = index.byPath[norm(h.path)] ?: FileCtx(LuaFile(h.path, library = true), null)
+                candidates += ctx to LuaSymbols.fromWorkspace(h)
             }
         }
+        if (candidates.isEmpty()) {
+            throw ToolException("target_not_found", "没有找到名为 '$query' 的 Lua 声明：先 $NAME action=search 找到它，再用 file + line + col 查。")
+        }
+        candidates.sortWith(compareBy<Pair<FileCtx, LuaDecl>> { it.second.isLocal }.thenBy { it.first.file.library }
+            .thenBy { it.second.kind.rank }.thenBy { it.first.file.path.lowercase() }.thenBy { it.second.line })
+        val (ctx, d) = candidates[0]
+        val note = if (candidates.size > 1) "'$query' 有 ${candidates.size} 处声明，查的是第一处；别的用 $NAME action=search 找到后给 file + line + col。" else null
+        return Target(ctx.file, d.line, d.col, d.qualifiedName, note)
+    }
 
-        val locations = await(b.references(target.first, target.second, target.third, includeDecl), timeouts.requestMillis, "textDocument/references")
-            .sortedWith(compareBy<CodeLocation> { it.path.lowercase() }.thenBy { it.line }.thenBy { it.col })
+    /** 每个文件读一次，给出那一行的内容，Agent 不用再逐个打开。 */
+    private fun locationsJson(b: LuaCodeBackend, locations: List<CodeLocation>, offset: Int, limit: Int): LinkedHashMap<String, Any?> {
         val slice = locations.drop(offset).take(limit)
-        // 每个文件读一次，给出那一行的内容，Agent 不用再逐个打开
         val texts = HashMap<String, List<String>?>()
-        val m = obj("target" to obj("name" to targetName, "file" to target.first.path, "line" to target.second + 1, "col" to target.third + 1))
-        m.putAll(page(slice, offset, locations.size > offset + slice.size, locations.size, ResultJson.BUDGET) { loc ->
+        return page(slice, offset, locations.size > offset + slice.size, locations.size, ResultJson.BUDGET) { loc ->
             val lines = texts.getOrPut(norm(loc.path)) {
                 (b.fileAt(loc.path) ?: LuaFile(loc.path)).let { f -> b.readText(f)?.lines() }
             }
             obj("file" to loc.path, "line" to loc.line + 1, "col" to loc.col + 1,
                 "text" to lines?.getOrNull(loc.line)?.trim()?.let { if (it.length > 160) it.take(159) + "…" else it })
+        }
+    }
+
+    private fun targetJson(t: Target) = obj("name" to t.name, "file" to t.file.path, "line" to t.line + 1, "col" to t.col + 1)
+
+    // ======================================================================= definition
+
+    private fun definition(a: JsonArgs): Map<String, Any?> {
+        val (limit, offset) = paging(a, 50)
+        val b = pickBackend(a, a.string("file")?.trim())
+        requireServer(b)
+        val t = locate(a, b, "definition", byNameAllowed = false)
+        val started = System.nanoTime()
+        // 文件还没索引到时服务器回空：等一会儿再问（和 outline 一样），不把「还没建完」当成「没有定义」
+        val locations = untilIndexed(started, fileWaitMillis(b, t.file)) {
+            await(b.definition(t.file, t.line, t.col), timeouts.requestMillis, "textDocument/definition").takeIf { it.isNotEmpty() }
+        }.orEmpty().sortedWith(compareBy<CodeLocation> { it.path.lowercase() }.thenBy { it.line })
+        val m = obj("target" to targetJson(t))
+        m.putAll(locationsJson(b, locations, offset, limit))
+        projectNote(b, m)
+        if (locations.isEmpty()) {
+            m["note"] = "emmylua_ls 没找到这里的定义（位置不在名字上、动态取的字段、或 C++ 导出的类型都会这样）：检查 line/col，或用 $NAME action=search 按名字找。"
+        }
+        return m
+    }
+
+    // ======================================================================= info
+
+    private fun info(a: JsonArgs): Map<String, Any?> {
+        val b = pickBackend(a, a.string("file")?.trim())
+        requireServer(b)
+        val t = locate(a, b, "info")
+        val text = untilIndexed(System.nanoTime(), fileWaitMillis(b, t.file)) {
+            await(b.hover(t.file, t.line, t.col), timeouts.requestMillis, "textDocument/hover")?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        val m = obj("target" to targetJson(t))
+        if (text != null) {
+            val cut = text.length > ResultJson.BUDGET
+            m["info"] = if (cut) text.take(ResultJson.BUDGET) + "…" else text
+            if (cut) m["truncated"] = true
+        }
+        projectNote(b, m)
+        val note = listOfNotNull(t.note, if (text == null) "emmylua_ls 在这个位置没有信息（位置不在名字上时也会这样：检查 line/col）。" else null)
+        if (note.isNotEmpty()) m["note"] = note.joinToString(" ")
+        return m
+    }
+
+    // ======================================================================= problems
+
+    private fun problems(a: JsonArgs): Map<String, Any?> {
+        val path = a.requireString("path")
+        val (limit, offset) = paging(a, 100)
+        val min = when (a.choice("severity", "warning", "error", "warning", "all")) {
+            "error" -> 1
+            "warning" -> 2
+            else -> 4
+        }
+        val b = pickBackend(a, path)
+        val file = resolve(b, path, b.baseDirs())
+        requireServer(b)
+        val all = untilIndexed(System.nanoTime(), fileWaitMillis(b, file)) {
+            await(b.diagnostics(file), timeouts.requestMillis, "textDocument/diagnostic")
+        }
+        val m = obj("file" to file.path)
+        if (all == null) {
+            m.putAll(page(emptyList<CodeDiagnostic>(), 0, false, 0, ResultJson.BUDGET) { null })
+            m["note"] = "emmylua_ls 没给这个文件的诊断（还没索引到、被 .emmyrc.json 排除或太大），这次没法检查。"
+            projectNote(b, m)
+            return m
+        }
+        val lines = b.readText(file)?.lines()
+        val shown = all.filter { it.severity in 1..min }.sortedWith(compareBy<CodeDiagnostic> { it.severity }.thenBy { it.line }.thenBy { it.col })
+        m["errors"] = all.count { it.severity == 1 }.takeIf { it > 0 }
+        m["warnings"] = all.count { it.severity == 2 }.takeIf { it > 0 }
+        val slice = shown.drop(offset).take(limit)
+        m.putAll(page(slice, offset, shown.size > offset + slice.size, shown.size, ResultJson.BUDGET) { d ->
+            obj("line" to d.line + 1, "col" to d.col + 1, "severity" to SEVERITY.getOrElse(d.severity - 1) { "hint" }, "code" to d.code,
+                "message" to d.message.let { if (it.length > 300) it.take(299) + "…" else it },
+                "text" to lines?.getOrNull(d.line)?.trim()?.let { if (it.length > 160) it.take(159) + "…" else it })
         })
         projectNote(b, m)
-        if (locations.isEmpty()) note = (note?.let { "$it " } ?: "") + "emmylua_ls 没有找到引用（位置不在名字上时也会这样：检查 line/col）。"
-        note?.let { m["note"] = it }
+        if (shown.isEmpty() && all.isNotEmpty()) m["note"] = "没有${if (min == 1) "错误" else "错误和警告"}；另有 ${all.size} 条更低级别的提示（severity=all 查看）。"
         return m
     }
 
@@ -327,6 +430,23 @@ class LuaCodeTools(
     /** [excludedAt] 不为 0：emmylua_ls 一直不给这个文件结果，那时起认定它不收，到 excludedRecheckMillis 再问。 */
     private class CachedFile(val stamp: Long, val decls: List<LuaDecl>, val excludedAt: Long = 0)
 
+    /**
+     * 一次 search 各段的耗时（毫秒）。总时长超过 [SLOW_MS] 才写进结果的 `slow`，平时不占 token；
+     * 用户报「查找慢」时看它就知道慢在列文件、问 documentSymbol（[asked] 个文件）还是 workspace/symbol。
+     */
+    private class Timing {
+        var files = 0L
+        var lsp = 0L
+        var ws = 0L
+        var total = 0L
+        var asked = 0
+
+        fun json(): Map<String, Any?>? = if (total < SLOW_MS) null
+            else obj("ms" to total, "listFiles" to files, "documentSymbol" to lsp, "askedFiles" to asked.takeIf { it > 0 }, "workspaceSymbol" to ws)
+    }
+
+    private fun elapsedMs(since: Long) = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - since)
+
     private inner class ProjectIndex(
         val files: List<Pair<FileCtx, List<LuaDecl>>>,
         val byPath: Map<String, FileCtx>,
@@ -335,6 +455,7 @@ class LuaCodeTools(
         val skipped: Int,
         /** emmylua_ls 不收的项目文件（路径），没查它们 */
         val excluded: List<String>,
+        val timing: Timing = Timing(),
     ) {
         /** [empty]：这次没有命中。不收的文件只在没命中时提一句，免得每次搜索都带同一句话。 */
         fun note(empty: Boolean): String? = when {
@@ -349,18 +470,28 @@ class LuaCodeTools(
     /** 每个项目一份：路径 → (文件版本, 声明)。文件变了（版本不同）才重新问服务器。 */
     private val caches = ConcurrentHashMap<String, ConcurrentHashMap<String, CachedFile>>()
 
-    /** 项目脚本（不含库目录：UE 声明动辄上万个文件，库里的类型和全局由 workspace/symbol 补）的声明。 */
+    /**
+     * 项目脚本（不含库目录：UE 声明动辄上万个文件，库里的类型和全局由 workspace/symbol 补）的声明。
+     *
+     * 认定不收的文件（[CachedFile.excludedAt]）到了复查时间、或内容变了，都不在这次调用里等：以前它们和新文件一样进
+     * 「等索引」循环，服务器照旧回 null，要空等 stallPolls 轮（默认 3 秒）才放弃，而复查间隔是 10 分钟，
+     * Agent 隔一会儿查一次就几乎次次撞上（用户 2026-12-01 报一次 search 5.5 秒）。现在先按文本认声明交差，
+     * 后台问一次服务器，给了结果就换进缓存。
+     */
     private fun projectIndex(b: LuaCodeBackend): ProjectIndex {
+        val timing = Timing()
+        val listAt = System.nanoTime()
         val bases = b.baseDirs()
-        val all = b.luaFiles()
-        val project = all.filter { !it.library }
+        val project = b.projectLuaFiles()
+        timing.files = elapsedMs(listAt)
         val cache = caches.getOrPut(b.projectName) { ConcurrentHashMap() }
         // 删掉已经不在的文件
         val live = project.mapTo(HashSet()) { norm(it.path) }
         cache.keys.removeIf { it !in live }
 
+        // 只放项目文件：库里的命中（workspace/symbol）调用方按路径对不上时自己当库文件处理
         val byPath = HashMap<String, FileCtx>()
-        for (f in all) byPath[norm(f.path)] = FileCtx(f, LuaSymbols.moduleName(f.path, bases))
+        for (f in project) byPath[norm(f.path)] = FileCtx(f, LuaSymbols.moduleName(f.path, bases))
         val result = ArrayList<Pair<FileCtx, List<LuaDecl>>>()
         val todo = ArrayList<FileCtx>()
         val excluded = ArrayList<String>()
@@ -369,10 +500,14 @@ class LuaCodeTools(
             val ctx = byPath.getValue(norm(f.path))
             val hit = cache[norm(f.path)]
             when {
-                hit == null || hit.stamp != f.stamp -> todo += ctx
+                hit == null -> todo += ctx
+                hit.excludedAt != 0L && (hit.stamp != f.stamp || nowMs - hit.excludedAt >= timeouts.excludedRecheckMillis) -> {
+                    excluded += f.path
+                    result += ctx to recheckExcluded(b, ctx, hit, cache, nowMs)
+                }
+                hit.stamp != f.stamp -> todo += ctx
                 hit.excludedAt == 0L -> result += ctx to hit.decls
-                nowMs - hit.excludedAt < timeouts.excludedRecheckMillis -> { excluded += f.path; result += ctx to hit.decls }
-                else -> todo += ctx
+                else -> { excluded += f.path; result += ctx to hit.decls }
             }
         }
         var skipped = 0
@@ -404,7 +539,32 @@ class LuaCodeTools(
         val pending = waiting.size
         // 等到上限还没索引到的：这次先按文本查，不缓存，下次再问服务器
         for (ctx in waiting) result += ctx to LuaSymbols.textDeclarations(b.readText(ctx.file))
-        return ProjectIndex(result, byPath, bases, pending, skipped, excluded)
+        timing.lsp = elapsedMs(started)
+        timing.asked = todo.size
+        return ProjectIndex(result, byPath, bases, pending, skipped, excluded, timing)
+    }
+
+    /**
+     * 认定不收的文件到了复查时间或内容变了：这次按（新）文本认声明，马上记成「刚复查过」免得并发的调用再发；
+     * 后台问一次服务器，给了符号就换成正常缓存，下次搜索就用上。
+     */
+    private fun recheckExcluded(b: LuaCodeBackend, ctx: FileCtx, hit: CachedFile, cache: ConcurrentHashMap<String, CachedFile>, nowMs: Long): List<LuaDecl> {
+        val key = norm(ctx.file.path)
+        val decls = if (hit.stamp == ctx.file.stamp) hit.decls else LuaSymbols.textDeclarations(b.readText(ctx.file))
+        cache[key] = CachedFile(ctx.file.stamp, decls, nowMs)
+        runCatching {
+            b.documentSymbols(ctx.file).orTimeout(timeouts.requestMillis, TimeUnit.MILLISECONDS).thenAccept { symbols ->
+                if (symbols == null) return@thenAccept
+                val text = b.readText(ctx.file)
+                val lsp = LuaSymbols.declarations(symbols, text)
+                if (symbols.isEmpty() && lsp.isEmpty()) return@thenAccept
+                // 期间文件又变了（缓存里已不是这一版）就不覆盖，下次按新版本再来
+                cache.computeIfPresent(key) { _, cur ->
+                    if (cur.stamp == ctx.file.stamp) CachedFile(ctx.file.stamp, LuaSymbols.merge(lsp, LuaSymbols.textDeclarations(text))) else cur
+                }
+            }
+        }
+        return decls
     }
 
     /** 只按文本认声明的符号表（emmylua_ls 用不了时）。 */
@@ -518,7 +678,7 @@ class LuaCodeTools(
     }
 
     /**
-     * 选项目：给了 `project` 按名字；给了 `projectPath`（IDE 自带工具的写法，见 [McpTool.hiddenArgs]）按路径；
+     * 选项目：给了 `project` 按名字；给了 `projectPath`（JetBrains 工具的写法，或请求头 `X-EmmyLua-Project`，见 [McpTool.hiddenArgs]）按路径；
      * 给了绝对路径选包含它的；否则焦点项目（列表第一个）。
      */
     private fun pickBackend(a: JsonArgs, path: String?): LuaCodeBackend {
@@ -615,7 +775,12 @@ class LuaCodeTools(
     companion object {
         const val NAME = "lua_code"
 
-        /** IDE 自带工具通用的项目参数，我们不写进 schema 但接受（见 [McpTool.hiddenArgs]） */
+        private val SEVERITY = listOf("error", "warning", "info", "hint")
+
+        /** search 超过这么久才在结果里带各段耗时 */
+        const val SLOW_MS = 2_000L
+
+        /** 通用的项目参数，我们不写进 schema 但接受（见 [McpTool.hiddenArgs]） */
         const val PROJECT_PATH = McpTool.PROJECT_PATH
     }
 }

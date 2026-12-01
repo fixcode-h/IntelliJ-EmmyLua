@@ -6,21 +6,21 @@ import com.intellij.openapi.project.Project
 import java.nio.file.Path
 
 /**
- * MCP 调试工具给 UI 用的门面：设置页、「MCP 服务器没开」提示、Agent 页都只认这个接口。
+ * MCP 调试工具给 UI 用的门面：设置页、「MCP 服务没起来」提示、Agent 页都只认这个接口。
  * 由「MCP」实现并注册到 `com.fixcode.intellij.lua.debug.mcpService`。
  *
- * 工具注册在 IDE 自带的 MCP 服务器上（2025.2 起内置），端口和开关归它管；这里报告它的状态、给出打开它设置页的入口，
- * 并且「安装 MCP 到项目」：把 IDE 服务器的地址写进项目里各 Agent 的配置文件。是否允许任意 Lua 存在
+ * 工具由插件自己的 MCP 服务提供（`http://127.0.0.1:9330/mcp`，2026-12-01 起不再挂在 IDE 自带的 MCP 服务器上）；
+ * 这里报告它的状态，并且「安装 MCP 到项目」：把它的地址写进项目里各 Agent 的配置文件。端口和是否允许任意 Lua 存在
  * [com.fixcode.intellij.lua.debug.ui.settings.LuaDebugSettings]。
  */
 interface LuaMcpService {
-    /** IDE 自带 MCP 服务器的状态。读的是内存里的状态，可以在 EDT 上调。 */
+    /** 插件 MCP 服务的状态。读的是内存里的状态，可以在 EDT 上调。 */
     fun serverState(): LuaMcpServerState
 
-    /** 打开「设置 → 工具 → MCP 服务器」。 */
+    /** 打开「设置 → 工具 → EmmyLua 调试」（端口），关掉后服务没在跑就再起一次。 */
     fun openServerSettings(project: Project?)
 
-    /** 注册给 IDE MCP 服务器的工具名。 */
+    /** 服务提供的工具名。 */
     fun toolNames(): List<String>
 
     /**
@@ -33,7 +33,7 @@ interface LuaMcpService {
     fun installStatus(project: Project, root: Path): List<LuaMcpClientStatus>
 
     /**
-     * 写入/更新配置（合并不覆盖，写的是 IDE MCP 服务器的地址）。返回每个客户端的结果；失败项带要手动粘贴的片段。
+     * 写入/更新配置（合并不覆盖，写的是插件 MCP 服务的地址，顺手删掉以前装的 IDE 自带 MCP 服务器那一项）。返回每个客户端的结果；失败项带要手动粘贴的片段。
      * 阻塞，UI 在后台调用，写完后 UI 负责刷新 VFS 和提示加入版本管理。
      */
     fun install(project: Project, root: Path, clients: Collection<LuaMcpClient>): List<LuaMcpInstallResult>
@@ -61,20 +61,20 @@ interface LuaMcpService {
 }
 
 data class LuaMcpServerState(
-    /** IDE 里有 MCP Server 插件（JetBrains 自带，可能被用户禁用）。 */
+    /** 这个插件包里有 MCP 工具（总是 true，留着给 UI 判断）。 */
     val available: Boolean,
-    /** 「设置 → 工具 → MCP 服务器」里开了，并且服务在跑。 */
+    /** 服务在跑。 */
     val running: Boolean,
-    /** 客户端连接用的地址：服务在跑时取 IDE 给出的；没跑时按设置里的端口拼（2026.1 起 `/stream`，之前 `/sse`）。 */
+    /** 写进客户端配置的地址（设置里的端口）。 */
     val url: String? = null,
-    /** 最近 10 分钟调用过 Lua 调试工具的客户端数。 */
+    /** 设置里的端口被另一个 IDE 占着、这个 IDE 落在别的端口时的实际地址；请求打到默认端口那个 IDE 后按项目转过来。 */
+    val actualUrl: String? = null,
+    /** 最近 10 分钟调用过工具的客户端数。 */
     val activeClients: Int = 0,
-    /** 写进客户端配置的条目名：照 IDE 自己「自动配置」用的（2025.x `jetbrains`，2026.1 起按产品名）。 */
+    /** 写进客户端配置的条目名（`emmylua`）。 */
     val serverName: String? = null,
-    /** 端口或条目名读不到 IDE 的设置、是按默认值写的（弹窗里说明）。 */
-    val guessed: Boolean = false,
-    /** 这个版本的 IDE 要求请求带令牌头（名字），配置里写成从同名环境变量展开。 */
-    val authHeader: String? = null,
+    /** 没起来的原因（端口都被占）。 */
+    val error: String? = null,
 )
 
 /** 支持写入配置的 MCP 客户端。 */
@@ -92,11 +92,11 @@ data class LuaMcpClientStatus(
     val configFile: Path,
     /** 对应目录已存在（例如有 .cursor/），安装对话框默认勾选。 */
     val detected: Boolean,
-    /** 配置里有 IDE MCP 服务器这一项。 */
+    /** 配置里有我们这一项。 */
     val installed: Boolean,
-    /** 已安装但地址和 IDE 现在的不一致，或者还留着旧版的 emmylua-debug 项，需要更新。 */
+    /** 已安装但地址不一致，或者还留着旧条目（旧版的 emmylua-debug、IDE 自带 MCP 服务器那一项），需要更新。 */
     val outdated: Boolean = false,
-    /** 还有旧版插件服务（9330 端口）留下的 emmylua-debug 项。 */
+    /** 还有旧条目：旧版的 emmylua-debug，或以前装的 IDE 自带 MCP 服务器那一项。 */
     val legacy: Boolean = false,
     /** 文件解析失败等。 */
     val error: String? = null,
@@ -120,7 +120,7 @@ data class LuaMcpCallRecord(
     val argsSummary: String,
     val resultSummary: String,
     val success: Boolean,
-    /** 发起调用的客户端名（IDE MCP 服务器给出的 clientInfo.name，拿不到时为空）。 */
+    /** 发起调用的客户端名（initialize 时的 clientInfo.name，拿不到时为空）。 */
     val clientName: String? = null,
     val sessionId: String? = null,
 )

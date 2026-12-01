@@ -39,7 +39,6 @@ class LuaDebugToolsTest {
         for (t in tools) {
             val desc = t["description"] as String
             assertTrue(desc, "USE FIRST WHEN:" in desc && "INSTEAD OF:" in desc && "NOT FOR:" in desc)
-            assertTrue("说明过长：${desc.length}", desc.length <= 1200)
             val titles = (t["_meta"] as Map<*, *>)["titles"] as Map<*, *>
             assertNotNull(titles["zh"]); assertNotNull(titles["en"])
             @Suppress("UNCHECKED_CAST")

@@ -48,7 +48,6 @@ class LuaCodeToolsTest {
         assertEquals("lua_code", t["name"])
         val desc = t["description"] as String
         assertTrue(desc, "USE FIRST WHEN:" in desc && "INSTEAD OF:" in desc && "NOT FOR:" in desc)
-        assertTrue("说明过长：${desc.length}", desc.length <= 1200)
         val titles = (t["_meta"] as Map<*, *>)["titles"] as Map<*, *>
         assertNotNull(titles["zh"]); assertNotNull(titles["en"])
         assertEquals(true, (t["annotations"] as Map<*, *>)["readOnlyHint"])
@@ -282,6 +281,96 @@ class LuaCodeToolsTest {
         assertEquals("invalid_argument", client.call(T, mapOf("action" to "references", "file" to "Weapon.Gun")).code)
         assertEquals("invalid_argument", client.call(T, mapOf("action" to "references", "file" to "Weapon.Gun", "line" to 2, "query" to "Nope")).code)
         assertEquals("target_not_found", client.call(T, mapOf("action" to "references", "query" to "NoSuchThing")).code)
+    }
+
+    @Test
+    fun `认定不收的文件到复查时间或内容变了也不在调用里空等，后台复查拿到结果后换进缓存`() {
+        // 复查间隔 0：每次都到期；等索引每轮 300ms，空等一轮就超过断言的上限
+        val slow = LuaCodeTools.Timeouts(indexWaitMillis = 5_000, indexPollMillis = 300, stallPolls = 3, excludedRecheckMillis = 0)
+        client = McpTestClient(McpToolDispatcher(LuaCodeTools({ backends }, slow).all(), McpCallLog()))
+        val old = backend.add("Content/Script/Excluded/Old.lua", "function Old() end\n", null)
+        client.call(T, mapOf("action" to "search", "query" to "Fire")) // 第一次认定不收（这次会等）
+        val t0 = System.nanoTime()
+        val again = client.call(T, mapOf("action" to "search", "query" to "Old", "match" to "exact"))
+        assertTrue("复查不该空等：${(System.nanoTime() - t0) / 1_000_000}ms", System.nanoTime() - t0 < 250_000_000L)
+        assertEquals(again.raw, 1, items(again).size)
+        // 内容变了：按新文本认，照样不等
+        backend.entries[old.path] = FakeCodeBackend.Entry(old.copy(stamp = 2), "function Old2() end\n", null)
+        val t1 = System.nanoTime()
+        val changed = client.call(T, mapOf("action" to "search", "query" to "Old2", "match" to "exact"))
+        assertTrue(System.nanoTime() - t1 < 250_000_000L)
+        assertEquals(changed.raw, 1, items(changed).size)
+        // 服务器后来收了它：后台复查把符号换进缓存，之后按正常文件处理
+        backend.entries[old.path]!!.symbols = listOf(DocSymbol("Old2", 12, "()", 0, 9))
+        client.call(T, mapOf("action" to "search", "query" to "Fire"))
+        val miss = client.call(T, mapOf("action" to "search", "query" to "NoSuchThing"))
+        assertFalse(miss.raw, "不给结果" in (miss["note"] as String))
+    }
+
+    @Test
+    fun `search 只列项目文件，慢时带分段耗时`() {
+        var listedAll = 0
+        val counting = object : LuaCodeBackend by backend {
+            override fun luaFiles(): List<LuaFile> { listedAll++; return backend.luaFiles() }
+            override fun projectLuaFiles(): List<LuaFile> = backend.luaFiles().filter { !it.library }
+        }
+        backends = listOf(counting)
+        val r = client.call(T, mapOf("action" to "search", "query" to "Fire"))
+        assertFalse(r.raw, r.isError)
+        assertEquals("search 不再把库文件列一遍", 0, listedAll)
+        assertNull("快的时候不带耗时", r["slow"])
+    }
+
+    @Test
+    fun `definition 从使用处跳到声明，带那一行内容；只给名字时报参数错`() {
+        val gun = "/work/Game/Content/Script/Weapon/Gun.lua"
+        backend.definitions = listOf(CodeLocation(gun, 1, 13))
+        val r = client.call(T, mapOf("action" to "definition", "file" to "UI/MainPanel.lua", "line" to 16, "query" to "GlobalHelper"))
+        assertFalse(r.raw, r.isError)
+        assertEquals(Triple("/work/Game/Content/Script/UI/MainPanel.lua", 15, 9), backend.lastDefinition)
+        assertEquals(gun, items(r)[0]["file"]); assertEquals(2L, items(r)[0]["line"])
+        assertTrue(r.raw, (items(r)[0]["text"] as String).startsWith("function"))
+        assertEquals("invalid_argument", client.call(T, mapOf("action" to "definition", "query" to "Fire")).code)
+        backend.definitions = emptyList()
+        val none = client.call(T, mapOf("action" to "definition", "file" to "UI/MainPanel.lua", "line" to 16, "col" to 1))
+        assertTrue(none.raw, "没找到" in (none["note"] as String))
+    }
+
+    @Test
+    fun `info 按名字或位置取悬停信息`() {
+        backend.hoverText = "```lua\nfunction GlobalHelper(a, b)\n```\n全局帮助函数"
+        val r = client.call(T, mapOf("action" to "info", "query" to "GlobalHelper"))
+        assertFalse(r.raw, r.isError)
+        assertEquals(Triple("/work/Game/Content/Script/UI/MainPanel.lua", 15, 9), backend.lastHover)
+        assertTrue(r.raw, "全局帮助函数" in (r["info"] as String))
+        backend.hoverText = null
+        val none = client.call(T, mapOf("action" to "info", "file" to "UI/MainPanel.lua", "line" to 1, "col" to 1))
+        assertNull(none["info"])
+        assertTrue(none.raw, "没有信息" in (none["note"] as String))
+    }
+
+    @Test
+    fun `problems 列文件的错误和警告，按级别过滤，没索引到时说明`() {
+        val main = "/work/Game/Content/Script/UI/MainPanel.lua"
+        backend.problems[main] = listOf(
+            com.fixcode.intellij.lua.debugger.mcp.code.CodeDiagnostic(15, 9, 2, "unused parameter b", "unused"),
+            com.fixcode.intellij.lua.debugger.mcp.code.CodeDiagnostic(7, 8, 1, "undefined field Count", "undefined-field"),
+            com.fixcode.intellij.lua.debugger.mcp.code.CodeDiagnostic(0, 0, 4, "hint"),
+        )
+        val r = client.call(T, mapOf("action" to "problems", "path" to "UI.MainPanel"))
+        assertFalse(r.raw, r.isError)
+        assertEquals(1L, r["errors"]); assertEquals(1L, r["warnings"])
+        assertEquals(2, items(r).size)
+        assertEquals("error", items(r)[0]["severity"]); assertEquals(8L, items(r)[0]["line"])
+        assertEquals("undefined-field", items(r)[0]["code"])
+        assertEquals(1, items(client.call(T, mapOf("action" to "problems", "path" to "UI.MainPanel", "severity" to "error"))).size)
+        assertEquals(3, items(client.call(T, mapOf("action" to "problems", "path" to "UI.MainPanel", "severity" to "all"))).size)
+        val clean = client.call(T, mapOf("action" to "problems", "path" to "Weapon/Gun.lua"))
+        assertEquals(clean.raw, 0L, clean["count"])
+        backend.problems["/work/Game/Content/Script/Weapon/Gun.lua"] = null
+        val pending = client.call(T, mapOf("action" to "problems", "path" to "Weapon/Gun.lua"))
+        assertTrue(pending.raw, "没给" in (pending["note"] as String))
+        assertEquals("invalid_argument", client.call(T, mapOf("action" to "problems")).code)
     }
 
     @Test

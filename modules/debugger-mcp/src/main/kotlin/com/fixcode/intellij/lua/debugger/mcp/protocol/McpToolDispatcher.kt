@@ -7,8 +7,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * 工具调用的分发，和传输无关。传输由 IDE 自带的 MCP 服务器负责（2025.2 起内置，插件经
- * `com.intellij.mcpServer.mcpToolsProvider` 把工具注册进去），这里只管：按名字找工具、校验参数、
+ * 工具调用的分发，和传输无关。传输由插件自己的 MCP 服务负责（[McpServer] + `http/McpHttpHost`，
+ * 2026-12-01 起不再挂在 IDE 自带的 MCP 服务器上），这里只管：按名字找工具、校验参数、
  * 把结果或错误写成统一的紧凑 JSON、记日志和 Agent 页的调用记录。
  */
 class McpToolDispatcher(
@@ -28,7 +28,7 @@ class McpToolDispatcher(
     class Result(val text: String, val isError: Boolean)
 
     /**
-     * 按客户端取会话（记「这个客户端看过哪些暂停」）。[key] 由宿主给：IDE 的 MCP 会话 id，
+     * 按客户端取会话（记「这个客户端看过哪些暂停」）。[key] 由宿主给：MCP 会话 id（`Mcp-Session-Id`），
      * 拿不到时用客户端名 + 版本，再拿不到就大家共用一个。
      */
     fun client(key: String?, name: String?, version: String?): McpClientSession {

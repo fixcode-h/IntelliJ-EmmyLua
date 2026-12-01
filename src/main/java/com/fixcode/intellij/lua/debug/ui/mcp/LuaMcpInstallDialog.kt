@@ -29,8 +29,8 @@ import javax.swing.JComponent
 
 /**
  * 「安装 MCP 到项目…」：选根目录、勾客户端，显示每个客户端的当前状态。
- * 写进去的是 IDE 自带 MCP 服务器的地址和它「自动配置」用的条目名；服务器没开时顶上一行提示并给「打开」按钮，
- * 打开回来后刷新地址和状态（先开服务器再装，一个弹窗里做完）。
+ * 写进去的是插件自己 MCP 服务的地址（条目名 `emmylua`），顺手删掉旧条目；服务没起来时顶上一行提示并给「打开」按钮，
+ * 打开设置换端口回来后刷新地址和状态（一个弹窗里做完）。
  * 默认勾选已安装的和已检测到目录的；Codex 写用户级配置，单独标注。
  */
 class LuaMcpInstallDialog private constructor(
@@ -49,7 +49,7 @@ class LuaMcpInstallDialog private constructor(
     private val statusLabels = LuaMcpClient.entries.associateWith { JBLabel().apply { componentStyle = com.intellij.util.ui.UIUtil.ComponentStyle.SMALL } }
     private var statuses: List<LuaMcpClientStatus> = emptyList()
     private var userTouched = false
-    /** 「IDE 的 MCP 服务器没开」那一行，服务器开了就藏起来。 */
+    /** 「MCP 服务没起来」那一行，服务器开了就藏起来。 */
     private var serverRow: Row? = null
 
     private val uninstallAction = object : DialogWrapperAction(LuaDebugBundle.message("mcp.dialog.uninstall")) {
@@ -91,7 +91,6 @@ class LuaMcpInstallDialog private constructor(
             }
         }
         row { comment(LuaDebugBundle.message("mcp.dialog.safe")) }
-        row { comment(LuaDebugBundle.message("mcp.dialog.routerOnly")) }
     }
 
     override fun createLeftSideActions(): Array<Action> = arrayOf(uninstallAction)
@@ -102,11 +101,10 @@ class LuaMcpInstallDialog private constructor(
 
     private fun showServer(state: LuaMcpServerState) {
         endpointLabel.text = LuaDebugBundle.message("mcp.dialog.endpoint", state.url ?: "", state.serverName ?: "")
-        serverWarning.text = LuaDebugBundle.message("mcp.dialog.serverStopped")
+        serverWarning.text = LuaDebugBundle.message("mcp.dialog.serverStopped", state.error ?: "")
         serverRow?.visible(!state.running)
         val lines = buildList {
-            if (state.guessed) add(LuaDebugBundle.message("mcp.dialog.guessed"))
-            state.authHeader?.let { add(LuaDebugBundle.message("mcp.dialog.token", it)) }
+            state.actualUrl?.let { add(LuaDebugBundle.message("mcp.dialog.forwarded", it)) }
         }
         notes.text = if (lines.isEmpty()) "" else "<html>" + lines.joinToString("<br>") + "</html>"
         notes.isVisible = lines.isNotEmpty()

@@ -14,11 +14,12 @@ import com.fixcode.intellij.lua.debug.api.LuaMcpClientStatus
 import com.fixcode.intellij.lua.debug.api.LuaMcpInstallResult
 import com.fixcode.intellij.lua.debug.api.LuaMcpServerState
 import com.fixcode.intellij.lua.debug.api.LuaMcpService
-import com.fixcode.intellij.lua.debug.mcp.ide.IdeMcpServerInfo
 import com.fixcode.intellij.lua.debugger.mcp.BreakpointFilter
 import com.fixcode.intellij.lua.debugger.mcp.install.McpClientKind
 import com.fixcode.intellij.lua.debugger.mcp.install.McpInstallOutcome
 import com.fixcode.intellij.lua.debugger.mcp.install.McpInstaller
+import com.fixcode.intellij.lua.debugger.mcp.install.McpServerEndpoint
+import com.fixcode.intellij.lua.debugger.mcp.http.McpHttpHost
 import com.fixcode.intellij.lua.debugger.mcp.install.VcsRoot
 import java.nio.file.Files
 import java.nio.file.Path
@@ -35,21 +36,25 @@ class LuaMcpServiceImpl : LuaMcpService {
     private val tools: LuaDebugMcpTools get() = LuaDebugMcpTools.getInstance()
 
     override fun serverState(): LuaMcpServerState {
-        val info = IdeMcpServerInfo.read()
-        if (!info.available) return LuaMcpServerState(available = false, running = false)
+        val host = tools.host
+        // 项目打开时的提示可能比起服务的启动活动先跑：还没起过（也没失败过）就先起
+        if (!host.isRunning && host.lastError == null) tools.ensureStarted()
         return LuaMcpServerState(
             available = true,
-            running = info.running,
-            url = info.url,
+            running = host.isRunning,
+            // 写进配置的是想用的端口（全组共用）；正在用别的端口（默认端口被另一个 IDE 占着）时另外报出来
+            url = McpHttpHost.url(tools.preferredPort()),
+            actualUrl = if (host.isRunning && host.port != tools.preferredPort()) McpHttpHost.url(host.port) else null,
             activeClients = tools.mcp.dispatcher.activeClientCount(),
-            serverName = info.serverName,
-            guessed = info.portGuessed || info.serverNameGuessed,
-            authHeader = info.authHeader,
+            serverName = McpInstaller.SERVER_NAME,
+            error = host.lastError,
         )
     }
 
     override fun openServerSettings(project: Project?) {
-        ShowSettingsUtil.getInstance().showSettingsDialog(project, MCP_SETTINGS_ID)
+        ShowSettingsUtil.getInstance().showSettingsDialog(project, SETTINGS_ID)
+        // 设置里可能改了端口，或者占端口的程序关了：回来后再起一次
+        tools.ensureStarted()
     }
 
     override fun toolNames(): List<String> = tools.mcp.dispatcher.toolNames
@@ -80,8 +85,8 @@ class LuaMcpServiceImpl : LuaMcpService {
         return roots.toList()
     }
 
-    /** 写进配置的地址，带上本项目目录（请求头 IJ_MCP_SERVER_PROJECT_PATH），IDE 的 MCP 服务器靠它定项目。 */
-    private fun endpoint(project: Project) = IdeMcpServerInfo.read().endpoint.copy(projectPath = project.basePath)
+    /** 写进配置的地址，带上本项目目录（请求头 X-EmmyLua-Project）：服务按它选项目、转给开着这个项目的 IDE。 */
+    private fun endpoint(project: Project) = McpServerEndpoint(McpHttpHost.url(tools.preferredPort()), projectPath = project.basePath)
 
     override fun installStatus(project: Project, root: Path): List<LuaMcpClientStatus> =
         installer.status(root, endpoint(project)).map { s ->
@@ -170,8 +175,8 @@ class LuaMcpServiceImpl : LuaMcpService {
     )
 
     companion object {
-        /** 「设置 → 工具 → MCP 服务器」的 id（2025.2–2026.3 一致）。 */
-        const val MCP_SETTINGS_ID = "com.intellij.mcpserver.settings"
+        /** 「设置 → 工具 → EmmyLua 调试」（端口在这里改）。 */
+        const val SETTINGS_ID = "emmylua.debug"
     }
 }
 
