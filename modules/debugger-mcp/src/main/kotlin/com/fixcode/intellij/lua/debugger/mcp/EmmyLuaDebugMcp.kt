@@ -35,8 +35,8 @@ class EmmyLuaDebugMcp(
          * 很多客户端把它整段放进系统提示词，所以写短。
          */
         val INSTRUCTIONS = """
-            EmmyLua (the user's IDE) for Lua code: find code with `lua_code` (search / files / outline / references / definition / info /
-            problems — check edited Lua with action=problems), debug running Lua with `lua_debug_session` / `lua_debug_breakpoints` /
+            EmmyLua (the user's IDE) for Lua code: find code with `lua_code` (search / files / outline / references), look at a spot with
+            `lua_analyze` (problems — run it on every Lua file you edited; definition; info = types and docs), debug running Lua with `lua_debug_session` / `lua_debug_breakpoints` /
             `lua_debug_inspect`. Full usage: `lua_debug_session` action=help.
         """.trimIndent()
 
@@ -91,7 +91,7 @@ class EmmyLuaDebugMcp(
               `permission_denied`, `eval_forbidden`, `not_supported`, `timeout`, `attach_failed`, `target_not_found`, `indexing`, `cancelled`, `internal_error`.
             - `reload` needs UELink (UEKit) in the UE project and UnLua; no UE editor or game running -> `target_not_found`.
 
-            ## Finding Lua code: `lua_code`
+            ## Finding and checking Lua code: `lua_code`, `lua_analyze`
 
             Not a debug tool: it looks up code through the IDE's emmylua_ls (no session needed, read-only).
 
@@ -101,13 +101,13 @@ class EmmyLuaDebugMcp(
             | Which file is a require path / script name | `lua_code` action=`files` query="UI.MainPanel" / "MainPan" |
             | Structure of a big script before reading it | `lua_code` action=`outline` path="UI.MainPanel" (module, absolute or relative path) |
             | Who uses a symbol | `lua_code` action=`references` query="M:Fire", or file + line + col |
-            | Where does the name at a position go (require, call, field) | `lua_code` action=`definition` file + line (+ col; without col the first name on the line) |
-            | Type / signature / doc comment of a symbol | `lua_code` action=`info` query="M:Fire", or file + line + col |
-            | Did my edit break anything (syntax, undefined names, wrong types) | `lua_code` action=`problems` path=<edited file> (severity=error/warning(default)/all) |
+            | Where does the name at a position go (require, call, field) | `lua_analyze` action=`definition` file + line (+ col; without col the first name on the line) |
+            | Type / signature / doc comment of a symbol | `lua_analyze` action=`info` query="M:Fire", or file + line + col |
+            | Did my edit break anything (syntax, undefined names, wrong types) | `lua_analyze` action=`problems` path=<edited file> (severity=error/warning(default)/all) |
 
             - search covers project scripts by default; scope=all adds libraries (UE declarations, extra libraries, emmylua std).
-            - After editing a Lua file, run action=`problems` on it before saying you are done.
-            - lua_code waits (up to a minute) for emmylua_ls to start and index before answering; `indexing` means it is still not ready after that, retry later. Files emmylua_ls never indexes (excluded in .emmyrc.json) are skipped and named in `note` when nothing matched. `engine_unavailable`: no project / no server, grep instead.
+            - After editing a Lua file, run `lua_analyze` action=`problems` on it before saying you are done.
+            - lua_code / lua_analyze wait (up to a minute) for emmylua_ls to start and index before answering; `indexing` means it is still not ready after that, retry later. Files emmylua_ls never indexes (excluded in .emmyrc.json) are skipped and named in `note` when nothing matched. `engine_unavailable`: no project / no server, grep instead.
             - Fields assigned outside a table constructor (`M.x = 1`) are not listed by emmylua_ls; grep for those.
         """.trimIndent()
     }

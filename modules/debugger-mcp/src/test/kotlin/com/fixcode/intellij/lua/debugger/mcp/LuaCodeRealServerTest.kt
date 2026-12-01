@@ -42,6 +42,7 @@ class LuaCodeRealServerTest {
     private lateinit var server: StdioLsp
     private lateinit var client: McpTestClient
     private val T = LuaCodeTools.NAME
+    private val A = LuaCodeTools.ANALYZE_NAME
 
     @Before
     fun setUp() {
@@ -115,12 +116,12 @@ class LuaCodeRealServerTest {
     @Test
     fun `真服务器：definition info problems`() {
         // Gun.lua 第 3 行调 GlobalHelper：跳到 MainPanel.lua 第 16 行的声明
-        val def = client.call(T, mapOf("action" to "definition", "file" to "Weapon/Gun.lua", "line" to 3, "query" to "GlobalHelper"))
+        val def = client.call(A, mapOf("action" to "definition", "file" to "Weapon/Gun.lua", "line" to 3, "query" to "GlobalHelper"))
         println("definition GlobalHelper -> ${def.raw}")
         assertFalse(def.raw, def.isError)
         assertTrue(def.raw, items(def).any { (it["file"] as String).endsWith("MainPanel.lua") && it["line"] == 16L })
 
-        val info = client.call(T, mapOf("action" to "info", "query" to "GlobalHelper"))
+        val info = client.call(A, mapOf("action" to "info", "query" to "GlobalHelper"))
         println("info GlobalHelper -> ${info.raw}")
         assertFalse(info.raw, info.isError)
         assertTrue(info.raw, "GlobalHelper" in (info["info"] as String))
@@ -129,7 +130,7 @@ class LuaCodeRealServerTest {
         val bad = root.resolve("Content/Script/Bad.lua").toString()
         // 新文件要通知服务器（IDE 里 LSP4IJ 会发 didChangeWatchedFiles）
         server.notify("workspace/didChangeWatchedFiles", mapOf("changes" to listOf(mapOf("uri" to Path.of(bad).toUri().toString(), "type" to 1))))
-        val problems = client.call(T, mapOf("action" to "problems", "path" to "Bad.lua", "severity" to "all"))
+        val problems = client.call(A, mapOf("action" to "problems", "path" to "Bad.lua", "severity" to "all"))
         println("problems Bad.lua -> ${problems.raw}")
         assertFalse(problems.raw, problems.isError)
         assertTrue(problems.raw, (problems["count"] as Long) > 0)

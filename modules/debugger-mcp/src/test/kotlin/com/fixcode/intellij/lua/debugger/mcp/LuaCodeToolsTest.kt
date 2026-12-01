@@ -24,6 +24,7 @@ class LuaCodeToolsTest {
     private var backends: List<LuaCodeBackend> = emptyList()
     private lateinit var client: McpTestClient
     private val T = LuaCodeTools.NAME
+    private val A = LuaCodeTools.ANALYZE_NAME
 
     // 等索引的时长缩到毫秒级，单测不真等一分钟
     private val FAST = LuaCodeTools.Timeouts(indexWaitMillis = 400, indexPollMillis = 20, stallPolls = 3)
@@ -44,8 +45,8 @@ class LuaCodeToolsTest {
 
     @Test
     fun `说明三段齐全，参数 snake_case，只读`() {
-        val t = client.tools().single()
-        assertEquals("lua_code", t["name"])
+        assertEquals(listOf("lua_code", "lua_analyze"), client.tools().map { it["name"] })
+        for (t in client.tools()) {
         val desc = t["description"] as String
         assertTrue(desc, "USE FIRST WHEN:" in desc && "INSTEAD OF:" in desc && "NOT FOR:" in desc)
         val titles = (t["_meta"] as Map<*, *>)["titles"] as Map<*, *>
@@ -56,6 +57,7 @@ class LuaCodeToolsTest {
         assertEquals(false, schema["additionalProperties"])
         assertEquals(listOf("action"), schema["required"])
         (schema["properties"] as Map<*, *>).keys.forEach { assertTrue("参数应为 snake_case：$it", (it as String).matches(Regex("[a-z][a-z0-9_]*"))) }
+        }
     }
 
     @Test
@@ -322,29 +324,36 @@ class LuaCodeToolsTest {
     }
 
     @Test
+    fun `lua_code 收到分析类动作时指向 lua_analyze`() {
+        val r = client.call(T, mapOf("action" to "problems", "path" to "UI.MainPanel"))
+        assertEquals("invalid_argument", r.code)
+        assertTrue(r.raw, "lua_analyze action=problems" in r.raw)
+    }
+
+    @Test
     fun `definition 从使用处跳到声明，带那一行内容；只给名字时报参数错`() {
         val gun = "/work/Game/Content/Script/Weapon/Gun.lua"
         backend.definitions = listOf(CodeLocation(gun, 1, 13))
-        val r = client.call(T, mapOf("action" to "definition", "file" to "UI/MainPanel.lua", "line" to 16, "query" to "GlobalHelper"))
+        val r = client.call(A, mapOf("action" to "definition", "file" to "UI/MainPanel.lua", "line" to 16, "query" to "GlobalHelper"))
         assertFalse(r.raw, r.isError)
         assertEquals(Triple("/work/Game/Content/Script/UI/MainPanel.lua", 15, 9), backend.lastDefinition)
         assertEquals(gun, items(r)[0]["file"]); assertEquals(2L, items(r)[0]["line"])
         assertTrue(r.raw, (items(r)[0]["text"] as String).startsWith("function"))
-        assertEquals("invalid_argument", client.call(T, mapOf("action" to "definition", "query" to "Fire")).code)
+        assertEquals("invalid_argument", client.call(A, mapOf("action" to "definition", "query" to "Fire")).code)
         backend.definitions = emptyList()
-        val none = client.call(T, mapOf("action" to "definition", "file" to "UI/MainPanel.lua", "line" to 16, "col" to 1))
+        val none = client.call(A, mapOf("action" to "definition", "file" to "UI/MainPanel.lua", "line" to 16, "col" to 1))
         assertTrue(none.raw, "没找到" in (none["note"] as String))
     }
 
     @Test
     fun `info 按名字或位置取悬停信息`() {
         backend.hoverText = "```lua\nfunction GlobalHelper(a, b)\n```\n全局帮助函数"
-        val r = client.call(T, mapOf("action" to "info", "query" to "GlobalHelper"))
+        val r = client.call(A, mapOf("action" to "info", "query" to "GlobalHelper"))
         assertFalse(r.raw, r.isError)
         assertEquals(Triple("/work/Game/Content/Script/UI/MainPanel.lua", 15, 9), backend.lastHover)
         assertTrue(r.raw, "全局帮助函数" in (r["info"] as String))
         backend.hoverText = null
-        val none = client.call(T, mapOf("action" to "info", "file" to "UI/MainPanel.lua", "line" to 1, "col" to 1))
+        val none = client.call(A, mapOf("action" to "info", "file" to "UI/MainPanel.lua", "line" to 1, "col" to 1))
         assertNull(none["info"])
         assertTrue(none.raw, "没有信息" in (none["note"] as String))
     }
@@ -357,20 +366,20 @@ class LuaCodeToolsTest {
             com.fixcode.intellij.lua.debugger.mcp.code.CodeDiagnostic(7, 8, 1, "undefined field Count", "undefined-field"),
             com.fixcode.intellij.lua.debugger.mcp.code.CodeDiagnostic(0, 0, 4, "hint"),
         )
-        val r = client.call(T, mapOf("action" to "problems", "path" to "UI.MainPanel"))
+        val r = client.call(A, mapOf("action" to "problems", "path" to "UI.MainPanel"))
         assertFalse(r.raw, r.isError)
         assertEquals(1L, r["errors"]); assertEquals(1L, r["warnings"])
         assertEquals(2, items(r).size)
         assertEquals("error", items(r)[0]["severity"]); assertEquals(8L, items(r)[0]["line"])
         assertEquals("undefined-field", items(r)[0]["code"])
-        assertEquals(1, items(client.call(T, mapOf("action" to "problems", "path" to "UI.MainPanel", "severity" to "error"))).size)
-        assertEquals(3, items(client.call(T, mapOf("action" to "problems", "path" to "UI.MainPanel", "severity" to "all"))).size)
-        val clean = client.call(T, mapOf("action" to "problems", "path" to "Weapon/Gun.lua"))
+        assertEquals(1, items(client.call(A, mapOf("action" to "problems", "path" to "UI.MainPanel", "severity" to "error"))).size)
+        assertEquals(3, items(client.call(A, mapOf("action" to "problems", "path" to "UI.MainPanel", "severity" to "all"))).size)
+        val clean = client.call(A, mapOf("action" to "problems", "path" to "Weapon/Gun.lua"))
         assertEquals(clean.raw, 0L, clean["count"])
         backend.problems["/work/Game/Content/Script/Weapon/Gun.lua"] = null
-        val pending = client.call(T, mapOf("action" to "problems", "path" to "Weapon/Gun.lua"))
+        val pending = client.call(A, mapOf("action" to "problems", "path" to "Weapon/Gun.lua"))
         assertTrue(pending.raw, "没给" in (pending["note"] as String))
-        assertEquals("invalid_argument", client.call(T, mapOf("action" to "problems")).code)
+        assertEquals("invalid_argument", client.call(A, mapOf("action" to "problems")).code)
     }
 
     @Test
@@ -408,7 +417,7 @@ class LuaCodeToolsTest {
         backends = listOf(other)
         assertEquals("Build", items(client.call(T, mapOf("action" to "search", "query" to "Build", "projectPath" to "/elsewhere"))).single()["name"])
         // schema 里不出现 projectPath（参数名保持 snake_case）
-        assertFalse(((client.tools().single()["inputSchema"] as Map<*, *>)["properties"] as Map<*, *>).containsKey("projectPath"))
+        assertFalse(((client.tools().first()["inputSchema"] as Map<*, *>)["properties"] as Map<*, *>).containsKey("projectPath"))
     }
 
     // ------------------------------------------------------------------ 纯逻辑

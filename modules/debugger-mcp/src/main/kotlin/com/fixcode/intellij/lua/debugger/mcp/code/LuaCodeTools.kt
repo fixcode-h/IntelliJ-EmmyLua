@@ -55,43 +55,41 @@ class LuaCodeTools(
         val excludedRecheckMillis: Long = 10 * 60_000,
     )
 
-    fun all(): List<McpTool> = listOf(tool())
+    /**
+     * 两个工具：`lua_code` 找代码（面板的 find 会接管它，按语言挑路），`lua_analyze` 看一处代码（跳定义、类型、诊断）。
+     * 分开是因为面板接管按工具名：跳定义、看类型、检查改完的文件不是「找」，不能跟着一起被藏起来（用户 2026-12-01 要补的工具）。
+     */
+    fun all(): List<McpTool> = listOf(findTool(), analyzeTool())
 
-    private val actions = arrayOf("search", "files", "outline", "references", "definition", "info", "problems")
+    private val findActions = arrayOf("search", "files", "outline", "references")
+    private val analyzeActions = arrayOf("problems", "definition", "info")
 
-    private fun tool() = McpTool(
+    private fun findTool() = McpTool(
         name = NAME,
         title = "Find Lua code",
         titleZh = "Lua 代码查找",
         description = ToolGuide(
-            what = "Finds and checks Lua code via the IDE's EmmyLua language server (UnLua / slua / plain Lua). search: declarations by " +
+            what = "Finds Lua code via the IDE's EmmyLua language server (UnLua / slua / plain Lua). search: declarations by " +
                 "name (functions, methods M:Foo, classes, module tables, fields, file-level variables); files: .lua files by name " +
-                "or require path; outline: one file's declarations in source order; references: where a symbol is used; " +
-                "definition: jump from a use (file+line) to its declaration; info: type, signature and doc comment of a symbol; " +
-                "problems: the language server's errors and warnings for a file.",
+                "or require path; outline: one file's declarations in source order; references: where a symbol is used.",
             useWhen = "you have a Lua name or part of one (function, method, class, GM/debug command, UI handler, name from a " +
                 "Lua error or log) and need file:line: search query='OBC' (CamelHumps -> OnButtonClicked), 'M:Fire', " +
                 "'UI.MainPanel.Show'. A require path or script name: files ('UI.MainPanel', 'MainPan'). Before reading a big " +
-                "script: outline, then read only the lines you need. Who calls it: references. A call like self.x:Foo() or require(...) " +
-                "on a line you are reading: definition file+line+query. Parameter / field types before calling something: info. " +
-                "After editing a .lua file: problems path=<file> (undefined names, wrong arg count, syntax errors).",
+                "script: outline, then read only the lines you need. Who calls it: references.",
             insteadOf = "grep/glob over script folders: one indexed lookup, declarations only, knows require paths and ':' methods.",
-            notFor = "C++ / Blueprint (UE or VS tools); runtime values (lua_debug_*); running the code. It waits up to a minute for " +
-                "indexing; on engine_unavailable grep instead.",
+            notFor = "jumping from a use on a line, types, checking an edited file ($ANALYZE_NAME); C++ / Blueprint (UE or VS tools); " +
+                "runtime values (lua_debug_*). It waits up to a minute for indexing; on engine_unavailable grep instead.",
             results = "search: name, kind, container, file, line/col (1-based), sig, module, local, lib; files: name, path, " +
-                "module; outline: file, module, items; references/definition: target, items {file, line, col, text}; info: target, " +
-                "info (markdown); problems: file, counts, items {line, col, severity, code, message}.",
+                "module; outline: file, module, items; references: target, items {file, line, col, text}.",
         ).render(),
         inputSchema = schema {
-            string("action", "What to do: search / files / outline / references / definition / info / problems.", required = true, enum = actions.toList())
+            string("action", "What to do: search / files / outline / references.", required = true, enum = findActions.toList())
             string("query", "search: name or fragment, 'Container.Name' / 'Container:Name' restricts the container. " +
-                "files: file name, fragment or module path. references/info: symbol name (alone, or with file+line to pick the spot). " +
-                "definition: the name on file+line to jump from.")
-            string("path", "outline/problems: Lua file (absolute, relative to the project or the script root) or module name 'UI.MainPanel'.")
-            string("file", "references/definition/info: Lua file of the symbol (same forms as path).")
-            integer("line", "references/definition/info: 1-based line of the symbol in file.", minimum = 1)
-            integer("col", "references/definition/info: 1-based column on that line (default: where query appears on the line).", minimum = 1)
-            string("severity", "problems: lowest severity to list: error / warning (default) / all.", enum = listOf("error", "warning", "all"))
+                "files: file name, fragment or module path. references: symbol name (alone, or with file+line to pick the spot).")
+            string("path", "outline: Lua file (absolute, relative to the project or the script root) or module name 'UI.MainPanel'.")
+            string("file", "references: Lua file of the symbol (same forms as path).")
+            integer("line", "references: 1-based line of the symbol in file.", minimum = 1)
+            integer("col", "references: 1-based column on that line (default: where query appears on the line).", minimum = 1)
             string("match", "search: fuzzy (default) or exact (case-sensitive name).", enum = listOf("fuzzy", "exact"))
             stringArray("kinds", "search/outline: filter, any of function (incl. methods), method, class, table (incl. classes), " +
                 "field, variable.", 6)
@@ -101,21 +99,61 @@ class LuaCodeTools(
                 "extra libraries, emmylua std).", enum = listOf("project", "all"))
             boolean("include_declaration", "references: list the declaration too (default true).")
             string("project", "Open IDE project name when several are open (default: the focused one).")
-            integer("limit", "Max items (search/files 30, references/definition 50, outline/problems 100; max 200).", minimum = 1, maximum = 200)
+            integer("limit", "Max items (search/files 30, references 50, outline 100; max 200).", minimum = 1, maximum = 200)
             integer("offset", "Items to skip (use nextOffset from the previous call).", minimum = 0)
         },
         level = PermissionLevel.READ,
     ) { call ->
         val a = call.args
-        when (a.choice("action", null, *actions)) {
+        when (a.choice("action", null, *findActions, *analyzeActions)) {
             "search" -> search(a)
             "files" -> files(a)
             "outline" -> outline(a)
             "references" -> references(a)
+            in analyzeActions -> throw ToolArgumentException("action=${a.string("action")} 在 $ANALYZE_NAME 里：改用 $ANALYZE_NAME action=${a.string("action")}（参数相同）。")
+            else -> throw ToolArgumentException("缺少参数 'action'（${findActions.joinToString(" / ")}）")
+        }
+    }
+
+    private fun analyzeTool() = McpTool(
+        name = ANALYZE_NAME,
+        title = "Analyze Lua code",
+        titleZh = "Lua 代码分析",
+        description = ToolGuide(
+            what = "Looks at one place in Lua code via the IDE's EmmyLua language server: problems = the server's errors and " +
+                "warnings for a file (syntax, undefined globals, wrong argument count or types); definition = jump from a use on " +
+                "a line to its declaration (through require, self.x:Foo(), fields); info = type, signature and doc comment of a symbol.",
+            useWhen = "after editing a .lua file: problems path=<file>, fix what it lists, run it again before saying you are done. " +
+                "Reading a line with a call like self.panel:Show() or require('UI.MainPanel') and need where it goes: definition " +
+                "file+line+query. Before calling a Lua function or using a field: info query='M:Fire' (or file+line+col) for its " +
+                "parameters and types.",
+            insteadOf = "guessing from the code or grep: the language server resolves requires, ':' methods and annotations; " +
+                "problems replaces the IDE's get_file_problems for Lua.",
+            notFor = "finding a name you don't have a location for, file lookup, callers (lua_code); runtime values (lua_debug_*). " +
+                "Waits up to a minute for indexing; on engine_unavailable read the code instead.",
+            results = "problems: file, errors, warnings, items {line, col, severity, code, message, text}; definition: target, " +
+                "items {file, line, col, text}; info: target, info (markdown).",
+        ).render(),
+        inputSchema = schema {
+            string("action", "What to do: problems / definition / info.", required = true, enum = analyzeActions.toList())
+            string("path", "problems: Lua file (absolute, relative to the project or the script root) or module name 'UI.MainPanel'.")
+            string("file", "definition/info: Lua file of the use (same forms as path).")
+            integer("line", "definition/info: 1-based line in file.", minimum = 1)
+            integer("col", "definition/info: 1-based column on that line (default: where query appears, or the first name on the line).", minimum = 1)
+            string("query", "info: symbol name (alone, or with file+line to pick the spot). definition: the name on file+line to jump from.")
+            string("severity", "problems: lowest severity to list: error / warning (default) / all.", enum = listOf("error", "warning", "all"))
+            string("project", "Open IDE project name when several are open (default: the focused one).")
+            integer("limit", "Max items (definition 50, problems 100; max 200).", minimum = 1, maximum = 200)
+            integer("offset", "Items to skip (use nextOffset from the previous call).", minimum = 0)
+        },
+        level = PermissionLevel.READ,
+    ) { call ->
+        val a = call.args
+        when (a.choice("action", null, *analyzeActions)) {
+            "problems" -> problems(a)
             "definition" -> definition(a)
             "info" -> info(a)
-            "problems" -> problems(a)
-            else -> throw ToolArgumentException("缺少参数 'action'（${actions.joinToString(" / ")}）")
+            else -> throw ToolArgumentException("缺少参数 'action'（${analyzeActions.joinToString(" / ")}）")
         }
     }
 
@@ -774,6 +812,7 @@ class LuaCodeTools(
 
     companion object {
         const val NAME = "lua_code"
+        const val ANALYZE_NAME = "lua_analyze"
 
         private val SEVERITY = listOf("error", "warning", "info", "hint")
 

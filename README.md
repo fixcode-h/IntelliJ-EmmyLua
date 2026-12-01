@@ -44,7 +44,7 @@ EmmyLua 是一个功能强大的 Lua 语言支持插件，专为 IntelliJ IDEA �
 - **函数断点** - 不知道代码在哪个文件时，在「断点」对话框里 + 新建「Lua 函数断点」，填 `Module.func`、`Class:Method` 或全局函数名，函数被调用时停在它的第一行（宿主从 C++ 调进来的也能停）；Agent 用 `lua_debug_breakpoints action=add function=...`
 - **变量和协程** - 变量分组展示、修改变量值、查看其他协程的调用栈
 - **MCP 调试工具** - 让 Claude Code、Cursor 等 Agent 直接下断点、看栈和变量
-- **MCP 代码查找** - Agent 用 `lua_code` 按名字找 Lua 函数 / 方法 / 类、按 require 路径找文件、看文件大纲、查引用、跳转定义、看类型、检查改完的文件有没有错（经 emmylua_ls，插件自带 MCP 服务，不用 IDE 的 MCP 服务器）
+- **MCP 代码查找** - Agent 用 `lua_code` 按名字找 Lua 函数 / 方法 / 类、按 require 路径找文件、看文件大纲、查引用；`lua_analyze` 跳转定义、看类型、检查改完的文件有没有错（经 emmylua_ls，插件自带 MCP 服务，不用 IDE 的 MCP 服务器）
 - **UE 一键热重载** - 编辑器右键「重载到 UE」（Ctrl+Alt+R）或设置里打开「保存后自动重载」，经 UELink 让开着的 UE 编辑器 / 游戏重新加载 Lua 模块，不用附加
 - **从变量跳到 UE 编辑器** - 暂停时变量树里的 UE 对象右键「在 UE 中选中」（关卡里选中并对焦它所属的 Actor，资源、蓝图在内容浏览器里定位）、「在 UE 中打开资产」（打开资源，Actor、UMG 控件打开它的蓝图）；经 UELink 2.10.0 以上，Lua 停在编辑器里时等继续运行后执行
 - **断点诊断** - 一直没对上代码的断点变灰并在悬停里说明原因；调试工具栏「诊断断点」列出加载过的 chunk 和建议的路径映射

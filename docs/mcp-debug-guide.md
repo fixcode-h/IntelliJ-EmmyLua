@@ -61,7 +61,7 @@ IDE 自带 MCP 的 `execute_run_configuration` 只走 **Run** 执行器；插件
 
 `reload` 要求 UE 项目里装了 UELink（UEKit，2.4.0 以上）和 UnLua；没开 UE 编辑器或游戏时返回 `target_not_found`，UE 那边没有 `lua.reload` 时返回 `not_supported`。
 
-## 查找 Lua 代码：`lua_code`
+## 查找和检查 Lua 代码：`lua_code`、`lua_analyze`
 
 `lua_code` 不是调试工具，不需要调试会话，也不弹确认（只读）：它经 emmylua_ls（和编辑器里的跳转、查找引用同一个语言服务器）查 Lua 代码，替代 UEToVS 以前的 `search_lua`、`search_lua_files`、`get_lua_outline`，参数和结果的形状尽量和它们一致。
 
@@ -71,10 +71,11 @@ IDE 自带 MCP 的 `execute_run_configuration` 只走 **Run** 执行器；插件
 | `files` | `query` 文件名、片段或 require 路径（`UI.MainPanel`、`UI/MainPanel`、`MainPan`） | `name`、`path`、`module`、`lib` |
 | `outline` | `path` 绝对路径、相对项目或 `Content/Script` 的路径、模块名；可选 `kinds` | `file`、`module`，`items` 按源码顺序 |
 | `references` | `query` 名字（按名字找到声明再查），或 `file` + `line` + `col`（或 `file` + `line` + `query`）；`include_declaration` 默认 true | `target`，`items` 每处的 `file`、`line`、`col` 和那一行的内容 `text` |
-| `definition` | `file` + `line`（+ `col`；不给时取这一行第一个名字，或 `query` 指定名字） | `target`，`items` 每个定义的位置和那一行 |
-| `info` | `query` 名字，或 `file` + `line` + `col` | `target`、`text`（emmylua_ls 悬停里的类型、签名、注释，超过 4000 字截断） |
-| `problems` | `path` 文件；`severity` = error / warning（默认，含错误）/ all | `errors`、`warnings` 个数，`items` 每条的 `line`、`col`、`severity`、`code`、`message` 和那一行 `text` |
+| `lua_analyze` `definition` | `file` + `line`（+ `col`；不给时取这一行第一个名字，或 `query` 指定名字） | `target`，`items` 每个定义的位置和那一行 |
+| `lua_analyze` `info` | `query` 名字，或 `file` + `line` + `col` | `target`、`text`（emmylua_ls 悬停里的类型、签名、注释，超过 4000 字截断） |
+| `lua_analyze` `problems` | `path` 文件；`severity` = error / warning（默认，含错误）/ all | `errors`、`warnings` 个数，`items` 每条的 `line`、`col`、`severity`、`code`、`message` 和那一行 `text` |
 
+- `lua_code` 只管找（search / files / outline / references），表里 `lua_analyze` 开头的三行是另一个工具 `lua_analyze`：Agent 经 Agent 面板时 `lua_code` 由面板的 find 代调，`lua_analyze` 照常直接给 Agent。
 - `problems` 替代 IDE 自带 MCP 的 `get_file_problems`：Agent 改完 Lua 文件用它检查语法错、未定义的名字、类型不对；`definition` / `info` 替代 `get_symbol_info`。
 - 结果是分页信封 `{count, offset, total, hasMore, nextOffset?, items}`，`limit` 最大 200，用 `offset=nextOffset` 往下翻。
 - `search` 默认只查项目里的脚本；`scope=all` 再加上库目录（UE 声明、设置里的额外库、emmylua 自带的标准库）里的类型和全局。库目录不逐个文件扫（UE 声明动辄上万个文件）。
