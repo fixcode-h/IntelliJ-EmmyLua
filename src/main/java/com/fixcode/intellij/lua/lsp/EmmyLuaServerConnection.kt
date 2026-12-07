@@ -12,6 +12,12 @@ import java.nio.file.Path
 
 /** 用 stdio 起 emmylua_ls。每次启动重新找可执行文件，改了设置重启服务器就生效。 */
 class EmmyLuaServerConnection(private val project: Project) : OSProcessStreamConnectionProvider() {
+    private val stderr = EmmyLuaStderrLog()
+
+    init {
+        addLogErrorHandler { stderr.append(it) }
+    }
+
     override fun start() {
         val located = EmmyLuaServerLocator.locate()
             ?: throw CannotStartProcessException(
@@ -22,7 +28,13 @@ class EmmyLuaServerConnection(private val project: Project) : OSProcessStreamCon
         project.basePath?.let { cmd.withWorkDirectory(it) }
         writeConfigFile()?.let { cmd.withEnvironment(CONFIG_ENV, it.toString()) }
         commandLine = cmd
+        LOG.info("emmylua_ls 启动：${located.path}（${project.name}）")
         super.start()
+    }
+
+    override fun stop() {
+        LOG.info("emmylua_ls 停止（${project.name}）")
+        super.stop()
     }
 
     /**
