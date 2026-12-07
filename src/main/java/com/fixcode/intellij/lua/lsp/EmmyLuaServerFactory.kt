@@ -1,5 +1,6 @@
 package com.fixcode.intellij.lua.lsp
 
+import com.fixcode.intellij.lua.editor.EmmyLuaFoldingRangeFeature
 import com.fixcode.intellij.lua.project.LuaLibraryRoots
 import com.fixcode.intellij.lua.translation.EmmyLuaHoverFeature
 import com.intellij.openapi.application.ApplicationManager
@@ -16,11 +17,14 @@ class EmmyLuaServerFactory : LanguageServerFactory {
 
     /**
      * 悬停换成带注释翻译的（translation/TranslatedHover.kt）；翻译关着时和 LSP4IJ 的一样。
+     * selectionRange、foldingRange 对 Lua 关掉、由插件限时去取：LSP4IJ 选词时不限时等它们，服务器一忙编辑器就卡住
+     * （lsp/LuaSelectionRange.kt、editor/LuaFoldingBuilder.kt）。
      * 后台进度换成本地化、带阶段和估计百分比的（[EmmyLuaProgressFeature]）。
      */
     override fun createClientFeatures(): LSPClientFeatures = LSPClientFeatures()
         .setHoverFeature(EmmyLuaHoverFeature())
         .setSelectionRangeFeature(EmmyLuaSelectionRangeFeature())
+        .setFoldingRangeFeature(EmmyLuaFoldingRangeFeature())
         .setProgressFeature(EmmyLuaProgressFeature())
 }
 

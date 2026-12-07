@@ -82,7 +82,7 @@ class LuaSelectionRangeHandler : ExtendWordSelectionHandler {
         private val LOG = logger<LuaSelectionRangeHandler>()
 
         /** 只取已经起来的服务器，不在选词里等它启动。 */
-        private fun runningServer(project: Project): LanguageServerItem? {
+        internal fun runningServer(project: Project): LanguageServerItem? {
             val item = runCatching { LanguageServerManager.getInstance(project).getLanguageServer(EmmyLuaServer.ID).getNow(null) }.getOrNull() ?: return null
             return item.takeIf { runCatching { it.serverWrapper.serverStatus }.getOrNull() == ServerStatus.started }
         }
