@@ -566,6 +566,7 @@ dependencies = [
  "itertools 0.14.0",
  "log",
  "luars",
+ "mimalloc-safe",
  "ntest",
  "percent-encoding",
  "rayon",

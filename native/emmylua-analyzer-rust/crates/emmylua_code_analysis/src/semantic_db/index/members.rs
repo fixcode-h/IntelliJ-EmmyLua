@@ -1,7 +1,7 @@
 //! Workspace member index: owner -> member references.
 
 use hashbrown::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use smol_str::SmolStr;
 
@@ -31,7 +31,9 @@ pub(crate) struct OwnerMembers {
     entries: Vec<(MemberRef, LuaMemberKey)>,
     /// `member id -> position in entries`, only for large buckets.
     positions: Option<HashMap<SemanticId, usize>>,
-    all: Arc<[MemberRef]>,
+    /// All members, built on first query: most buckets are never listed whole,
+    /// so an eager copy would double the index for nothing.
+    all: OnceLock<Arc<[MemberRef]>>,
     /// Per-key lists, only for large buckets (see `keyed`).
     by_key: Option<HashMap<LuaMemberKey, Arc<[MemberRef]>>>,
 }
@@ -103,12 +105,7 @@ impl OwnerMembers {
 
     /// Rebuild the shared aggregate lists after this bucket changed.
     fn rebuild_caches(&mut self) {
-        let all: Vec<MemberRef> = self
-            .entries
-            .iter()
-            .map(|(member, _)| member.clone())
-            .collect();
-        self.all = Arc::from(all);
+        self.all = OnceLock::new();
 
         if self.entries.len() <= SMALL_BUCKET {
             self.by_key = None;
@@ -128,7 +125,12 @@ impl OwnerMembers {
     }
 
     fn all(&self) -> Arc<[MemberRef]> {
-        Arc::clone(&self.all)
+        Arc::clone(self.all.get_or_init(|| {
+            self.entries
+                .iter()
+                .map(|(member, _)| member.clone())
+                .collect()
+        }))
     }
 
     fn named(&self, name: &str) -> Option<Arc<[MemberRef]>> {
@@ -568,16 +570,15 @@ mod owner_members_tests {
         let only_main = SemanticId::Name("OnlyMain".into());
         let mut main = WorkspaceMemberIndex::default();
         let mut lib = WorkspaceMemberIndex::default();
-        let mut add =
-            |index: &mut WorkspaceMemberIndex, owner: &SemanticId, file: u32, name: &str| {
-                let (id, member, key) = member(file, 0, name);
-                index
-                    .owners
-                    .entry(owner.clone())
-                    .or_default()
-                    .insert(id, member, key);
-                index.owners.get_mut(owner).unwrap().rebuild_caches();
-            };
+        let add = |index: &mut WorkspaceMemberIndex, owner: &SemanticId, file: u32, name: &str| {
+            let (id, member, key) = member(file, 0, name);
+            index
+                .owners
+                .entry(owner.clone())
+                .or_default()
+                .insert(id, member, key);
+            index.owners.get_mut(owner).unwrap().rebuild_caches();
+        };
         add(&mut main, &owner, 1, "a");
         add(&mut lib, &owner, 2, "b");
         add(&mut lib, &owner, 4, "a");

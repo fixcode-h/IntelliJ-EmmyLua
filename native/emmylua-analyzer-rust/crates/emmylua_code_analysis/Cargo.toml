@@ -17,6 +17,8 @@ include = [
 [dev-dependencies]
 googletest.workspace = true
 ntest.workspace = true
+# examples/load_workspace 用和 emmylua_ls 一样的分配器，量出来的内存才对得上
+mimalloc.workspace = true
 
 # Inherit workspace lints configuration
 [lints]

@@ -131,6 +131,10 @@ pub struct FileFacts {
     member_by_value_syntax: HashMap<LuaSyntaxId, usize>,
     type_def_by_id: HashMap<SemanticId, usize>,
     members_by_owner: HashMap<SemanticId, Vec<usize>>,
+    /// `(owner, name)` index, only for owners with more than
+    /// `OWNER_NAME_INDEX_MIN` members in this file; smaller owners filter
+    /// `members_by_owner` (IntelliJ-EmmyLua: this map and the old
+    /// `field_member_by_type_name` copy took ~200 MB in a large UE workspace).
     members_by_owner_name: HashMap<(SemanticId, SmolStr), Vec<usize>>,
     members_by_name: HashMap<SmolStr, Vec<usize>>,
     type_def_by_full_name: HashMap<SmolStr, usize>,
@@ -146,8 +150,10 @@ pub struct FileFacts {
     /// `(first-arg range, first-arg syntax, metatable-value syntax)`.
     setmetatable_calls: Vec<(TextRange, LuaSyntaxId, LuaSyntaxId)>,
     operator_by_owner_name: HashMap<(SemanticId, SmolStr), usize>,
-    field_member_by_type_name: HashMap<(SemanticId, SmolStr), usize>,
 }
+
+/// See `FileFacts::members_by_owner_name`.
+const OWNER_NAME_INDEX_MIN: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct VisibleDeclEntry {
@@ -157,6 +163,74 @@ struct VisibleDeclEntry {
 }
 
 impl FileFacts {
+    /// Drop the spare capacity left by building (IntelliJ-EmmyLua): facts live
+    /// as long as the file is loaded, and a large workspace keeps tens of
+    /// thousands of them, so 25-50% growth slack adds up to hundreds of MB.
+    fn shrink_to_fit(&mut self) {
+        self.decls.shrink_to_fit();
+        self.scopes.shrink_to_fit();
+        self.type_defs.shrink_to_fit();
+        self.members.shrink_to_fit();
+        self.name_uses.shrink_to_fit();
+        self.member_uses.shrink_to_fit();
+        self.signatures.shrink_to_fit();
+        self.version_conds.shrink_to_fit();
+        self.operators.shrink_to_fit();
+        self.usings.shrink_to_fit();
+        self.diagnostic_disables.shrink_to_fit();
+        self.annotation_errors.shrink_to_fit();
+        self.name_use_by_start.shrink_to_fit();
+        self.decl_by_range_start.shrink_to_fit();
+        self.member_by_range_start.shrink_to_fit();
+        self.decl_by_name.shrink_to_fit();
+        self.type_defs_by_name_end.shrink_to_fit();
+        self.setmetatable_calls.shrink_to_fit();
+        self.file_diagnostic_disabled.shrink_to_fit();
+        self.file_diagnostic_enabled.shrink_to_fit();
+        self.unconstrained_generic_names.shrink_to_fit();
+        self.generic_param_constraints_by_name.shrink_to_fit();
+        self.visible_decls_by_name.shrink_to_fit();
+        self.decl_by_id.shrink_to_fit();
+        self.member_by_id.shrink_to_fit();
+        self.member_use_by_syntax.shrink_to_fit();
+        self.members_by_receiver.shrink_to_fit();
+        self.member_by_value_syntax.shrink_to_fit();
+        self.type_def_by_id.shrink_to_fit();
+        self.members_by_owner.shrink_to_fit();
+        self.members_by_owner_name.shrink_to_fit();
+        self.members_by_name.shrink_to_fit();
+        self.type_def_by_full_name.shrink_to_fit();
+        self.type_def_by_name.shrink_to_fit();
+        self.type_defs_by_owner_syntax.shrink_to_fit();
+        self.decl_by_value_syntax.shrink_to_fit();
+        self.decl_by_value_range.shrink_to_fit();
+        self.decls_by_owner_syntax.shrink_to_fit();
+        self.signature_by_closure.shrink_to_fit();
+        self.signature_by_position.shrink_to_fit();
+        self.operator_by_owner_name.shrink_to_fit();
+        for by_key in self.members_by_receiver.values_mut() {
+            by_key.shrink_to_fit();
+            by_key.values_mut().for_each(Vec::shrink_to_fit);
+        }
+        self.members_by_owner
+            .values_mut()
+            .for_each(Vec::shrink_to_fit);
+        self.members_by_owner_name
+            .values_mut()
+            .for_each(Vec::shrink_to_fit);
+        self.members_by_name
+            .values_mut()
+            .for_each(Vec::shrink_to_fit);
+        self.visible_decls_by_name
+            .values_mut()
+            .for_each(Vec::shrink_to_fit);
+        self.type_defs_by_owner_syntax
+            .values_mut()
+            .for_each(Vec::shrink_to_fit);
+        self.decls_by_owner_syntax
+            .values_mut()
+            .for_each(Vec::shrink_to_fit);
+    }
     pub fn decl(&self, index: usize) -> Option<&Decl> {
         self.decls.get(index)
     }
@@ -361,11 +435,25 @@ impl FileFacts {
         owner: &SemanticId,
         name: &str,
     ) -> impl Iterator<Item = &Member> {
-        self.members_by_owner_name
-            .get(&(owner.clone(), SmolStr::new(name)))
-            .into_iter()
-            .flat_map(|indices| indices.iter())
+        let all = self
+            .members_by_owner
+            .get(owner)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let (indices, filter) = if all.len() > OWNER_NAME_INDEX_MIN {
+            let indexed = self
+                .members_by_owner_name
+                .get(&(owner.clone(), SmolStr::new(name)))
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            (indexed, false)
+        } else {
+            (all, true)
+        };
+        indices
+            .iter()
             .filter_map(move |&index| self.members.get(index))
+            .filter(move |member| !filter || member.key.name() == Some(name))
     }
 
     /// Type operator overloads (by owner + operator name).
@@ -378,10 +466,8 @@ impl FileFacts {
 
     /// `@field` members of the named type (`TypeDef` id).
     pub fn field_members_of_type(&self, type_def_id: &SemanticId, name: &str) -> Option<&Member> {
-        let index = self
-            .field_member_by_type_name
-            .get(&(type_def_id.clone(), SmolStr::new(name)))?;
-        self.members.get(*index)
+        // First direct member of the type with this name, in source order.
+        self.members_of_owner_named(type_def_id, name).next()
     }
 
     pub fn type_def_by_id(&self, id: &SemanticId) -> Option<&TypeDef> {
@@ -1314,7 +1400,6 @@ impl FactsBuilder {
             signature_by_closure,
             signature_by_position,
             operator_by_owner_name,
-            field_member_by_type_name: HashMap::new(),
         };
 
         for (index, member) in facts.members.iter().enumerate() {
@@ -1346,19 +1431,24 @@ impl FactsBuilder {
                 .entry(member.owner.clone())
                 .or_default()
                 .push(index);
-            if let Some(name) = member.key.name() {
-                let name_smol = SmolStr::new(name);
-                facts
-                    .members_by_owner_name
-                    .entry((member.owner.clone(), name_smol.clone()))
-                    .or_default()
-                    .push(index);
-                facts
-                    .field_member_by_type_name
-                    .entry((member.owner.clone(), name_smol))
-                    .or_insert(index);
+        }
+        // `(owner, name)` index for large owners only (see `members_by_owner_name`).
+        let mut by_owner_name: HashMap<(SemanticId, SmolStr), Vec<usize>> = HashMap::new();
+        for (owner, indices) in &facts.members_by_owner {
+            if indices.len() <= OWNER_NAME_INDEX_MIN {
+                continue;
+            }
+            for &index in indices {
+                if let Some(name) = facts.members[index].key.name() {
+                    by_owner_name
+                        .entry((owner.clone(), SmolStr::new(name)))
+                        .or_default()
+                        .push(index);
+                }
             }
         }
+        facts.members_by_owner_name = by_owner_name;
+        facts.shrink_to_fit();
         facts
     }
 

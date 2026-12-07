@@ -6,6 +6,10 @@ use emmylua_code_analysis::{
     EmmyLuaAnalysis, Emmyrc, WorkspaceFolder, build_workspace_folders, collect_workspace_files,
 };
 
+// 和 emmylua_ls 用同一个分配器，内存数字才可比。
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn rss_mb() -> String {
     std::fs::read_to_string("/proc/self/status")
         .ok()
