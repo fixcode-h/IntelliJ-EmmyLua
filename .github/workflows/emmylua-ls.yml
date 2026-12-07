@@ -1,0 +1,77 @@
+# 从仓库里的源码（native/emmylua-analyzer-rust）编各平台的 emmylua_ls 和 luafmt。
+# 出包（auto-release.yml）调用它拿全部平台的二进制；改到源码时自己也跑一遍：单测 + 全平台能编过。
+name: emmylua_ls
+
+on:
+  workflow_call:
+    inputs:
+      binaries-only:
+        description: 只编二进制、不跑单测（出包时用）
+        type: boolean
+        default: false
+  push:
+    branches: [dev, main]
+    paths:
+      - native/emmylua-analyzer-rust/**
+      - .github/scripts/build-emmylua-ls.sh
+      - .github/workflows/emmylua-ls.yml
+  pull_request:
+    paths:
+      - native/emmylua-analyzer-rust/**
+      - .github/scripts/build-emmylua-ls.sh
+      - .github/workflows/emmylua-ls.yml
+
+concurrency:
+  group: emmylua-ls-${{ github.workflow_ref }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # 出包时只要二进制，单测在 dev 上已经跑过
+    if: ${{ !inputs.binaries-only }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/emmylua-analyzer-rust
+      - name: Test
+        working-directory: native/emmylua-analyzer-rust
+        run: cargo test --locked -p emmylua_ls -p emmylua_code_analysis -p emmylua_parser
+
+  build:
+    name: build (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, platform: win32-x64 }
+          - { os: windows-latest, platform: win32-arm64 }
+          - { os: macos-latest, platform: darwin-x64 }
+          - { os: macos-latest, platform: darwin-arm64 }
+          # Linux 用 zig 链接，压到 glibc 2.17，老发行版也能跑（和上游发布的一样）
+          - { os: ubuntu-latest, platform: linux-x64, zig: true }
+          - { os: ubuntu-latest, platform: linux-arm64, zig: true }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/emmylua-analyzer-rust
+          key: ${{ matrix.platform }}
+      - name: Install zig
+        if: ${{ matrix.zig }}
+        run: |
+          pip3 install ziglang
+          cargo install --locked cargo-zigbuild
+      - name: Build
+        shell: bash
+        env:
+          EMMYLUA_LS_CARGO: ${{ matrix.zig && 'zigbuild' || '' }}
+          EMMYLUA_LS_GLIBC: ${{ matrix.zig && '2.17' || '' }}
+        run: bash .github/scripts/build-emmylua-ls.sh build/emmylua-ls ${{ matrix.platform }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: emmylua-ls-${{ matrix.platform }}
+          path: build/emmylua-ls/${{ matrix.platform }}/
+          if-no-files-found: error

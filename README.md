@@ -181,10 +181,9 @@ end
    ```
 
 2. **准备 emmylua_ls**（二选一）
-   - 下载到 `build/emmylua-ls/`，`runIde` / 打包时会放进插件的 `server/` 目录（版本取 `gradle.properties` 的 `emmyLuaLsVersion`；需要 `curl`、`jq`、`unzip`，被 GitHub API 限流时设置 `GITHUB_TOKEN`）：
+   - 从仓库里的源码（`native/emmylua-analyzer-rust`）编到 `build/emmylua-ls/`，`runIde` / 打包时会放进插件的 `server/` 目录（需要 Rust 工具链，装 [rustup](https://rustup.rs) 即可）：
      ```bash
-     .github/scripts/fetch-emmylua-ls.sh                  # 全部平台
-     .github/scripts/fetch-emmylua-ls.sh "" build/emmylua-ls linux-x64   # 只要当前平台
+     .github/scripts/build-emmylua-ls.sh                  # 本机平台
      ```
    - 或者不下载，在沙箱 IDE 的 EmmyLua 设置里填本机 emmylua_ls 的路径
 

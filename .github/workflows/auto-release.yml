@@ -29,7 +29,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
-        run: bash .github/scripts/wait-for-checks.sh "$SHA" verify.yml native-core.yml android-agent.yml
+        run: bash .github/scripts/wait-for-checks.sh "$SHA" verify.yml native-core.yml android-agent.yml emmylua-ls.yml
 
   # 原生二进制在出包时现编（不提交进仓库）：Windows 附加用的工具和 dll、Android 真机附加的 agent
   native-windows:
@@ -121,8 +121,14 @@ jobs:
           if-no-files-found: error
 
   # 打包和测试门槛并行：包先打好，门槛通过后 release 只做发布，不再从头编一遍
+  # emmylua_ls / luafmt 从仓库里的源码现编（native/emmylua-analyzer-rust），全部平台
+  emmylua-ls:
+    uses: ./.github/workflows/emmylua-ls.yml
+    with:
+      binaries-only: true
+
   package:
-    needs: [native-windows, android-agent]
+    needs: [native-windows, android-agent, emmylua-ls]
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.versioning.outputs.version }}
@@ -204,11 +210,23 @@ jobs:
           cp -R "${{ runner.temp }}/native/release-android-agent/." src/main/resources/debugger/emmy/android/
           find src/main/resources/debugger/emmy/windows src/main/resources/debugger/emmy/android -type f | sort
 
-      # 下载 emmylua_ls 各平台可执行文件到 build/emmylua-ls，prepareSandbox 会放进插件的 server/ 目录
-      - name: Fetch emmylua_ls binaries
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash .github/scripts/fetch-emmylua-ls.sh "" build/emmylua-ls
+      # 现编的 emmylua_ls 各平台可执行文件放到 build/emmylua-ls/<平台>/，prepareSandbox 会放进插件的 server/ 目录
+      - name: Download emmylua_ls binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: emmylua-ls-*
+          path: ${{ runner.temp }}/emmylua-ls
+      - name: Place emmylua_ls binaries
+        run: |
+          set -e
+          for dir in "${{ runner.temp }}"/emmylua-ls/emmylua-ls-*; do
+            platform=${dir##*/emmylua-ls-}
+            mkdir -p "build/emmylua-ls/$platform"
+            cp -R "$dir/." "build/emmylua-ls/$platform/"
+          done
+          # artifact 不保留可执行位
+          chmod +x build/emmylua-ls/*/*
+          find build/emmylua-ls -type f -exec ls -l {} \;
 
       # Windows 调试符号：x64 / x86 各一个目录，和插件里 debugger/emmy/windows/<arch> 的结构一致
       - name: Download Windows symbols

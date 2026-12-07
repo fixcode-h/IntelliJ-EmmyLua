@@ -17,7 +17,7 @@ object EmmyLuaServerLocator {
 
     val executableName: String get() = if (SystemInfo.isWindows) "emmylua_ls.exe" else "emmylua_ls"
 
-    /** 插件包里的平台目录名，和出包脚本 `.github/scripts/fetch-emmylua-ls.sh` 一致。 */
+    /** 插件包里的平台目录名，和出包脚本 `.github/scripts/build-emmylua-ls.sh` 一致。 */
     val platformDir: String?
         get() {
             val arch = when {

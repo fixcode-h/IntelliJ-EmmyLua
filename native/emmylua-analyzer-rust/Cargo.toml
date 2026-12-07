@@ -131,3 +131,9 @@ manual_let_else = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 undocumented_unsafe_blocks = "allow"
+
+# 本仓库（IntelliJ-EmmyLua）加的：出包用的 Release 构建开整程序优化。
+# 上游用默认配置（16 个 codegen 单元、不开 LTO）。panic 保持 unwind：服务器靠 catch_unwind 把请求里的 panic 变成错误响应。
+[profile.release]
+lto = "fat"
+codegen-units = 1
