@@ -4,6 +4,7 @@ import com.fixcode.intellij.lua.lsp.EmmyLuaServer
 import com.fixcode.intellij.lua.lsp.EmmyLuaWorkspaceConfig
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.components.Service
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.startup.ProjectActivity
 import com.intellij.util.concurrency.AppExecutorUtil
@@ -53,6 +54,7 @@ class UnrealDeclWatcher(private val project: Project) : Disposable {
         syncEditor()
         val now = runCatching { current() }.getOrNull() ?: return
         if (now == last) return
+        LOG.info("UE 声明目录变了，重启 emmylua_ls：$last → $now")
         last = now
         EmmyLuaServer.restart(project)
     }
@@ -83,6 +85,8 @@ class UnrealDeclWatcher(private val project: Project) : Disposable {
     }
 
     companion object {
+        private val LOG = logger<UnrealDeclWatcher>()
+
         fun getInstance(project: Project): UnrealDeclWatcher = project.getService(UnrealDeclWatcher::class.java)
     }
 }
