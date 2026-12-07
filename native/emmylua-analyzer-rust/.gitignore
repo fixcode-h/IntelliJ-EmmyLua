@@ -1,0 +1,17 @@
+/target
+.idea
+dhat-heap.json
+
+# AI
+.agents
+.cursor
+.claude
+.codex
+openspec
+.trellis
+AGENTS.md
+.scratch
+lint/__pycache__
+
+# 本仓库根目录的 .gitignore 忽略 bin/，这里的 Rust 源码要留
+!crates/*/src/bin/

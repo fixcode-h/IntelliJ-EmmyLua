@@ -33,11 +33,12 @@ jobs:
         run: |
           cmake -S native/emmy_debugger_core -B build/core -DCMAKE_BUILD_TYPE=Release
           cmake --build build/core --target emmy_core_ide_host --parallel 4
-      # 推到 dev 就验证 emmylua_ls 能下到；产物在 build/ 下（已忽略），不影响末尾的干净检查
-      - name: Fetch emmylua_ls binaries
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash .github/scripts/fetch-emmylua-ls.sh "" build/emmylua-ls
+      # emmylua_ls / luafmt 从仓库里的源码编（只编 linux-x64，冒烟测试和 luafmt 单测用）；产物在 build/ 下（已忽略），不影响末尾的干净检查
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/emmylua-analyzer-rust
+      - name: Build emmylua_ls
+        run: bash .github/scripts/build-emmylua-ls.sh build/emmylua-ls linux-x64
       # 真 emmylua_ls 冒烟：UE 布局下的声明能跳转、5 万行声明的冷启动时间（docs/design/lsp-migration.md 的目标）
       - name: emmylua_ls smoke test
         run: python3 .github/scripts/lsp-smoke.py build/emmylua-ls/linux-x64/emmylua_ls --report "$GITHUB_STEP_SUMMARY"
