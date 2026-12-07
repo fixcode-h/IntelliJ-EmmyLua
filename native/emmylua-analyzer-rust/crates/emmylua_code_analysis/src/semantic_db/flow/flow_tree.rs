@@ -429,6 +429,18 @@ impl FlowTree {
             .filter(move |(range, _)| range.end() <= end)
     }
 
+    /// Positions of the assignments to `decl`, in source order (IntelliJ-EmmyLua).
+    pub fn decl_assignment_positions(
+        &self,
+        decl: &SemanticId,
+    ) -> impl Iterator<Item = TextSize> + '_ {
+        self.decl_assignments
+            .get(decl)
+            .into_iter()
+            .flatten()
+            .map(|(pos, _)| *pos)
+    }
+
     /// Latest `(assignment position, flow id)` for `member` at or before `offset`.
     pub fn latest_member_assignment(
         &self,

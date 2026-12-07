@@ -188,4 +188,20 @@ impl ClientProxy {
     pub fn refresh_workspace_diagnostics(&self) {
         self.send_request_no_response("workspace/diagnostic/refresh", ());
     }
+
+    /// IntelliJ-EmmyLua: ask the client to re-pull the per-editor results that
+    /// depend on the whole workspace (semantic tokens, inlay hints, code lens).
+    /// Editors only re-request them when their own text changes, so after a
+    /// config or library reload they kept the old highlighting.
+    pub fn refresh_editor_views(&self, features: &super::LspFeatures) {
+        if features.supports_semantic_tokens_refresh() {
+            self.send_request_no_response("workspace/semanticTokens/refresh", ());
+        }
+        if features.supports_inlay_hint_refresh() {
+            self.send_request_no_response("workspace/inlayHint/refresh", ());
+        }
+        if features.supports_code_lens_refresh() {
+            self.send_request_no_response("workspace/codeLens/refresh", ());
+        }
+    }
 }

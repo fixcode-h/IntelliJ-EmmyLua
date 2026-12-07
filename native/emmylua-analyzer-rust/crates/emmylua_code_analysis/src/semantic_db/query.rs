@@ -2774,6 +2774,10 @@ pub(crate) fn signature_returns(
         })
         .collect();
     let mut rows = TypeShell::None;
+    // IntelliJ-EmmyLua: `merge` skips unknown rows, so a function whose only
+    // typed path is falling off the end (`for _, v in ipairs(t) do return v end`)
+    // was inferred as returning nothing, and `if f() then` became "always falsy".
+    let mut saw_unknown = false;
     for ret in returns {
         let exprs: Vec<_> = ret.get_expr_list().collect();
         let mut slots = Vec::with_capacity(exprs.len());
@@ -2792,6 +2796,7 @@ pub(crate) fn signature_returns(
             };
             slots.push(shell);
         }
+        saw_unknown |= slots.first().is_some_and(TypeShell::is_unknown);
         let row = if slots.len() == 1 {
             slots.pop().expect("len checked")
         } else {
@@ -2804,6 +2809,9 @@ pub(crate) fn signature_returns(
         if let Some(expected) = member_expected_returns(db, &facts, file, config, closure_syntax) {
             return expected;
         }
+    }
+    if saw_unknown {
+        return vec![TypeShell::None];
     }
     // Reaching the end returns no values. Keep this row through forwarded
     // calls; a single-value read then fills the missing result with nil.

@@ -1,3 +1,4 @@
+use lsp_server::Message;
 use lsp_types::InitializeParams;
 use std::error::Error;
 use tokio::sync::oneshot;
@@ -34,7 +35,9 @@ impl LspServer {
     /// Run the main server loop
     pub(super) async fn run(mut self) -> Result<(), Box<dyn Error + Sync + Send>> {
         // First, wait for initialization to complete while handling allowed messages
-        self.wait_for_initialization().await?;
+        if self.wait_for_initialization().await? {
+            return Ok(()); // Shutdown requested during initialization
+        }
 
         // Process all pending messages after initialization
         if self
@@ -62,7 +65,8 @@ impl LspServer {
     }
 
     /// Wait for initialization to complete while handling initialization-allowed messages
-    async fn wait_for_initialization(&mut self) -> Result<(), Box<dyn Error + Sync + Send>> {
+    /// Returns `true` when the client shut the server down before it finished loading.
+    async fn wait_for_initialization(&mut self) -> Result<bool, Box<dyn Error + Sync + Send>> {
         loop {
             // Check if initialization is complete
             if self.processor.check_initialization_complete()? {
@@ -78,7 +82,19 @@ impl LspServer {
             {
                 Ok(Some(msg)) => {
                     // Process message if allowed during initialization, otherwise queue it
-                    if self.processor.can_process_during_init(&msg) {
+                    // IntelliJ-EmmyLua: answer shutdown right away instead of queueing
+                    // it behind a workspace load that can take a minute; the IDE
+                    // otherwise kills the process when stopping or restarting it.
+                    if let Message::Request(req) = &msg
+                        && self.connection.handle_shutdown(req).await?
+                    {
+                        return Ok(true);
+                    }
+                    if let Some(response) = self.processor.cancel_pending(&msg) {
+                        // IntelliJ-EmmyLua: a request cancelled while still queued is
+                        // answered now instead of running after the workspace loads.
+                        self.connection.send(response.into())?;
+                    } else if self.processor.can_process_during_init(&msg) {
                         self.processor
                             .handle_message(msg, &mut self.connection, &mut self.server_context)
                             .await?;
@@ -88,7 +104,7 @@ impl LspServer {
                 }
                 Ok(None) => {
                     // Connection closed during initialization
-                    return Ok(());
+                    return Ok(true);
                 }
                 Err(_) => {
                     // Timeout - continue checking for initialization completion
@@ -96,6 +112,6 @@ impl LspServer {
                 }
             }
         }
-        Ok(())
+        Ok(false)
     }
 }

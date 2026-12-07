@@ -26,7 +26,18 @@ cd native/emmylua-analyzer-rust && cargo test -p emmylua_ls -p emmylua_code_anal
 | `FileFacts` 建完后 `shrink_to_fit`；按「owner + 名字」的成员表只给超过 16 个成员的 owner 建，小 owner 直接扫；去掉只给 `field_members_of_type` 用的 `field_member_by_type_name` | facts 是内存大头（9000 文件约 1.9 GB），这几项省约 0.2 GB |
 | `rebuild_all_caches` 各步骤耗时记 info 日志（100 个文件以上） | 方便看大工作区慢在哪 |
 | emmylua_ls `AnalysisState` 加后台池（`run_background_blocking`，一半核心），全工作区诊断用它 | 上游诊断和编辑器请求共用一个池，诊断时高亮、悬停要排在后面 |
+| `table_metatable_index_info` 限制元表链深度（16） | 元表自己当自己的元表（`setmetatable(mt, mt)`）时它和 `member_info` 互相递归到栈溢出，整个进程直接退出、编辑器里高亮全没；kong 的源码能复现 |
+| `emmylua_ls` 主程序：运行时和阻塞线程栈 16 MB；`run_ls` 返回后直接 `process::exit` | 栈溢出捕获不了，只能给余量；tokio 运行时析构会等还在跑的阻塞任务，退出时进程挂着直到 IDE 杀掉 |
+| 加载工作区期间：`$/cancelRequest` 直接回复排队中的请求（`ServerMessageProcessor::cancel_pending`）、`shutdown` 马上处理；`run_ls` 等写线程最多 2 秒 | 上游把加载期间的请求全排队，编辑器早就放弃的请求在加载完后照样算一遍；加载中关停要等加载完（9000 文件 46 秒，现在 2 秒） |
+| 重新加载工作区（配置、库变更）后发 `workspace/semanticTokens/refresh`、`inlayHint/refresh`、`codeLens/refresh`（客户端支持时） | 编辑器只在自己的文本改了才重新要，配置一改高亮还是旧的 |
+| 误报：`unnecessary-if` 跳过读取未标注的表构造字段（`local s = { busy = false }` 的 `s.busy`） | 上游让表字段保留字面量类型，别处的 `s.busy = true` 不合进来，`if s.busy` 处处报「恒假」 |
+| 循环：读取点所在或之前的循环里有对该变量的赋值时，把读到的字面量类型放宽（`false`→`boolean`、`0`→`integer`，只有 `nil` 时给 `any`）（`semantic_model/flow.rs` 的 `written_on_later_iteration`） | 上游值推断只走循环入口边，回边和出口只给写检查用：`found = false` 在循环里赋 `true`，循环里和循环后都还是 `false`，`while n < 10 do if n > 5` 也报恒假。改了两个把旧行为写死的上游测试 |
+| `unknown and x` 的类型从 `nil` 改成 `nil` 或 `x` 的联合（`binary_type`、`logical_binary_type`） | 未标注的参数是 unknown，`if word and not full` 被推成 `nil` 报恒假 |
+| 函数返回类型：有 `return` 的值推不出类型时整体返回 unknown（`query::signature_returns`、`closure_return_type_with_env`） | 上游丢掉推不出的那条，只剩「走到末尾返回空」，`for _, v in ipairs(t) do return v end` 的函数被当成只返回 nil |
+| 表字面量的整数动态下标：合并计算键（`t[i + 1] = v`）存的值；绑定到变量的空表（`local seen = {}`）读不存在的键给 unknown | 上游只看字面量整数键，循环里填的表读出来恒为 nil |
 | `examples/load_workspace.rs` | 量冷启动：`cargo run --release -p emmylua_code_analysis --example load_workspace -- <目录>` |
+
+真实代码上的效果（`emmylua_check`，`unnecessary-if` 条数）：koreader 1818 → 595，apisix 947 → 330；`need-check-nil` 也少了约 1000 条（kong）。剩下的多是返回字面量的桩函数（`isAndroid = function() return false end`，子类运行时覆盖）这类类型上说得通的情况。
 
 插件启动 emmylua_ls 时设 `MIMALLOC_PURGE_DELAY=0`（`EmmyLuaServerConnection`，用户自己设了就不动）：建索引的临时内存马上还给系统，常驻少约 0.45 GB。
 

@@ -71,4 +71,31 @@ impl LspFeatures {
             .and_then(|watch| watch.dynamic_registration)
             .unwrap_or_default()
     }
+
+    pub fn supports_semantic_tokens_refresh(&self) -> bool {
+        self.client_capabilities
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.semantic_tokens.as_ref())
+            .and_then(|caps| caps.refresh_support)
+            .unwrap_or_default()
+    }
+
+    pub fn supports_inlay_hint_refresh(&self) -> bool {
+        self.client_capabilities
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.inlay_hint.as_ref())
+            .and_then(|caps| caps.refresh_support)
+            .unwrap_or_default()
+    }
+
+    pub fn supports_code_lens_refresh(&self) -> bool {
+        self.client_capabilities
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.code_lens.as_ref())
+            .and_then(|caps| caps.refresh_support)
+            .unwrap_or_default()
+    }
 }

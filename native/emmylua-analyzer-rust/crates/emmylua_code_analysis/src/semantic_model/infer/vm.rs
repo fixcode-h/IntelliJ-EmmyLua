@@ -928,14 +928,42 @@ impl<'a> InferVm<'a> {
                 // A missing stored key can be supplied by an __index function.
                 if let LuaType::TableConst(table) = &owner.ty {
                     let mut types = Vec::new();
+                    // IntelliJ-EmmyLua: values stored under computed keys
+                    // (`t[i + 1] = v`, `[k] = v`) may be what `t[i]` reads. Upstream
+                    // only looked at literal integer keys, so `local prev = {}`
+                    // filled in a loop read as always `nil` (unnecessary-if).
+                    let mut computed = Vec::new();
                     for info in self.model.member_infos(&owner.ty) {
-                        if matches!(info.key, LuaMemberKey::Integer(_))
-                            && !types.contains(&info.typ)
-                        {
-                            types.push(info.typ.clone());
+                        let bucket = match &info.key {
+                            LuaMemberKey::Integer(_) => &mut types,
+                            LuaMemberKey::None => &mut computed,
+                            LuaMemberKey::Name(name) if name.is_empty() => &mut computed,
+                            LuaMemberKey::Name(_) => continue,
+                        };
+                        if !bucket.contains(&info.typ) {
+                            bucket.push(info.typ.clone());
                         }
                     }
-                    types.push(self.table_missing_index_type(table));
+                    let missing = self.table_missing_index_type(table);
+                    if types.is_empty() {
+                        if !computed.is_empty() {
+                            types = computed;
+                        } else if missing.is_nil()
+                            && !Self::table_literal_has_members(self.model, &owner.ty)
+                            && self
+                                .model
+                                .file_facts_of(table.file_id)
+                                .and_then(|facts| facts.decl_by_value_range(table.value))
+                                .is_some()
+                        {
+                            // An empty literal bound to a variable (`local seen = {}`,
+                            // not `setmetatable({}, mt)`) is filled later,
+                            // e.g. through `table.insert`; as for named keys (issue
+                            // 600), a missing key is unknown, not nil.
+                            return Value::plain(LuaType::Unknown);
+                        }
+                    }
+                    types.push(missing);
                     return Value::plain(LuaType::from_vec(types));
                 }
                 if let LuaType::Union(union) = &owner.ty {
@@ -2161,6 +2189,11 @@ impl<'a> InferVm<'a> {
             return LuaType::Unknown;
         };
         let mut types = Vec::new();
+        // IntelliJ-EmmyLua: a `return` whose value is unknown was dropped, so
+        // `for _, v in ipairs(t) do return v end` (falling through to nil) was
+        // inferred as returning only nil, and every `if f() then` became
+        // "always falsy" (unnecessary-if). Remember it and answer unknown.
+        let mut saw_unknown = false;
         for ret in closure.descendants::<LuaReturnStat>().filter(|ret| {
             ret.ancestors::<LuaClosureExpr>()
                 .next()
@@ -2187,9 +2220,14 @@ impl<'a> InferVm<'a> {
             } else {
                 LuaType::Variadic(Rc::new(VariadicType::Multi(slots)))
             };
-            if !matches!(ty, LuaType::Unknown | LuaType::Any) && !types.contains(&ty) {
+            if matches!(ty, LuaType::Unknown | LuaType::Any) {
+                saw_unknown = true;
+            } else if !types.contains(&ty) {
                 types.push(ty);
             }
+        }
+        if saw_unknown {
+            return LuaType::Unknown;
         }
         if self.model.file_facts().is_some_and(|facts| !facts.is_meta)
             && semantic_db::query::closure_can_fall_through(
@@ -4438,7 +4476,10 @@ pub(crate) fn binary_type(
         // Short-circuit evaluation: `a and b` = falsy(a) | b; `a or b` = truthy(a) | b.
         OpAnd => {
             if matches!(left, LuaType::Unknown) {
-                LuaType::Nil
+                // IntelliJ-EmmyLua: upstream returned `nil` here, so for any
+                // unannotated parameter `p and not q` became "always falsy"
+                // (unnecessary-if). An unknown left side may be truthy.
+                LuaType::from_vec(vec![LuaType::Nil, right.clone()])
             } else if left.is_always_falsy() {
                 left.clone()
             } else if left.is_always_truthy() {

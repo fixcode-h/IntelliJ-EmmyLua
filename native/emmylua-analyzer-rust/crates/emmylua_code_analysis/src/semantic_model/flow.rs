@@ -109,6 +109,97 @@ fn type_of_decl_read_at(
     offset: TextSize,
     purpose: &DeclTracePurpose,
 ) -> LuaType {
+    let ty = type_of_decl_read_at_impl(model, decl, offset, purpose);
+    if matches!(purpose, DeclTracePurpose::ReadValue)
+        && written_on_later_iteration(model, decl, offset)
+    {
+        return widen_for_loop_write(ty);
+    }
+    ty
+}
+
+/// IntelliJ-EmmyLua: value inference follows a loop's entry edge only; back
+/// edges and loop exits are recorded for write checks but not merged into
+/// values. So in
+///
+/// ```lua
+/// local found = false
+/// for _, line in ipairs(lines) do
+///     if line == "a" then found = true elseif found then ... end
+/// end
+/// if found then ... end
+/// ```
+///
+/// `found` read `false` inside the loop and after it, and both `if`s were
+/// reported as impossible (likewise `n > 5` in `while n < 10 do ... n = n + 1 end`).
+/// True when an assignment to `decl` sits in a loop (of the assignment's own
+/// function) that does not contain the declaration and starts before the read:
+/// the read is then inside that loop or after it, and may see the loop's write.
+fn written_on_later_iteration(model: &SemanticModel, decl: &SemanticId, offset: TextSize) -> bool {
+    let Some(tree) = model.flow_tree() else {
+        return false;
+    };
+    if !tree.has_decl_assignment(decl) {
+        return false;
+    }
+    let Some(decl_start) = model
+        .file_facts()
+        .and_then(|facts| facts.decl_by_id(decl))
+        .and_then(|info| info.owner_syntax)
+        .map(|syntax| syntax.get_range().start())
+    else {
+        return false;
+    };
+    let Some(syntax_tree) = model.syntax_tree() else {
+        return false;
+    };
+    let root = syntax_tree.get_red_root();
+    let end = root.text_range().end();
+    tree.decl_assignment_positions(decl)
+        .filter(|pos| *pos > decl_start && *pos < end)
+        .any(|pos| {
+            let Some(node) = root
+                .token_at_offset(pos)
+                .right_biased()
+                .and_then(|token| token.parent())
+            else {
+                return false;
+            };
+            node.ancestors()
+                .take_while(|node| LuaSyntaxKind::from(node.kind()) != LuaSyntaxKind::ClosureExpr)
+                .filter(|node| {
+                    matches!(
+                        LuaSyntaxKind::from(node.kind()),
+                        LuaSyntaxKind::WhileStat
+                            | LuaSyntaxKind::RepeatStat
+                            | LuaSyntaxKind::ForStat
+                            | LuaSyntaxKind::ForRangeStat
+                    )
+                })
+                .map(|node| node.text_range())
+                .take_while(|range| !range.contains(decl_start))
+                .any(|range| range.start() <= offset)
+        })
+}
+
+/// Literal types widen to their base type (`false` -> `boolean`, `0` ->
+/// `integer`); a value that is only `nil` on entry becomes `any`, since the
+/// loop's own writes are not inferred here.
+fn widen_for_loop_write(ty: LuaType) -> LuaType {
+    let widened = super::types::widen_assignment_type(ty);
+    if widened.is_nil() {
+        LuaType::Any
+    } else {
+        widened
+    }
+}
+
+fn type_of_decl_read_at_impl(
+    model: &SemanticModel,
+    decl: &SemanticId,
+    offset: TextSize,
+    purpose: &DeclTracePurpose,
+) -> LuaType {
     let fallback = || match purpose {
         DeclTracePurpose::ReadContract(contract) => contract.clone(),
         _ => model.type_of_decl(decl).unwrap_or(LuaType::Unknown),
@@ -1316,7 +1407,8 @@ fn logical_binary_type(
     match op {
         BinaryOperator::OpAnd => {
             if matches!(left, LuaType::Unknown) {
-                LuaType::Nil
+                // IntelliJ-EmmyLua: see `binary_type`; an unknown left side may be truthy.
+                LuaType::from_vec(vec![LuaType::Nil, right])
             } else if left.is_always_falsy() {
                 left
             } else if left.is_always_truthy() {

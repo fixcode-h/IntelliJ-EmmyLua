@@ -37,6 +37,35 @@ impl ServerMessageProcessor {
         }
     }
 
+    /// IntelliJ-EmmyLua: `$/cancelRequest` for a request still queued behind
+    /// initialization. The handler side only knows running requests, so without
+    /// this every request the editor already gave up on (highlighting, hover,
+    /// folding for each keystroke during a long workspace load) still runs once
+    /// loading ends. Removes the request and returns its `RequestCanceled` reply.
+    pub(super) fn cancel_pending(&mut self, msg: &Message) -> Option<lsp_server::Response> {
+        let Message::Notification(notify) = msg else {
+            return None;
+        };
+        if notify.method != "$/cancelRequest" {
+            return None;
+        }
+        let params: lsp_types::CancelParams = serde_json::from_value(notify.params.clone()).ok()?;
+        let id: lsp_server::RequestId = match params.id {
+            lsp_types::NumberOrString::Number(id) => id.into(),
+            lsp_types::NumberOrString::String(id) => id.into(),
+        };
+        let index = self
+            .pending_messages
+            .iter()
+            .position(|pending| matches!(pending, Message::Request(req) if req.id == id))?;
+        self.pending_messages.remove(index);
+        Some(lsp_server::Response::new_err(
+            id,
+            lsp_server::ErrorCode::RequestCanceled as i32,
+            "cancel".to_string(),
+        ))
+    }
+
     /// Process message during normal operation (after initialization)
     pub(super) async fn process_message(
         &mut self,

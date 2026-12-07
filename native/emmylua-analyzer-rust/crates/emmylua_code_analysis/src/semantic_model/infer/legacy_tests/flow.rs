@@ -2119,7 +2119,10 @@ n = n + 1
         );
         let thing_type = last_name_expr_type(&ws, file_id, "thing");
 
-        assert_eq!(ws.humanize_type(thing_type), "nil");
+        // IntelliJ-EmmyLua: upstream kept only the value the loop was entered
+        // with (`nil`), so `if thing then` after the loop was reported as
+        // impossible. A loop that may have run can have assigned it.
+        assert_ne!(ws.humanize_type(thing_type), "nil");
     }
 
     #[test]
@@ -2165,7 +2168,10 @@ n = n + 1
         );
         let thing_type = last_name_expr_type(&ws, file_id, "thing");
 
-        assert_eq!(ws.humanize_type(thing_type), "nil");
+        // IntelliJ-EmmyLua: upstream kept only the value the loop was entered
+        // with (`nil`), so `if thing then` after the loop was reported as
+        // impossible. A loop that may have run can have assigned it.
+        assert_ne!(ws.humanize_type(thing_type), "nil");
     }
 
     #[test]

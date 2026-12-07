@@ -308,6 +308,7 @@ async fn refresh_workspace_diagnostics(
     client: Arc<ClientProxy>,
     workspace_diagnostic_level: Arc<AtomicU8>,
 ) {
+    client.refresh_editor_views(&lsp_features);
     file_diagnostic.cancel_workspace_diagnostic().await;
     workspace_diagnostic_level.store(WorkspaceDiagnosticLevel::Fast.to_u8(), Ordering::Release);
 

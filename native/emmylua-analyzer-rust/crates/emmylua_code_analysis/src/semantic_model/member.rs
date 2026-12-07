@@ -505,6 +505,26 @@ pub(crate) fn table_metatable_index_info(
     model: &SemanticModel,
     table: &InFiled<rowan::TextRange>,
 ) -> Option<MemberInfo> {
+    // IntelliJ-EmmyLua: a metatable that is its own metatable
+    // (`setmetatable(mt, mt)`, or a longer cycle) made `member_info` and this
+    // function call each other until the stack overflowed, which aborts the
+    // whole server (kong's sources hit it). Lua stops at the first `__index`
+    // that resolves; a chain this deep is a cycle.
+    thread_local! {
+        static DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+    const MAX_METATABLE_DEPTH: u32 = 16;
+    if DEPTH.get() >= MAX_METATABLE_DEPTH {
+        return None;
+    }
+    DEPTH.set(DEPTH.get() + 1);
+    struct Leave;
+    impl Drop for Leave {
+        fn drop(&mut self) {
+            DEPTH.set(DEPTH.get() - 1);
+        }
+    }
+    let _leave = Leave;
     let metatable_ty = metatable_type(model, None, Some(table))?;
     let key = LuaMemberKey::Name(SmolStr::new("__index"));
     member_info(model, &metatable_ty, &key)

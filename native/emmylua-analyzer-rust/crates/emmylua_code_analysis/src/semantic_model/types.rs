@@ -1756,7 +1756,7 @@ fn project_base_type(model: &SemanticModel<'_>, def: &TypeDef, doc_type: LuaDocT
     model.doc_type_lua_in(def.file_id, doc_type.get_syntax_id(), &def.generic_params)
 }
 
-fn widen_assignment_type(ty: LuaType) -> LuaType {
+pub(super) fn widen_assignment_type(ty: LuaType) -> LuaType {
     match ty {
         LuaType::Union(union) => LuaType::union(union.iter().cloned().map(widen_assignment_type)),
         LuaType::FloatConst(_) => LuaType::Number,
