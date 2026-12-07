@@ -467,18 +467,28 @@ impl SemanticDatabase {
     /// loading / batch watcher updates to avoid O(N^2) incremental rebuilds.
     pub(crate) fn set_files(&mut self, files: Vec<(Uri, Option<String>)>) -> Vec<FileId> {
         let mut file_ids = Vec::with_capacity(files.len());
+        // Inserts are parsed in parallel in one go; a URI that shows up twice
+        // flushes the pending ones first so the batch keeps its in-order meaning.
+        let mut inserts: Vec<(FileId, Option<Uri>, Option<PathBuf>, String)> = Vec::new();
+        let mut pending: HashSet<Uri> = HashSet::new();
         for (uri, text) in files {
+            if pending.contains(&uri) {
+                self.vfs.insert_many(std::mem::take(&mut inserts));
+                pending.clear();
+            }
             let file_id = self
                 .lookup_file_id(&uri)
                 .unwrap_or_else(|| self.vfs.allocate_file_id());
             if let Some(text) = text {
                 let path = uri_to_file_path(&uri);
-                self.vfs.insert_at(file_id, Some(uri), path, text);
+                pending.insert(uri.clone());
+                inserts.push((file_id, Some(uri), path, text));
             } else {
                 self.vfs.remove(file_id);
             }
             file_ids.push(file_id);
         }
+        self.vfs.insert_many(inserts);
         if !file_ids.is_empty() {
             self.rebuild_all_caches();
         }
@@ -613,9 +623,12 @@ impl SemanticDatabase {
         for file_id in removals {
             self.vfs.remove(file_id);
         }
-        for (file_id, path, uri, text) in inserts {
-            self.vfs.insert_at(file_id, uri, path, text);
-        }
+        self.vfs.insert_many(
+            inserts
+                .into_iter()
+                .map(|(file_id, path, uri, text)| (file_id, uri, path, text))
+                .collect(),
+        );
         if changed {
             self.rebuild_all_caches();
         }

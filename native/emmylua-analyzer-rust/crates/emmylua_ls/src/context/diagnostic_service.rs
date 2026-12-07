@@ -226,7 +226,7 @@ impl DiagnosticService {
             let token = cancel_token.clone();
             let (uri, diagnostics) = self
                 .analysis
-                .run_blocking(move |analysis| {
+                .run_background_blocking(move |analysis| {
                     let uri = analysis.get_uri(file_id)?;
                     let diagnostics = analysis.diagnose_file(file_id, token)?;
                     Some((uri, diagnostics))
@@ -295,7 +295,7 @@ async fn run_workspace_batch(
     let queue = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from(
         file_ids,
     )));
-    let worker_count = AnalysisState::analysis_parallelism().max(1);
+    let worker_count = AnalysisState::background_parallelism();
     for _ in 0..worker_count {
         let analysis = analysis.clone();
         let token = cancel_token.clone();
@@ -318,7 +318,7 @@ async fn run_workspace_batch(
                 }
                 let file_token = token.clone();
                 let result = analysis
-                    .run_blocking(move |analysis| {
+                    .run_background_blocking(move |analysis| {
                         let diagnostics = analysis.diagnose_file(file_id, file_token)?;
                         let uri = analysis.get_uri(file_id)?;
                         Some((uri, diagnostics))

@@ -18,6 +18,7 @@ use super::query::{
 use crate::{FileId, WorkspaceId, file_path_to_uri};
 use hashbrown::HashMap;
 use hashbrown::HashSet;
+use rayon::prelude::*;
 use smol_str::SmolStr;
 use std::sync::Arc;
 
@@ -295,82 +296,129 @@ pub(crate) fn rebuild_all_caches(db: &mut SemanticDatabase) {
     // a stale cached `FileCache.workspace_id`.
     db.files.clear();
     let file_ids = db.vfs.file_ids();
+    let mut phase = PhaseTimer::new(file_ids.len());
 
-    let mut files = HashMap::with_capacity(file_ids.len());
-    for file_id in file_ids.iter().copied() {
-        let Some(data) = db.file_data(file_id) else {
-            continue;
-        };
-        let facts = build_file_facts(db, file_id, &data.text);
-        let workspace_id =
-            file_workspace_id_for_path(db.workspace_roots().as_ref(), data.path.as_deref());
-        files.insert(
-            file_id,
-            FileCache {
-                facts,
-                flow: Default::default(),
-                exports: Arc::new(Default::default()),
-                references: Arc::new(Default::default()),
-                module_entry: None,
-                deprecated: Arc::new(Default::default()),
-                workspace_id,
-            },
-        );
-    }
+    // IntelliJ-EmmyLua: every per-file step below only reads the database and
+    // writes its own file's cache entry, so the files are built in parallel
+    // (rayon) and the results stored afterwards. Steps that build workspace
+    // indexes stay sequential.
+    let built: Vec<(FileId, FileCache)> = {
+        let db = &*db;
+        file_ids
+            .par_iter()
+            .copied()
+            .filter_map(|file_id| {
+                let data = db.file_data(file_id)?;
+                let facts = build_file_facts(db, file_id, &data.text);
+                let workspace_id =
+                    file_workspace_id_for_path(db.workspace_roots().as_ref(), data.path.as_deref());
+                Some((
+                    file_id,
+                    FileCache {
+                        facts,
+                        flow: Default::default(),
+                        exports: Arc::new(Default::default()),
+                        references: Arc::new(Default::default()),
+                        module_entry: None,
+                        deprecated: Arc::new(Default::default()),
+                        workspace_id,
+                    },
+                ))
+            })
+            .collect()
+    };
+    let mut files = HashMap::with_capacity(built.len());
+    files.extend(built);
     db.files = files;
-    for file_id in file_ids.iter().copied() {
-        if db.file_data(file_id).is_none() {
-            continue;
-        }
-        let flow = build_flow_tree(db, file_id);
+    phase.lap("facts");
+
+    let live_files: Vec<FileId> = file_ids
+        .iter()
+        .copied()
+        .filter(|file_id| db.file_data(*file_id).is_some())
+        .collect();
+
+    let flows: Vec<_> = {
+        let db = &*db;
+        live_files
+            .par_iter()
+            .map(|&file_id| (file_id, build_flow_tree(db, file_id)))
+            .collect()
+    };
+    for (file_id, flow) in flows {
         let cache = db
             .files
             .get_mut(&file_id)
             .expect("file cache must exist after facts build");
         cache.flow = flow;
     }
+    phase.lap("flow");
 
-    for file_id in file_ids.iter().copied() {
-        if db.file_data(file_id).is_none() {
-            continue;
-        }
-        let module_entry = build_module_entry(db, file_id);
-        let deprecated = Arc::new(build_deprecated_file(db, file_id));
+    let entries: Vec<_> = {
+        let db = &*db;
+        live_files
+            .par_iter()
+            .map(|&file_id| {
+                (
+                    file_id,
+                    build_module_entry(db, file_id),
+                    Arc::new(build_deprecated_file(db, file_id)),
+                )
+            })
+            .collect()
+    };
+    for (file_id, module_entry, deprecated) in entries {
         if let Some(cache) = db.files.get_mut(&file_id) {
             cache.module_entry = module_entry;
             cache.deprecated = deprecated;
         }
     }
+    phase.lap("module entries");
 
     // Build module entries/indexes *before* export contributions: resolving a
     // `local M = require("mod")` alias needs `module_file_of()`, and the module
     // index only depends on facts + workspace roots.
     rebuild_module_indexes(db);
+    phase.lap("module indexes");
 
-    for file_id in file_ids.iter().copied() {
-        if db.file_data(file_id).is_none() {
-            continue;
-        }
-        let exports = build_file_exports(db, file_id, file_id);
+    let exports: Vec<_> = {
+        let db = &*db;
+        live_files
+            .par_iter()
+            .map(|&file_id| (file_id, build_file_exports(db, file_id, file_id)))
+            .collect()
+    };
+    for (file_id, exports) in exports {
         let cache = db
             .files
             .get_mut(&file_id)
             .expect("file cache must exist after facts build");
         cache.exports = Arc::new(exports);
     }
+    phase.lap("exports");
 
     rebuild_workspace_indexes(db);
+    phase.lap("workspace indexes");
 
-    for file_id in file_ids.iter().copied() {
-        let references = build_file_references(db, file_id);
+    let references: Vec<_> = {
+        let db = &*db;
+        file_ids
+            .par_iter()
+            .map(|&file_id| (file_id, build_file_references(db, file_id)))
+            .collect()
+    };
+    for (file_id, references) in references {
         db.files
             .get_mut(&file_id)
             .expect("file cache must exist before references build")
             .references = Arc::new(references);
     }
+    phase.lap("references");
 
     rebuild_workspace_reference_indexes(db);
+    phase.lap("reference indexes");
     rebuild_dependency_index(db);
+    phase.lap("dependency index");
 }
 
 /// Recompute every file module entry after the fallback root changed.
@@ -825,5 +873,32 @@ impl SemanticDatabase {
             },
             file_ids,
         )
+    }
+}
+
+/// 全量重建各阶段的耗时，记 info 日志（文件多时才记）。
+struct PhaseTimer {
+    files: usize,
+    start: std::time::Instant,
+}
+
+impl PhaseTimer {
+    fn new(files: usize) -> Self {
+        Self {
+            files,
+            start: std::time::Instant::now(),
+        }
+    }
+
+    fn lap(&mut self, name: &str) {
+        if self.files >= 100 {
+            log::info!(
+                "rebuild caches: {} for {} files took {:.2?}",
+                name,
+                self.files,
+                self.start.elapsed()
+            );
+        }
+        self.start = std::time::Instant::now();
     }
 }

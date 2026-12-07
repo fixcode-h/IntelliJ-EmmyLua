@@ -116,6 +116,71 @@ impl Vfs {
             let parse_config = emmyrc.get_parse_config(&mut self.node_cache);
             Arc::new(LuaParser::parse(&text, parse_config))
         });
+        self.insert_parsed(file_id, uri, path, text, line_index, tree);
+    }
+
+    /// Insert many files, parsing them in parallel (IntelliJ-EmmyLua: the
+    /// workspace load used to parse every file one by one).
+    ///
+    /// Each rayon job parses with its own `NodeCache`, so syntax nodes are only
+    /// shared between files parsed by the same job; the shared cache is still
+    /// used for single-file updates.
+    pub(crate) fn insert_many(
+        &mut self,
+        inserts: Vec<(FileId, Option<Uri>, Option<PathBuf>, String)>,
+    ) {
+        use rayon::prelude::*;
+
+        if inserts.len() < 2 {
+            for (file_id, uri, path, text) in inserts {
+                self.insert_at(file_id, uri, path, text);
+            }
+            return;
+        }
+        let emmyrc = self.emmyrc.clone();
+        let parsed: Vec<_> = inserts
+            .into_par_iter()
+            .map_init(
+                NodeCache::default,
+                |node_cache, (file_id, uri, path, text)| {
+                    let line_index = Arc::new(LineIndex::parse(&text));
+                    let tree = emmyrc.as_ref().map(|emmyrc| {
+                        let parse_config = emmyrc.get_parse_config(node_cache);
+                        Arc::new(LuaParser::parse(&text, parse_config))
+                    });
+                    (file_id, uri, path, text, line_index, tree)
+                },
+            )
+            .collect();
+        for (file_id, uri, path, text, line_index, tree) in parsed {
+            self.insert_parsed(file_id, uri, path, text, line_index, tree);
+        }
+    }
+
+    fn insert_parsed(
+        &mut self,
+        file_id: FileId,
+        uri: Option<Uri>,
+        path: Option<PathBuf>,
+        text: String,
+        line_index: Arc<LineIndex>,
+        tree: Option<Arc<LuaSyntaxTree>>,
+    ) {
+        let index = file_id.id as usize;
+        if file_id.id >= self.next_file_id {
+            self.next_file_id = file_id.id + 1;
+        }
+
+        if index < self.files.len() {
+            let old_uri = self.files[index].uri.clone();
+            let old_path = self.files[index].path.clone();
+            if let Some(uri) = old_uri {
+                self.uri_map.remove(&uri);
+            }
+            if let Some(path) = old_path {
+                self.path_map.remove(&path);
+            }
+        }
 
         let file_data = FileData::new(file_id, uri, path, text, line_index, tree);
         if index < self.files.len() {

@@ -20,6 +20,11 @@ cd native/emmylua-analyzer-rust && cargo test -p emmylua_ls -p emmylua_code_anal
 | 改动 | 原因 |
 | --- | --- |
 | `Cargo.toml` 加 `[profile.release]`：`lto = "fat"`、`codegen-units = 1` | 上游用默认配置。整程序优化让分析快一些，二进制也小（emmylua_ls 26 MB → 16 MB 左右） |
+| 建索引并行：`Vfs::insert_many` 用 rayon 并行解析（每个任务自己的 `NodeCache`），`update::rebuild_all_caches` 里按文件的步骤（facts、flow、module entry、exports、references）并行算、再顺序写回 | 上游整个工作区单线程建索引。9000 文件的 UE 风格工作区 20 秒 → 5.4 秒（4 核） |
+| 成员索引瘦身（`semantic_db/index/members.rs`）：`OwnerMembers` 只留一份按源码顺序的 `entries`，id 查找表和按 key 的列表只给超过 16 个成员的桶建；跨工作区汇总缓存只存两个以上工作区都有的 owner | 上游每个成员在每个桶里存约 5 份，汇总缓存再存一份。这一步 5.6 秒、2.2 GB → 2.1 秒、1.2 GB |
+| `rebuild_all_caches` 各步骤耗时记 info 日志（100 个文件以上） | 方便看大工作区慢在哪 |
+| emmylua_ls `AnalysisState` 加后台池（`run_background_blocking`，一半核心），全工作区诊断用它 | 上游诊断和编辑器请求共用一个池，诊断时高亮、悬停要排在后面 |
+| `examples/load_workspace.rs` | 量冷启动：`cargo run --release -p emmylua_code_analysis --example load_workspace -- <目录>` |
 
 ## 跟进上游
 

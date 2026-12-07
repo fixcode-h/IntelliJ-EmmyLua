@@ -14,6 +14,10 @@ use crate::context::RequestOutcome;
 pub struct AnalysisState {
     inner: Arc<RwLock<EmmyLuaAnalysis>>,
     blocking_permits: Arc<Semaphore>,
+    /// Separate, smaller pool for whole-workspace work (IntelliJ-EmmyLua): with
+    /// one shared pool, workspace diagnostics keep every permit busy and each
+    /// editor request (highlighting, hover, completion) waits behind them.
+    background_permits: Arc<Semaphore>,
     gate: Arc<tokio::sync::RwLock<()>>,
 }
 
@@ -22,11 +26,8 @@ impl AnalysisState {
         Self {
             inner: Arc::new(RwLock::new(EmmyLuaAnalysis::new())),
             gate: Arc::new(tokio::sync::RwLock::new(())),
-            blocking_permits: Arc::new(Semaphore::new(
-                std::thread::available_parallelism()
-                    .map(|n| n.get())
-                    .unwrap_or(4),
-            )),
+            blocking_permits: Arc::new(Semaphore::new(Self::analysis_parallelism())),
+            background_permits: Arc::new(Semaphore::new(Self::background_parallelism())),
         }
     }
 
@@ -47,12 +48,41 @@ impl AnalysisState {
             .unwrap_or(4)
     }
 
+    /// Workers for whole-workspace background work: half the cores, at least one,
+    /// so editor requests always find free cores.
+    pub fn background_parallelism() -> usize {
+        (Self::analysis_parallelism() / 2).max(1)
+    }
+
     pub async fn run_blocking<R, F>(&self, f: F) -> Option<R>
     where
         R: Send + 'static,
         F: FnOnce(&EmmyLuaAnalysis) -> Option<R> + Send + 'static,
     {
-        let _permit = self.blocking_permits.clone().acquire_owned().await.ok()?;
+        let permit = self.blocking_permits.clone().acquire_owned().await.ok()?;
+        self.run_blocking_with(permit, f).await
+    }
+
+    /// Like [`Self::run_blocking`], for whole-workspace background work: takes a
+    /// permit from the background pool instead of the editor-request pool.
+    pub async fn run_background_blocking<R, F>(&self, f: F) -> Option<R>
+    where
+        R: Send + 'static,
+        F: FnOnce(&EmmyLuaAnalysis) -> Option<R> + Send + 'static,
+    {
+        let permit = self.background_permits.clone().acquire_owned().await.ok()?;
+        self.run_blocking_with(permit, f).await
+    }
+
+    async fn run_blocking_with<R, F>(
+        &self,
+        _permit: tokio::sync::OwnedSemaphorePermit,
+        f: F,
+    ) -> Option<R>
+    where
+        R: Send + 'static,
+        F: FnOnce(&EmmyLuaAnalysis) -> Option<R> + Send + 'static,
+    {
         let inner = self.inner.clone();
         let gate = self.gate.clone().read_owned().await;
         let result = tokio::task::spawn_blocking(move || {
