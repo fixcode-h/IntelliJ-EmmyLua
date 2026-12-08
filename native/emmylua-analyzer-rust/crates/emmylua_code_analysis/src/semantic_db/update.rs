@@ -5,7 +5,6 @@ use super::def::{
     ChangedKeys, DependencyKey, FileDependencies, SemanticId, TypeDef, TypeScope, TypeVisibility,
 };
 use super::exports::{FileExports, build_file_exports};
-use super::flow::build_flow_tree;
 use super::query::aggregate_member_bucket;
 use super::query::file_workspace_id_for_path;
 use super::query::{
@@ -169,7 +168,6 @@ pub(crate) fn rebuild_file_after_write(
         },
     );
 
-    let flow = build_flow_tree(db, file_id);
     let exports = build_file_exports(db, file_id, file_id);
     let new_exports = Arc::new(exports);
     {
@@ -177,7 +175,6 @@ pub(crate) fn rebuild_file_after_write(
             .files
             .get_mut(&file_id)
             .expect("file cache must exist after facts insert");
-        cache.flow = flow;
         cache.exports = Arc::clone(&new_exports);
     }
 
@@ -344,21 +341,7 @@ pub(crate) fn rebuild_all_caches(db: &mut SemanticDatabase) {
         .filter(|file_id| db.file_data(*file_id).is_some())
         .collect();
 
-    let flows: Vec<_> = {
-        let db = &*db;
-        live_files
-            .par_iter()
-            .map(|&file_id| (file_id, build_flow_tree(db, file_id)))
-            .collect()
-    };
-    for (file_id, flow) in flows {
-        let cache = db
-            .files
-            .get_mut(&file_id)
-            .expect("file cache must exist after facts build");
-        cache.flow = flow;
-    }
-    phase.lap("flow");
+    // IntelliJ-EmmyLua: flow trees are built on first use (`file_flow_of`).
 
     let entries: Vec<_> = {
         let db = &*db;
@@ -967,12 +950,23 @@ impl PhaseTimer {
     fn lap(&mut self, name: &str) {
         if self.files >= 100 {
             log::info!(
-                "rebuild caches: {} for {} files took {:.2?}",
+                "rebuild caches: {} for {} files took {:.2?}{}",
                 name,
                 self.files,
-                self.start.elapsed()
+                self.start.elapsed(),
+                resident_memory()
+                    .map(|mb| format!(", resident {mb} MB"))
+                    .unwrap_or_default()
             );
         }
         self.start = std::time::Instant::now();
     }
+}
+
+/// Resident memory of this process in MB, where it is cheap to read (Linux).
+fn resident_memory() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|line| line.starts_with("VmRSS:"))?;
+    let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kb / 1024)
 }

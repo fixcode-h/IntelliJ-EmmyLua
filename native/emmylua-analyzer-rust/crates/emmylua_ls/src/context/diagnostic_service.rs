@@ -273,6 +273,9 @@ impl DiagnosticService {
     }
 }
 
+/// Syntax and flow trees are released after this many files of a workspace diagnosis.
+const RELEASE_EVERY: usize = 2000;
+
 /// Files slower than this are logged by name during workspace diagnostics.
 const SLOW_FILE: Duration = Duration::from_secs(2);
 
@@ -375,6 +378,14 @@ async fn run_workspace_batch(
                     result.push((uri, diagnostics));
                 }
                 count += 1;
+                // IntelliJ-EmmyLua: every file diagnosed leaves its syntax tree and flow
+                // tree behind; drop them now and then so a workspace diagnosis does not
+                // end up holding them for the whole workspace.
+                if count % RELEASE_EVERY == 0 && count != valid_file_count {
+                    analysis
+                        .update(|analysis| analysis.release_file_caches(&[]))
+                        .await;
+                }
                 let percentage_done = ((count as f32 / valid_file_count as f32) * 100.0) as u32;
                 if last_percentage != percentage_done {
                     last_percentage = percentage_done;
@@ -399,6 +410,10 @@ async fn run_workspace_batch(
     }
 
     if progress {
+        let released = analysis
+            .update(|analysis| analysis.release_file_caches(&[]))
+            .await;
+        log::info!("released syntax and flow trees of {released} files after diagnosing");
         status_bar.finish_progress_task(
             ProgressTask::DiagnoseWorkspace,
             Some("Diagnosis complete".to_string()),

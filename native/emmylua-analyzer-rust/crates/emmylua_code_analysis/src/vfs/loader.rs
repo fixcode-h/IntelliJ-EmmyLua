@@ -66,6 +66,10 @@ pub fn load_workspace_files(
         }
     };
 
+    // IntelliJ-EmmyLua: walk first, then read on all cores. Opening tens of
+    // thousands of small files one after another was most of the startup time
+    // on Windows (30000 declaration files: 10.7 s out of an 18 s start).
+    let mut paths = Vec::new();
     for entry in WalkDir::new(root)
         .follow_links(true)
         .into_iter()
@@ -79,15 +83,21 @@ pub fn load_workspace_files(
             continue;
         }
 
-        if include_set.is_match(relative_path)
-            && let Some(content) = read_file_with_encoding(path, encoding)
-        {
-            files.push(LuaFileInfo {
-                path: path.to_string_lossy().to_string(),
-                content,
-            });
+        if include_set.is_match(relative_path) {
+            paths.push(entry.into_path());
         }
     }
+
+    use rayon::prelude::*;
+    files = paths
+        .par_iter()
+        .filter_map(|path| {
+            read_file_with_encoding(path, encoding).map(|content| LuaFileInfo {
+                path: path.to_string_lossy().to_string(),
+                content,
+            })
+        })
+        .collect();
 
     Ok(files)
 }

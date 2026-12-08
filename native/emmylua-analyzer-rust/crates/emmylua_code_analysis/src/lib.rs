@@ -193,6 +193,18 @@ impl EmmyLuaAnalysis {
         self.update_files_by_uri(files)
     }
 
+    /// IntelliJ-EmmyLua: drop what can be rebuilt from the text for all files
+    /// except `keep` (the open ones): syntax trees and flow trees, about a third
+    /// of the memory. They come back on first use. Call when a burst of work is
+    /// over: after the workspace is loaded, after a workspace diagnosis.
+    pub fn release_file_caches(&mut self, keep: &[FileId]) -> usize {
+        let released = self.db.release_file_caches(keep);
+        if let Some(hook) = MEMORY_RELEASED_HOOK.get() {
+            hook();
+        }
+        released
+    }
+
     pub fn reload_workspace_files(
         &mut self,
         files: Vec<(PathBuf, Option<String>)>,
@@ -299,3 +311,13 @@ impl Default for EmmyLuaAnalysis {
 
 unsafe impl Send for EmmyLuaAnalysis {}
 unsafe impl Sync for EmmyLuaAnalysis {}
+
+static MEMORY_RELEASED_HOOK: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// IntelliJ-EmmyLua: called after `release_file_caches` has freed a lot of
+/// memory, so the program that owns the allocator can hand it back to the
+/// system (the freed blocks belong to other threads' heaps and would otherwise
+/// stay resident).
+pub fn set_memory_released_hook(hook: fn()) {
+    let _ = MEMORY_RELEASED_HOOK.set(hook);
+}

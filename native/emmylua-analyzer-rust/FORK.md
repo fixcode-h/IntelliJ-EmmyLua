@@ -51,6 +51,9 @@ cd native/emmylua-analyzer-rust && cargo test -p emmylua_ls -p emmylua_code_anal
 | 误报：没写 `runtime.version`（`LuaLatest`）时语法仍按 5.5 解析，但默认开启的检查按 5.4 算（`CheckConfig::new`），`iter-variable-reassign` 只在明确选 Lua 5.5 时默认开 | 5.4 里给 `for` 变量赋值是合法的，原来有 `.emmyrc.json` 但没写版本的项目会被报错误 |
 | 崩溃：`signature_and_param_index_of_decl` 对方法的隐式 `self` 直接返回 None；`closure_param_vm` 加防重入（`closure_param_in_progress`）和栈预算检查 | 方法里 `self:Load(function(self) ... end)`：隐式 `self` 不在任何参数表里，按名字兜底时匹配到回调的显式 `self` 参数，而回调参数的类型又要算外层这次调用，`InferVm::run` ↔ `closure_param_vm` 无限递归（这条路不经过栈预算的入口）。用户文件 `c_UMG_Achievement_List_Main.lua` 单文件就崩；回归测试 `callback_with_explicit_self_inside_method` |
 | 性能：`merge_types` 只记下出现了哪几种会吸收别人的基础类型，不再两两比较；条件节点对某个声明的收窄结果按（流程节点，声明）缓存（`guard_narrowing`，只存完整结果） | 长 `if ... elseif ...` 链：2000 个分支 7.6 秒 → 2.1 秒；三个开源项目诊断结果不变 |
+| 启动：`load_workspace_files` 先遍历目录收集路径，再用 rayon 并行读文件 | 用户项目（Windows，3 万个声明文件 + 9200 个脚本）启动 18 秒里 14.4 秒在逐个读文件 |
+| 内存：语法树（`FileData.tree`）和流程图（`FileCache.flow`）改成 `OnceLock`，用到时由文本和事实表重建；全量建索引不再预先建流程图。`EmmyLuaAnalysis::release_file_caches` 释放它们，语言服务器在建完索引后、诊断工作区每 2000 个文件、诊断结束时调用；`set_memory_released_hook` 让主程序对各 rayon 线程调 `mi_collect`，把内存还给系统 | 两者合计约占常驻内存三成，且只在分析某个文件时才用得上。kong 建完索引 556 MB → 415 MB；UE 样例（9000 文件）语言服务器 6.5 GB → 5.2 GB。回归测试 `test_released_file_caches_are_rebuilt_on_demand` |
+| 日志：`rebuild caches` 各阶段带上常驻内存（Linux） | 量内存分布用 |
 | `examples/load_workspace.rs` | 量冷启动：`cargo run --release -p emmylua_code_analysis --example load_workspace -- <目录>` |
 | `examples/edit_file.rs` | 量编辑延迟：`cargo run --release -p emmylua_code_analysis --example edit_file -- <目录> <相对路径> [次数]`，每次在第 1 行后插一行再增量更新 |
 
