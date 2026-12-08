@@ -55,6 +55,10 @@ fn main() {
         t.elapsed(),
         rss_mb()
     );
+    // What is left once a workspace diagnosis has gone over every file.
+    analysis.release_all_file_caches(&[]);
+    collect_freed_memory();
+    println!("release use sites as well: rss {}", rss_mb());
 }
 
 fn env_logger_like() -> Option<()> {

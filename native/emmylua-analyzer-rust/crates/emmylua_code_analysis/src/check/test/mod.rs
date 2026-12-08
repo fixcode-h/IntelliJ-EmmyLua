@@ -186,17 +186,21 @@ fn test_released_file_caches_are_rebuilt_on_demand() {
         let facts = db.file_facts_of(fid).expect("facts");
         (facts.name_uses().to_vec(), facts.member_uses().to_vec())
     };
-    // Use sites are only dropped once the file has been analysed.
-    db.prepare_file_uses(fid);
     let uses_before = uses(&db);
     assert!(!uses_before.0.is_empty() && !uses_before.1.is_empty());
+    // The use sites of a workspace file that has not been analysed through
+    // `prepare_file_uses` are kept for its first diagnosis ...
     assert_eq!(db.release_file_caches(&[]), 1);
+    assert!(db.file_facts_of(fid).expect("facts").memory_bytes().2);
+    // ... unless everything is asked for.
+    db.release_all_file_caches(&[]);
+    assert!(!db.file_facts_of(fid).expect("facts").memory_bytes().2);
     // Rebuilt from the text alone, then from the syntax tree.
     assert_eq!(uses(&db), uses_before);
-    db.release_file_caches(&[]);
+    db.release_all_file_caches(&[]);
     db.prepare_file_uses(fid);
     assert_eq!(uses(&db), uses_before);
-    db.release_file_caches(&[]);
+    db.release_all_file_caches(&[]);
     assert_eq!(codes(&db), before);
     // Kept files are not touched.
     assert_eq!(db.release_file_caches(&[fid]), 0);
