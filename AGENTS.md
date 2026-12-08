@@ -13,7 +13,8 @@
 - 注释翻译（照 UEToVS 的 Quick Info 翻译，`translation/`）：不做语义，只翻译 emmylua_ls 悬停文档里的文字和选中的文字。纯逻辑（切段、三个免费服务、缓存、服务）不依赖 IntelliJ，单测在 `translation/TranslationTest.kt`。LSP4IJ 的悬停一次算完 HTML，所以开着翻译时 `EmmyLuaHoverFeature.isEnabled` 对 Lua 让出，由 `TranslatedHoverTargetProvider` 自己要悬停、用 `DocumentationResult.updates` 把译文补上；网络请求只在后台线程，界面线程只查内存缓存。
 - 工作区剪枝（`project/WorkspaceIgnoreDirs`）：emmylua_ls 没有磁盘缓存，每次启动都整个走工作区、读全部 .lua 再建索引，而只有 `workspace.ignoreDir` 能整棵剪掉目录（`ignoreGlobs` 逐个文件比对）。插件下发 `ignoreDir`（相对工作区根）：版本管理和 IDE 目录（`.git`、`.idea`……），UE 项目和各插件的 `Binaries`、`DerivedDataCache`、`Saved`、`Intermediate` 下除 `UELink`、`IntelliSense` 外的子目录；库目录和它们的上级不剪（ignoreDir 对库目录同样生效）。
 - 后台进度（`lsp/EmmyLuaProgressFeature`）：emmylua_ls 的「Load workspace」只报阶段文字（`Collecting files`、`Indexing N files`），读文件和建索引各是一整次调用、不报百分比，所以按本项目上次实测用时估进度（`lsp/WorkspaceLoadEstimate`，记在项目的 workspace.xml，第一次打开没有历史时保持不确定进度），状态栏那一行写阶段、文件数和「约 N%」；「Diagnose workspace」服务器自己报百分比，照用。升级 emmylua_ls 时对着上游 `handlers/initialized/mod.rs` 核对阶段文字；上游改成报真实百分比时删掉估计。
-- 版本：`gradle.properties` 的 `lsp4ijVersion`、`emmyLuaLsVersion`。出包用 `.github/scripts/fetch-emmylua-ls.sh` 下载各平台二进制到 `build/emmylua-ls/`，Gradle 放进插件的 `server/<平台>/`。
+- 版本：`gradle.properties` 的 `lsp4ijVersion`、`emmyLuaLsVersion`（我们这份 emmylua_ls 基于的上游版本）。
+- emmylua_ls 自己维护（用户 2026-12-07 定）：源码在 `native/emmylua-analyzer-rust`（导入自上游主干 da8bf4c，比最新发布版 0.25.1 新，用户 2026-12-07 选的；改动记在它的 `FORK.md`），出包由 `.github/workflows/emmylua-ls.yml` 现编各平台 emmylua_ls 和 luafmt，不再下载上游的预编译版；本地用 `.github/scripts/build-emmylua-ls.sh` 编本机平台到 `build/emmylua-ls/`，Gradle 放进插件的 `server/<平台>/`。改 Rust 代码后跑 `cargo test -p emmylua_ls -p emmylua_code_analysis`。从上游移植修复时在 `FORK.md` 记一笔来源提交。
 - 包名 `com.fixcode.intellij.lua`。新文件不加文件头；从上游 EmmyLua 派生、仍保留上游代码的文件保留原 Apache 版权头。持久化名字（`@State` 名、存储文件、插件 ID、语言 ID `Lua`、文件类型名 `lua`、运行配置和断点类型 ID）不改。
 
 ## MCP 工具规范

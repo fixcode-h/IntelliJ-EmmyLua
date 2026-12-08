@@ -4,8 +4,8 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-# archive 是历史记录，里面引用的旧代码已经删了
-SKIP = {"build", "node_modules", ".git", "third-party", ".gradle", "archive"}
+# archive 是历史记录，里面引用的旧代码已经删了；emmylua-analyzer-rust 是上游导入的源码，文档按上游的写法
+SKIP = {"build", "node_modules", ".git", "third-party", ".gradle", "archive", "emmylua-analyzer-rust", "target"}
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 
 bad = []

@@ -1,0 +1,10 @@
+[package]
+name = "edit_version"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+toml_edit.workspace = true
+
+[lints]
+workspace = true

@@ -151,8 +151,8 @@ UnLua 的 Generate IntelliSense 要手动点、整遍生成。UEKit 的 UELink 2
 
 ## 6. 出包
 
-- `gradle.properties` 写 `emmyLuaLsVersion`。`auto-release.yml` 和 `verify.yml` 在打包前按版本从 emmylua-analyzer-rust 的 Release 下载各平台压缩包，解出可执行文件放到 `build/emmylua-ls/<平台>/`，Gradle 的 `prepareSandbox` 把它拷进插件的 `server/` 目录。下载失败直接让出包失败，不出没有服务器的包。
-- 本地开发：运行 `.github/scripts/fetch-emmylua-ls.sh "" build/emmylua-ls <平台>` 下当前平台的（不写平台就下全部）；不下也能编，运行时用设置里的路径或 PATH 里的 `emmylua_ls`。
+- emmylua_ls 的源码在仓库里（`native/emmylua-analyzer-rust`，基于上游主干 da8bf4c（0.25.1 之后、未发版），2026-12-07 起自己维护，改动见它的 `FORK.md`）。`auto-release.yml` 调 `emmylua-ls.yml` 现编各平台的 emmylua_ls 和 luafmt，放到 `build/emmylua-ls/<平台>/`，Gradle 的 `prepareSandbox` 把它拷进插件的 `server/` 目录；`verify.yml` 只编 linux-x64 跑冒烟测试。编不出来直接让出包失败，不出没有服务器的包。
+- 本地开发：运行 `.github/scripts/build-emmylua-ls.sh` 编本机平台的（需要 Rust 工具链）；不编也能编插件，运行时用设置里的路径或 PATH 里的 `emmylua_ls`。
 - 自动版本号、按提交生成更新日志、回写 `version.properties` 的流程不变。
 
 ## 7. 性能目标
