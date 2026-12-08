@@ -35,7 +35,13 @@ cd native/emmylua-analyzer-rust && cargo test -p emmylua_ls -p emmylua_code_anal
 | `unknown and x` 的类型从 `nil` 改成 `nil` 或 `x` 的联合（`binary_type`、`logical_binary_type`） | 未标注的参数是 unknown，`if word and not full` 被推成 `nil` 报恒假 |
 | 函数返回类型：有 `return` 的值推不出类型时整体返回 unknown（`query::signature_returns`、`closure_return_type_with_env`） | 上游丢掉推不出的那条，只剩「走到末尾返回空」，`for _, v in ipairs(t) do return v end` 的函数被当成只返回 nil |
 | 表字面量的整数动态下标：合并计算键（`t[i + 1] = v`）存的值；绑定到变量的空表（`local seen = {}`）读不存在的键给 unknown | 上游只看字面量整数键，循环里填的表读出来恒为 nil |
+| 增量更新：比较新旧导出时，别名只比较指向的模块文件（`query::changed_keys`），不比较带源码位置的声明 id | 上游任何一处编辑都让位置偏移、算成导出变了：koreader 改 `uimanager.lua` 一次刷新 238 个依赖文件，每次按键约 300ms |
+| 增量更新：依赖文件的引用表超过 8 个时用 rayon 并行重建（`update::refresh_dependent_references`） | 被很多文件引用的模块改了导出，串行重建要几百毫秒；4 核上 300ms → 115ms |
+| 更新队列合并同一文件连续的 `didChange`（`update_queue.rs`，全量同步只留最后一份） | 快速输入时每个按键都排一次重建，后面的请求等前面已经过时的结果 |
+| 诊断：同一个诊断码、同一个范围只报一次（`CheckContext::reported`） | `undefined-field` 被 `undefined_field` 和 `check_export` 各报一次 |
+| 误报：`need-check-nil` 跳过 `a.b` 名字下标、成员根本没解析出来、类型只是 `nil` 的情况（`is_missing_member`） | 原型写法 `setmetatable(o, self); self.__index = self` 下 `Container:new{}` 报「可能为 nil」；缺成员已由 `undefined-field` 报。koreader 4329 → 1220 |
 | `examples/load_workspace.rs` | 量冷启动：`cargo run --release -p emmylua_code_analysis --example load_workspace -- <目录>` |
+| `examples/edit_file.rs` | 量编辑延迟：`cargo run --release -p emmylua_code_analysis --example edit_file -- <目录> <相对路径> [次数]`，每次在第 1 行后插一行再增量更新 |
 
 真实代码上的效果（`emmylua_check`，`unnecessary-if` 条数）：koreader 1818 → 595，apisix 947 → 330；`need-check-nil` 也少了约 1000 条（kong）。剩下的多是返回字面量的桩函数（`isAndroid = function() return false end`，子类运行时覆盖）这类类型上说得通的情况。
 

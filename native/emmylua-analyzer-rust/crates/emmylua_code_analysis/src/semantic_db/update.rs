@@ -571,8 +571,13 @@ pub(crate) fn refresh_dependent_references(
         return;
     }
 
-    let mut processed_references: HashSet<FileId> = HashSet::new();
+    // IntelliJ-EmmyLua: contributions first (they can publish more changed keys),
+    // then rebuild the references of every plain dependent in parallel. Upstream
+    // rebuilt them one by one while walking the keys; a member's id carries its
+    // position, so typing in a widely required module (koreader's uimanager)
+    // re-resolves ~230 files on every keystroke.
     let mut processed_contributions: HashSet<FileId> = HashSet::new();
+    let mut reference_targets: HashSet<FileId> = HashSet::new();
     let mut pending: Vec<DependencyKey> = changed.into_iter().collect();
 
     while let Some(key) = pending.pop() {
@@ -594,25 +599,55 @@ pub(crate) fn refresh_dependent_references(
             }
             if needs_contribution {
                 if processed_contributions.insert(file_id) {
-                    processed_references.insert(file_id);
                     let nested = refresh_file_contribution_and_references(db, file_id);
                     if !nested.is_empty() {
                         pending.extend(nested);
                     }
                 }
-            } else if processed_references.insert(file_id) {
-                refresh_file_reference_index(db, file_id);
+            } else {
+                reference_targets.insert(file_id);
             }
         }
     }
+
+    let targets: Vec<FileId> = reference_targets
+        .into_iter()
+        .filter(|file_id| {
+            !processed_contributions.contains(file_id) && db.files.contains_key(file_id)
+        })
+        .collect();
+    if targets.is_empty() {
+        return;
+    }
+    let shared: &SemanticDatabase = db;
+    let built: Vec<(FileId, Arc<FileReferences>)> = if targets.len() >= PARALLEL_REFRESH_MIN {
+        targets
+            .par_iter()
+            .map(|file_id| (*file_id, Arc::new(build_file_references(shared, *file_id))))
+            .collect()
+    } else {
+        targets
+            .iter()
+            .map(|file_id| (*file_id, Arc::new(build_file_references(shared, *file_id))))
+            .collect()
+    };
+    for (file_id, references) in built {
+        store_file_references(db, file_id, references);
+    }
 }
 
-fn refresh_file_reference_index(db: &mut SemanticDatabase, file_id: FileId) {
+/// Below this many dependents a parallel pass costs more than it saves.
+const PARALLEL_REFRESH_MIN: usize = 8;
+
+fn store_file_references(
+    db: &mut SemanticDatabase,
+    file_id: FileId,
+    references: Arc<FileReferences>,
+) {
     let old_references = db
         .files
         .get(&file_id)
         .map(|cache| Arc::clone(&cache.references));
-    let references = Arc::new(build_file_references(db, file_id));
     if let Some(old_references) = &old_references {
         remove_file_dependencies(db, file_id, &old_references.deps);
     }
