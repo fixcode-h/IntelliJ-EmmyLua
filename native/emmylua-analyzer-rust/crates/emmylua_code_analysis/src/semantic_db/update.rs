@@ -312,6 +312,9 @@ pub(crate) fn rebuild_all_caches(db: &mut SemanticDatabase) {
             .copied()
             .filter_map(|file_id| {
                 let data = db.file_data(file_id)?;
+                if let Some(path) = data.path.as_deref() {
+                    crate::crash_context::enter_file(path);
+                }
                 let facts = build_file_facts(db, file_id, &data.text);
                 let workspace_id =
                     file_workspace_id_for_path(db.workspace_roots().as_ref(), data.path.as_deref());

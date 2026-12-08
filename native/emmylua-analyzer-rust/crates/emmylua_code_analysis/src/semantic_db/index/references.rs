@@ -32,6 +32,7 @@ pub struct FileReferences {
 
 /// Per-file reference index. Pure lookup in the write-time built cache.
 pub(crate) fn build_file_references(db: &SemanticDatabase, file_id: FileId) -> FileReferences {
+    crate::crash_context::enter_db_file(db, file_id);
     let facts = db.file_facts_of(file_id).expect("file facts expect");
     let tree = db.syntax_tree_of(file_id).expect("syntax tree expect");
     let mut out = FileReferences::default();
