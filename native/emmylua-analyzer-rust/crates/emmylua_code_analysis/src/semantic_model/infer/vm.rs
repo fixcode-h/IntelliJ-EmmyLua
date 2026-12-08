@@ -9,7 +9,7 @@
 
 use crate::semantic_db;
 use crate::semantic_model;
-use std::collections::HashSet;
+use hashbrown::HashSet;
 use std::rc::Rc;
 
 use emmylua_parser::{

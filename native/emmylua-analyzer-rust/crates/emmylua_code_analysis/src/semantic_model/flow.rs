@@ -24,7 +24,7 @@ mod receiver;
 
 pub(crate) use metatable::metatable_type_at;
 
-use std::collections::HashSet;
+use hashbrown::HashSet;
 use std::ops::ControlFlow;
 use std::rc::Rc;
 
@@ -136,35 +136,46 @@ fn type_of_decl_read_at(
 /// function) that does not contain the declaration and starts before the read:
 /// the read is then inside that loop or after it, and may see the loop's write.
 fn written_on_later_iteration(model: &SemanticModel, decl: &SemanticId, offset: TextSize) -> bool {
-    let Some(tree) = model.flow_tree() else {
-        return false;
+    let key = (model.file_id(), decl.clone());
+    let cached = model.cache.borrow().loop_write_start.get(&key).copied();
+    let first_loop = match cached {
+        Some(first_loop) => first_loop,
+        None => {
+            let first_loop = first_loop_writing(model, decl);
+            model
+                .cache
+                .borrow_mut()
+                .loop_write_start
+                .insert(key, first_loop);
+            first_loop
+        }
     };
+    first_loop.is_some_and(|start| start <= offset)
+}
+
+/// Start of the earliest loop that assigns `decl` without containing its
+/// declaration. Computed once per declaration: doing the syntax lookups on
+/// every read made a file with N writes and N reads of one local cubic.
+fn first_loop_writing(model: &SemanticModel, decl: &SemanticId) -> Option<TextSize> {
+    let tree = model.flow_tree()?;
     if !tree.has_decl_assignment(decl) {
-        return false;
+        return None;
     }
-    let Some(decl_start) = model
+    let decl_start = model
         .file_facts()
         .and_then(|facts| facts.decl_by_id(decl))
         .and_then(|info| info.owner_syntax)
-        .map(|syntax| syntax.get_range().start())
-    else {
-        return false;
-    };
-    let Some(syntax_tree) = model.syntax_tree() else {
-        return false;
-    };
+        .map(|syntax| syntax.get_range().start())?;
+    let syntax_tree = model.syntax_tree()?;
     let root = syntax_tree.get_red_root();
     let end = root.text_range().end();
     tree.decl_assignment_positions(decl)
         .filter(|pos| *pos > decl_start && *pos < end)
-        .any(|pos| {
-            let Some(node) = root
+        .filter_map(|pos| {
+            let node = root
                 .token_at_offset(pos)
                 .right_biased()
-                .and_then(|token| token.parent())
-            else {
-                return false;
-            };
+                .and_then(|token| token.parent())?;
             node.ancestors()
                 .take_while(|node| LuaSyntaxKind::from(node.kind()) != LuaSyntaxKind::ClosureExpr)
                 .filter(|node| {
@@ -178,8 +189,10 @@ fn written_on_later_iteration(model: &SemanticModel, decl: &SemanticId, offset: 
                 })
                 .map(|node| node.text_range())
                 .take_while(|range| !range.contains(decl_start))
-                .any(|range| range.start() <= offset)
+                .map(|range| range.start())
+                .min()
         })
+        .min()
 }
 
 /// Literal types widen to their base type (`false` -> `boolean`, `0` ->

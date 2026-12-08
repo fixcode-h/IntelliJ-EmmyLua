@@ -295,6 +295,8 @@ pub(crate) struct SemanticLocalCache {
     pub(crate) builtin_function: HashMap<(FileId, BuiltinKey), Option<SmolStr>>,
     /// Whether all writes to a local occur in its own closure.
     pub(crate) builtin_local_writes: HashMap<(FileId, SemanticId), bool>,
+    /// Start of the earliest loop writing a local from outside its declaration.
+    pub(crate) loop_write_start: HashMap<(FileId, SemanticId), Option<TextSize>>,
     pub(crate) callable_local_flow: HashMap<(FileId, SemanticId), LocalCallableFlow>,
     pub(crate) resolve_owner_set: HashMap<SemanticId, Vec<SemanticId>>,
     pub(crate) member_type_at: HashMap<(FileId, SemanticId, TextSize), LuaType>,
