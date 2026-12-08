@@ -39,6 +39,7 @@ fn finish_flow_label(binder: &mut FlowBinder, label: FlowId, default: FlowId) ->
 }
 
 pub(super) fn build_flow_tree(db: &SemanticDatabase, file_id: FileId) -> FlowTree {
+    crate::crash_context::enter_db_file(db, file_id);
     let facts = db.file_facts_of(file_id).expect("file facts must exist");
     let tree = db.syntax_tree_of(file_id).expect("syntax tree must exist");
     let chunk: LuaChunk = tree.get_chunk_node();

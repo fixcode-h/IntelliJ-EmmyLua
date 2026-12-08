@@ -10,6 +10,7 @@
 
 mod check;
 mod config;
+pub mod crash_context;
 mod locale;
 mod resources;
 mod semantic_db;
@@ -212,6 +213,13 @@ impl EmmyLuaAnalysis {
 
     /// Semantic model: accesses only the semantic analysis layer.
     pub fn semantic_model(&self, file_id: FileId) -> SemanticModel<'_> {
+        if let Some(path) = self
+            .db
+            .file_data(file_id)
+            .and_then(|data| data.path.as_deref())
+        {
+            crash_context::enter_file(path);
+        }
         SemanticModel::new(&self.db, file_id)
     }
 

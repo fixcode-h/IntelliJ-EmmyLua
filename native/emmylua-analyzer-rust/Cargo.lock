@@ -656,6 +656,7 @@ dependencies = [
  "lsp-server",
  "mimalloc-safe",
  "notify",
+ "rayon",
  "rowan",
  "rust-i18n",
  "serde",
@@ -664,6 +665,7 @@ dependencies = [
  "tokio-util",
  "walkdir",
  "wax",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

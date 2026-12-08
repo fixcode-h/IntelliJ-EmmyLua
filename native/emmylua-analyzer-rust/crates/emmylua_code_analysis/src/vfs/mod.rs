@@ -143,6 +143,9 @@ impl Vfs {
             .map_init(
                 NodeCache::default,
                 |node_cache, (file_id, uri, path, text)| {
+                    if let Some(path) = path.as_deref() {
+                        crate::crash_context::enter_file(path);
+                    }
                     let line_index = Arc::new(LineIndex::parse(&text));
                     let tree = emmyrc.as_ref().map(|emmyrc| {
                         let parse_config = emmyrc.get_parse_config(node_cache);

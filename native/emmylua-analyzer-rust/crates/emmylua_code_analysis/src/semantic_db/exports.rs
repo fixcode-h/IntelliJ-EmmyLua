@@ -215,6 +215,7 @@ pub(super) fn build_file_exports(
     file: FileId,
     file_id: FileId,
 ) -> FileExportContribution {
+    crate::crash_context::enter_db_file(db, file);
     let facts = db.file_facts_of(file).expect("file facts must exist");
     let aliases = build_require_alias_contributions(db, file_id);
 
