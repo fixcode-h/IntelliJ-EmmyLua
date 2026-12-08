@@ -26,6 +26,10 @@ fn main() {
     analysis.reload_workspace_files(files, Vec::new());
     println!("index: {:.2?}", t.elapsed());
 
+    // EDIT_DEFER=1: what the language server does (dependents refreshed once typing pauses).
+    let defer = std::env::var("EDIT_DEFER").is_ok_and(|v| v == "1");
+    analysis.db.set_defer_dependent_references(defer);
+
     let path = root.join(&rel);
     let text = std::fs::read_to_string(&path).expect("读文件");
     for i in 0..times {
@@ -42,5 +46,10 @@ fn main() {
         };
         analysis.update_file_by_path(&path, Some(edited));
         println!("update #{i}: {:.2?}", t.elapsed());
+    }
+    if defer {
+        let t = Instant::now();
+        let rebuilt = analysis.db.flush_stale_references();
+        println!("flush {rebuilt} files: {:.2?}", t.elapsed());
     }
 }

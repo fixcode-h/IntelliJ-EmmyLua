@@ -40,6 +40,8 @@ cd native/emmylua-analyzer-rust && cargo test -p emmylua_ls -p emmylua_code_anal
 | 更新队列合并同一文件连续的 `didChange`（`update_queue.rs`，全量同步只留最后一份） | 快速输入时每个按键都排一次重建，后面的请求等前面已经过时的结果 |
 | 诊断：同一个诊断码、同一个范围只报一次（`CheckContext::reported`） | `undefined-field` 被 `undefined_field` 和 `check_export` 各报一次 |
 | 误报：`need-check-nil` 跳过 `a.b` 名字下标、成员根本没解析出来、类型只是 `nil` 的情况（`is_missing_member`） | 原型写法 `setmetatable(o, self); self.__index = self` 下 `Container:new{}` 报「可能为 nil」；缺成员已由 `undefined-field` 报。koreader 4329 → 1220 |
+| 增量更新：一次编辑要刷新 16 个以上依赖文件的引用表时先记下（`stale_references`），队列空闲 400ms 后或查引用、重命名、代码透镜、调用层级之前再补齐（`set_defer_dependent_references`，只有语言服务器打开） | 引用表只给这几类请求用；在被很多文件引用的模块里打字，每个按键都要重建几百个文件的引用表。koreader `uimanager.lua` 每次按键 145ms → 10ms，停手后补齐约 120ms |
+| 崩溃：自引用的 alias（`---@alias R R|nil`、`---@alias A B|nil` + `---@alias B A|string`）展开时无限递归，栈溢出、整个进程退出（`undefined_field::is_valid_member` 加深度上限；`flow::filter_type_by_primitive` / `filter_type_by_member_truthiness` 记正在展开的 alias） | 用户「诊断工作区」时 emmylua_ls 反复崩溃重启 |
 | `examples/load_workspace.rs` | 量冷启动：`cargo run --release -p emmylua_code_analysis --example load_workspace -- <目录>` |
 | `examples/edit_file.rs` | 量编辑延迟：`cargo run --release -p emmylua_code_analysis --example edit_file -- <目录> <相对路径> [次数]`，每次在第 1 行后插一行再增量更新 |
 
