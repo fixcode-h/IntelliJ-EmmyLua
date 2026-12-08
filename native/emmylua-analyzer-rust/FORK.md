@@ -53,6 +53,7 @@ cd native/emmylua-analyzer-rust && cargo test -p emmylua_ls -p emmylua_code_anal
 | 性能：`merge_types` 只记下出现了哪几种会吸收别人的基础类型，不再两两比较；条件节点对某个声明的收窄结果按（流程节点，声明）缓存（`guard_narrowing`，只存完整结果） | 长 `if ... elseif ...` 链：2000 个分支 7.6 秒 → 2.1 秒；三个开源项目诊断结果不变 |
 | 启动：`load_workspace_files` 先遍历目录收集路径，再用 rayon 并行读文件 | 用户项目（Windows，3 万个声明文件 + 9200 个脚本）启动 18 秒里 14.4 秒在逐个读文件 |
 | 内存：语法树（`FileData.tree`）和流程图（`FileCache.flow`）改成 `OnceLock`，用到时由文本和事实表重建；全量建索引不再预先建流程图。`EmmyLuaAnalysis::release_file_caches` 释放它们，语言服务器在建完索引后、诊断工作区每 2000 个文件、诊断结束时调用；`set_memory_released_hook` 让主程序对各 rayon 线程调 `mi_collect`，把内存还给系统 | 两者合计约占常驻内存三成，且只在分析某个文件时才用得上。kong 建完索引 556 MB → 415 MB；UE 样例（9000 文件）语言服务器 6.5 GB → 5.2 GB。回归测试 `test_released_file_caches_are_rebuilt_on_demand` |
+| 内存：事实表里的「使用点」（`FileUses`：每个名字、每个索引表达式的 `name_uses` / `member_uses` 和它们的查找表）改成 `OnceLock`，和语法树一起由 `release_file_caches` 释放，用到时由文本重建（`FactsBuilder::build_uses`，只走语法树、不做后处理；分析本文件前 `prepare_file_uses` 直接用已有的语法树）。释放时再把新建的事实表和导出表原样复制一遍（`compact_file_caches`，每个文件只做一次，并行） | 使用点约占事实表一半，只在分析该文件自己的代码时读。建索引时常驻数据和临时表交错分配，释放后空不出整页，复制一遍让常驻数据挨在一起、旧页还给系统。kong 建完索引 415 MB → 约 347 MB；三个语料库诊断逐条一致，全量检查用时不变。回归测试同上 |
 | 日志：`rebuild caches` 各阶段带上常驻内存（Linux） | 量内存分布用 |
 | `examples/load_workspace.rs` | 量冷启动：`cargo run --release -p emmylua_code_analysis --example load_workspace -- <目录>` |
 | `examples/edit_file.rs` | 量编辑延迟：`cargo run --release -p emmylua_code_analysis --example edit_file -- <目录> <相对路径> [次数]`，每次在第 1 行后插一行再增量更新 |

@@ -38,7 +38,7 @@ pub(crate) fn build_file_references(db: &SemanticDatabase, file_id: FileId) -> F
     let mut out = FileReferences::default();
 
     // Name use sites -> declarations (and identity-level dependencies).
-    for name_use in &facts.name_uses {
+    for name_use in facts.name_uses() {
         if let Some(decl) = resolve_name(db, file_id, name_use.syntax.get_range().start()) {
             push_target_dependencies(db, &decl, &mut out.deps);
             out.decl_refs
@@ -71,7 +71,7 @@ pub(crate) fn build_file_references(db: &SemanticDatabase, file_id: FileId) -> F
     }
 
     // Index expression use sites -> members.
-    for member_use in &facts.member_uses {
+    for member_use in facts.member_uses() {
         if let Some(receiver) = &member_use.receiver
             && let Some(key) = member_path_key(db, receiver, &member_use.key)
         {

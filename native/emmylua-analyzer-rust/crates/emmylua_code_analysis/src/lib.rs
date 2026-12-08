@@ -232,6 +232,7 @@ impl EmmyLuaAnalysis {
         {
             crash_context::enter_file(path);
         }
+        self.db.prepare_file_uses(file_id);
         SemanticModel::new(&self.db, file_id)
     }
 

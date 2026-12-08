@@ -182,7 +182,19 @@ fn test_released_file_caches_are_rebuilt_on_demand() {
     };
     let before = codes(&db);
     assert!(!before.is_empty());
+    let uses = |db: &SemanticDatabase| {
+        let facts = db.file_facts_of(fid).expect("facts");
+        (facts.name_uses().to_vec(), facts.member_uses().to_vec())
+    };
+    let uses_before = uses(&db);
+    assert!(!uses_before.0.is_empty() && !uses_before.1.is_empty());
     assert_eq!(db.release_file_caches(&[]), 1);
+    // Rebuilt from the text alone, then from the syntax tree.
+    assert_eq!(uses(&db), uses_before);
+    db.release_file_caches(&[]);
+    db.prepare_file_uses(fid);
+    assert_eq!(uses(&db), uses_before);
+    db.release_file_caches(&[]);
     assert_eq!(codes(&db), before);
     // Kept files are not touched.
     assert_eq!(db.release_file_caches(&[fid]), 0);

@@ -312,8 +312,7 @@ impl<'db> AnalysisView<'db> {
     }
 
     pub fn name_uses(&self, file_id: FileId) -> Option<&'db [NameUse]> {
-        self.file_facts(file_id)
-            .map(|facts| facts.name_uses.as_slice())
+        self.file_facts(file_id).map(|facts| facts.name_uses())
     }
 
     /// Name use site → declaration (scope-aware).
