@@ -207,6 +207,7 @@ pub(crate) fn rebuild_file_after_write(
     );
 
     let references = Arc::new(build_file_references(db, file_id));
+    db.stale_references.remove(&file_id);
     db.files
         .get_mut(&file_id)
         .expect("file cache must exist after write")
@@ -245,6 +246,7 @@ pub(crate) fn rebuild_file_after_remove(
     old_module_entry: Option<ModuleEntry>,
 ) {
     db.files.remove(&file_id);
+    db.stale_references.remove(&file_id);
     db.refresh_module_fallback_root();
 
     if db.config().is_none() {
@@ -285,6 +287,7 @@ pub(crate) fn rebuild_file_after_remove(
 }
 
 pub(crate) fn rebuild_all_caches(db: &mut SemanticDatabase) {
+    db.stale_references.clear();
     db.refresh_module_fallback_root();
     if db.config().is_none() {
         db.files.clear();
@@ -616,9 +619,39 @@ pub(crate) fn refresh_dependent_references(
             !processed_contributions.contains(file_id) && db.files.contains_key(file_id)
         })
         .collect();
+    for file_id in &processed_contributions {
+        db.stale_references.remove(file_id);
+    }
     if targets.is_empty() {
         return;
     }
+    // IntelliJ-EmmyLua: with deferral on, a large fan-out is left for
+    // `flush_stale_references`: positions shift on every keystroke, so the
+    // rebuilt tables would be out of date again by the next one anyway.
+    if db.defer_dependent_references && targets.len() >= DEFER_REFRESH_MIN {
+        db.stale_references.extend(targets);
+        return;
+    }
+    for file_id in &targets {
+        db.stale_references.remove(file_id);
+    }
+    rebuild_references_of(db, &targets);
+}
+
+/// IntelliJ-EmmyLua: rebuild the deferred reference tables.
+pub(crate) fn flush_stale_references(db: &mut SemanticDatabase) -> usize {
+    if db.stale_references.is_empty() {
+        return 0;
+    }
+    let targets: Vec<FileId> = std::mem::take(&mut db.stale_references)
+        .into_iter()
+        .filter(|file_id| db.files.contains_key(file_id))
+        .collect();
+    rebuild_references_of(db, &targets);
+    targets.len()
+}
+
+fn rebuild_references_of(db: &mut SemanticDatabase, targets: &[FileId]) {
     let shared: &SemanticDatabase = db;
     let built: Vec<(FileId, Arc<FileReferences>)> = if targets.len() >= PARALLEL_REFRESH_MIN {
         targets
@@ -638,6 +671,9 @@ pub(crate) fn refresh_dependent_references(
 
 /// Below this many dependents a parallel pass costs more than it saves.
 const PARALLEL_REFRESH_MIN: usize = 8;
+/// Below this many dependents an edit refreshes them right away even when
+/// deferral is on (a few milliseconds).
+const DEFER_REFRESH_MIN: usize = 16;
 
 fn store_file_references(
     db: &mut SemanticDatabase,

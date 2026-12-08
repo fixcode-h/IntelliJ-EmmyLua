@@ -18,6 +18,7 @@ pub async fn on_references_handler(
     params: ReferenceParams,
     cancel_token: CancellationToken,
 ) -> RequestOutcome<Vec<Location>> {
+    context.analysis().flush_stale_references().await;
     let uri = params.text_document_position.text_document.uri;
     let position = params.text_document_position.position;
     let include_declaration = params.context.include_declaration;

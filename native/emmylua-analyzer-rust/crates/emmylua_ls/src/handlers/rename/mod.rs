@@ -29,6 +29,7 @@ pub async fn on_rename_handler(
     params: RenameParams,
     cancel_token: CancellationToken,
 ) -> RequestOutcome<WorkspaceEdit> {
+    context.analysis().flush_stale_references().await;
     let uri = params.text_document_position.text_document.uri;
     let position = params.text_document_position.position;
     let new_name = params.new_name;

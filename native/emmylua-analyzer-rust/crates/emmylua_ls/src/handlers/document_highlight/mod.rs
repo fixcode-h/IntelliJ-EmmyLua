@@ -19,6 +19,7 @@ pub async fn on_document_highlight_handler(
 ) -> RequestOutcome<Vec<DocumentHighlight>> {
     let uri = params.text_document_position_params.text_document.uri;
     let position = params.text_document_position_params.position;
+    context.analysis().flush_stale_references_for(&uri).await;
     let cache_key = format!("highlight:{}", uri.as_str());
     analysis_query(
         context.analysis(),

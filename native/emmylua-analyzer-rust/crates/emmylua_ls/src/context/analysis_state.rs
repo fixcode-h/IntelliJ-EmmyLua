@@ -24,10 +24,41 @@ pub struct AnalysisState {
 impl AnalysisState {
     pub fn new() -> Self {
         Self {
-            inner: Arc::new(RwLock::new(EmmyLuaAnalysis::new())),
+            inner: Arc::new(RwLock::new({
+                let mut analysis = EmmyLuaAnalysis::new();
+                // IntelliJ-EmmyLua: typing in a widely required module leaves
+                // dependents' reference tables for `flush_stale_references`.
+                analysis.db.set_defer_dependent_references(true);
+                analysis
+            })),
             gate: Arc::new(tokio::sync::RwLock::new(())),
             blocking_permits: Arc::new(Semaphore::new(Self::analysis_parallelism())),
             background_permits: Arc::new(Semaphore::new(Self::background_parallelism())),
+        }
+    }
+
+    /// IntelliJ-EmmyLua: rebuild the reference tables that edits deferred.
+    /// Called once typing pauses and before requests that read cross-file
+    /// references (find references, rename, code lens, call hierarchy…).
+    pub async fn flush_stale_references(&self) {
+        if self.with_snapshot(|analysis| analysis.db.has_stale_references()) == Some(true) {
+            self.update(|analysis| {
+                analysis.db.flush_stale_references();
+            })
+            .await;
+        }
+    }
+
+    /// Like `flush_stale_references`, but only when this file's own table is
+    /// out of date (document highlight reads only same-file references).
+    pub async fn flush_stale_references_for(&self, uri: &lsp_types::Uri) {
+        let stale = self.with_snapshot(|analysis| {
+            analysis
+                .get_file_id(uri)
+                .is_some_and(|file_id| analysis.db.is_reference_stale(file_id))
+        });
+        if stale == Some(true) {
+            self.flush_stale_references().await;
         }
     }
 
