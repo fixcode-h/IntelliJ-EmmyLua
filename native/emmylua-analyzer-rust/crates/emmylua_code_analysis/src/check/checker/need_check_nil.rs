@@ -49,7 +49,7 @@ fn check_call(
         return;
     };
     let ty = prefix_type(semantic_model, &prefix);
-    if ty.is_nullable() {
+    if ty.is_nullable() && !is_missing_member(semantic_model, &prefix, &ty) {
         context.add_diagnostic(
             DiagnosticCode::NeedCheckNil,
             prefix.get_range(),
@@ -73,7 +73,7 @@ fn check_index(
         return;
     };
     let ty = prefix_type(semantic_model, &prefix);
-    if ty.is_nullable() {
+    if ty.is_nullable() && !is_missing_member(semantic_model, &prefix, &ty) {
         // An `assert(res[1])` on the RHS of the same assignment can protect the LHS `res[1][1]`;
         // `assert(res[2])` protects a different prefix, so NeedCheckNil is still reported.
         if assign_rhs_asserts_lhs_prefix(&prefix, index_expr) {
@@ -153,6 +153,27 @@ fn check_arithmetic_operand(
     if ty.is_nullable() && !ty.is_nil() {
         report_may_be_nil(context, operand);
     }
+}
+
+/// IntelliJ-EmmyLua: a field read that is exactly `nil` is a member inference
+/// could not find, not a value that may be absent. The common prototype class
+/// pattern (`setmetatable(o, self); self.__index = self`) hides inherited
+/// methods from inference, so every `Container:new{...}` was reported as
+/// "function may be nil" next to the `undefined-field` warning for the same
+/// name. As for arithmetic operands above, a bare `nil` is left to that check.
+fn is_missing_member(semantic_model: &SemanticModel<'_>, prefix: &LuaExpr, ty: &LuaType) -> bool {
+    let LuaExpr::IndexExpr(index_expr) = prefix else {
+        return false;
+    };
+    ty.is_nil()
+        && matches!(
+            index_expr.get_index_key(),
+            Some(emmylua_parser::LuaIndexKey::Name(_))
+        )
+        && semantic_model
+            .resolve_member(index_expr)
+            .and_then(|resolved| resolved.member_id)
+            .is_none()
 }
 
 fn report_may_be_nil(context: &mut CheckContext<'_>, operand: &LuaExpr) {
