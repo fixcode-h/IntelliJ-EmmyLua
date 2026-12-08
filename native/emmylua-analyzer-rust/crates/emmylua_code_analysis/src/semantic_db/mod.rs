@@ -80,6 +80,15 @@ pub struct SemanticDatabase {
 
     /// Reverse identity-level dependency index: key -> files that read it.
     dependency_index: HashMap<DependencyKey, HashSet<FileId>>,
+
+    /// IntelliJ-EmmyLua: files whose reference tables still point at the
+    /// previous ids of a module that was edited. Only filled while
+    /// `defer_dependent_references` is on; `flush_stale_references` rebuilds them.
+    stale_references: HashSet<FileId>,
+    /// IntelliJ-EmmyLua: let an edit leave a large set of dependents' reference
+    /// tables for later (the language server flushes them once typing pauses,
+    /// or before a request that reads cross-file references). Off by default.
+    defer_dependent_references: bool,
 }
 
 impl Default for SemanticDatabase {
@@ -95,6 +104,8 @@ impl Default for SemanticDatabase {
             module_fallback_root: None,
             workspace_index: query::WorkspaceIndexCache::new(),
             dependency_index: HashMap::new(),
+            stale_references: HashSet::new(),
+            defer_dependent_references: false,
         }
     }
 }
@@ -751,6 +762,30 @@ impl SemanticDatabase {
     }
 
     // ── Reference index ──
+
+    /// Let edits defer rebuilding the reference tables of many dependents
+    /// (see `flush_stale_references`).
+    pub fn set_defer_dependent_references(&mut self, defer: bool) {
+        self.defer_dependent_references = defer;
+        if !defer {
+            self.flush_stale_references();
+        }
+    }
+
+    /// Whether some files' cross-file references are out of date.
+    pub fn has_stale_references(&self) -> bool {
+        !self.stale_references.is_empty()
+    }
+
+    /// Whether this file's own reference table is out of date.
+    pub fn is_reference_stale(&self, file_id: FileId) -> bool {
+        self.stale_references.contains(&file_id)
+    }
+
+    /// Rebuild every deferred reference table; returns how many were rebuilt.
+    pub fn flush_stale_references(&mut self) -> usize {
+        update::flush_stale_references(self)
+    }
 
     /// All use sites of a declaration (Decl) (cross-file, aggregated through sharded reference index).
     pub fn decl_reference_ranges(&self, decl: &SemanticId) -> Vec<(FileId, rowan::TextRange)> {

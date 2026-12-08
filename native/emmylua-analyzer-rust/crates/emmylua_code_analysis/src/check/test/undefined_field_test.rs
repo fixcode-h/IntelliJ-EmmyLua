@@ -1382,3 +1382,28 @@ fn enum_runtime_cross_file_dynamic_and_conditional_keys() {
         eq(false)
     );
 }
+
+/// IntelliJ-EmmyLua: self-referencing aliases overflowed the stack (and killed
+/// the server) in undefined-field and in flow narrowing.
+#[cfg(test)]
+mod self_referencing_alias {
+    use crate::{DiagnosticCode, VirtualWorkspace};
+
+    #[test]
+    fn test_self_referencing_alias_does_not_recurse_forever() {
+        for alias in [
+            "R R|nil",
+            "R R|string",
+            "R (R|integer)?",
+            "R S|nil\n---@alias S R|false",
+        ] {
+            let mut ws = VirtualWorkspace::new();
+            let code = format!(
+                "---@alias {alias}\n---@type R\nlocal v\nprint(v.x)\nif v and v.x then print(v.y) end\nif type(v) == 'string' then print(v:upper()) end\nif type(v) == 'table' then print(v.k) end\n"
+            );
+            // Only has to finish; whether anything is reported does not matter here.
+            let _ = ws.has_no_diagnostic(DiagnosticCode::UndefinedField, &code);
+            let _ = ws.has_no_diagnostic(DiagnosticCode::NeedCheckNil, &code);
+        }
+    }
+}

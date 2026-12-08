@@ -2864,3 +2864,87 @@ fn test_named_members_are_the_full_list_filtered_by_name() {
         "repeated `f` declarations are all listed: {f:?}"
     );
 }
+
+/// IntelliJ-EmmyLua: editing a required module shifts its declaration ids; the
+/// dependents' references (rebuilt in parallel, alias moves no longer forcing a
+/// module-wide refresh) must still match a database built from scratch.
+#[test]
+fn test_dependent_references_match_full_build_after_shifting_edit() {
+    let module_v1 = "local M = {}\nfunction M.foo() end\nM.bar = 1\nreturn M";
+    let module_v2 =
+        "-- shift\nlocal pad = 1\nlocal M = {}\nfunction M.foo() end\nM.bar = 1\nreturn M";
+    let consumer = |n: u32| {
+        format!(
+            "local util = require('util')\nlocal A = require('a')\nA.foo()\nprint(A.bar, {n})\n"
+        )
+    };
+    let user_v1 = "local A = require('a')\nlocal x = 1\nA.baz = function() end\nreturn A";
+    let user_v2 =
+        "local A = require('a')\nlocal x = 1\nlocal y = 2\nA.baz = function() end\nreturn A";
+    let build = |module: &str, user: &str| {
+        let mut db = setup();
+        set_test_file(&mut db, 1, "a.lua", module);
+        set_test_file(&mut db, 2, "util.lua", "return {}");
+        set_test_file(&mut db, 3, "user.lua", user);
+        for n in 0..12 {
+            set_test_file(&mut db, 10 + n, &format!("c{n}.lua"), &consumer(n));
+        }
+        db
+    };
+    let mut db = build(module_v1, user_v1);
+    set_test_file(&mut db, 1, "a.lua", module_v2);
+    set_test_file(&mut db, 3, "user.lua", user_v2);
+    let fresh = build(module_v2, user_v2);
+    for id in [1, 2, 3].into_iter().chain(10..22) {
+        let file_id = FileId::new(id);
+        assert_eq!(
+            db.file_cache(file_id).map(|cache| cache.references.clone()),
+            fresh
+                .file_cache(file_id)
+                .map(|cache| cache.references.clone()),
+            "references of file {id} differ from a full build"
+        );
+    }
+}
+
+#[test]
+fn test_deferred_dependent_references_match_full_build_after_flush() {
+    let module_v1 = "local M = {}\nfunction M.foo() end\nM.bar = 1\nreturn M";
+    let module_v2 = "-- shift\nlocal M = {}\nfunction M.foo() end\nM.bar = 1\nreturn M";
+    let module_v3 =
+        "-- shift\nlocal pad = 1\nlocal M = {}\nfunction M.foo() end\nM.bar = 1\nreturn M";
+    let consumer = |n: u32| format!("local A = require('a')\nA.foo()\nprint(A.bar, {n})\n");
+    let edited_consumer = "local A = require('a')\nlocal q = 1\nA.foo()\n";
+    let build = |module: &str| {
+        let mut db = setup();
+        set_test_file(&mut db, 1, "a.lua", module);
+        for n in 0..20 {
+            set_test_file(&mut db, 10 + n, &format!("c{n}.lua"), &consumer(n));
+        }
+        db
+    };
+    let mut db = build(module_v1);
+    db.set_defer_dependent_references(true);
+    set_test_file(&mut db, 1, "a.lua", module_v2);
+    assert!(db.has_stale_references());
+    assert!(db.is_reference_stale(FileId::new(10)));
+    set_test_file(&mut db, 1, "a.lua", module_v3);
+    // Editing a stale dependent rebuilds its own table.
+    set_test_file(&mut db, 10, "c0.lua", edited_consumer);
+    assert!(!db.is_reference_stale(FileId::new(10)));
+    assert!(db.flush_stale_references() >= 19);
+    assert!(!db.has_stale_references());
+
+    let mut fresh = build(module_v3);
+    set_test_file(&mut fresh, 10, "c0.lua", edited_consumer);
+    for id in std::iter::once(1).chain(10..30) {
+        let file_id = FileId::new(id);
+        assert_eq!(
+            db.file_cache(file_id).map(|cache| cache.references.clone()),
+            fresh
+                .file_cache(file_id)
+                .map(|cache| cache.references.clone()),
+            "references of file {id} differ from a full build"
+        );
+    }
+}

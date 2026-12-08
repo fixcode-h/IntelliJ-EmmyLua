@@ -99,6 +99,7 @@ pub struct CheckContext<'a> {
     pub semantic_model: &'a SemanticModel<'a>,
     pub(crate) config: Arc<CheckConfig>,
     diagnostics: Vec<Diagnostic>,
+    reported: std::collections::HashSet<(DiagnosticCode, TextRange)>,
 }
 
 impl<'a> CheckContext<'a> {
@@ -107,6 +108,7 @@ impl<'a> CheckContext<'a> {
             semantic_model,
             config,
             diagnostics: Vec::new(),
+            reported: Default::default(),
         }
     }
 
@@ -132,6 +134,12 @@ impl<'a> CheckContext<'a> {
         data: Option<serde_json::Value>,
     ) {
         if !self.is_diagnostic_enabled(code, range) {
+            return;
+        }
+        // IntelliJ-EmmyLua: two checkers report `undefined-field` (the general
+        // one and the require-export one), so a missing member of a required
+        // module was listed twice with different wording. One per code and range.
+        if !self.reported.insert((code, range)) {
             return;
         }
         let severity = self.config.severity_of(&code);

@@ -192,7 +192,36 @@ fn expand_alias_type(semantic_model: &SemanticModel<'_>, ty: &LuaType) -> Option
     }
 }
 
+/// IntelliJ-EmmyLua: a self-referencing alias (`---@alias X X|nil`,
+/// `---@alias Json string|Json[]`) expands into a union that contains itself;
+/// `expand_alias_type` only stops cycles of bare aliases, so the union walk
+/// recursed until the stack overflowed and took the whole server down during
+/// workspace diagnostics.
+const MAX_MEMBER_CHECK_DEPTH: usize = 32;
+
+thread_local! {
+    static MEMBER_CHECK_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn is_valid_member(
+    semantic_model: &SemanticModel<'_>,
+    prefix_ty: &LuaType,
+    prefix: &LuaExpr,
+    index_expr: &LuaIndexExpr,
+    index_key: &LuaIndexKey,
+) -> bool {
+    let depth = MEMBER_CHECK_DEPTH.with(|depth| depth.get());
+    if depth >= MAX_MEMBER_CHECK_DEPTH {
+        // Too deep to decide: do not report.
+        return true;
+    }
+    MEMBER_CHECK_DEPTH.with(|cell| cell.set(depth + 1));
+    let valid = is_valid_member_inner(semantic_model, prefix_ty, prefix, index_expr, index_key);
+    MEMBER_CHECK_DEPTH.with(|cell| cell.set(depth));
+    valid
+}
+
+fn is_valid_member_inner(
     semantic_model: &SemanticModel<'_>,
     prefix_ty: &LuaType,
     prefix: &LuaExpr,

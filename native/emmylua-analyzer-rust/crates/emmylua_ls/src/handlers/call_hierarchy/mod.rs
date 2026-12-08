@@ -65,6 +65,7 @@ pub async fn on_incoming_calls_handler(
     params: CallHierarchyIncomingCallsParams,
     cancel_token: CancellationToken,
 ) -> RequestOutcome<Vec<CallHierarchyIncomingCall>> {
+    context.analysis().flush_stale_references().await;
     let item = params.item;
     let Some(data) = item.data.as_ref() else {
         return RequestOutcome::Missing;

@@ -26,12 +26,66 @@ pub enum UpdateEvent {
     Shutdown,
 }
 
+/// How long the queue must stay quiet before deferred reference tables are rebuilt.
+const STALE_REFERENCES_IDLE: std::time::Duration = std::time::Duration::from_millis(400);
+
 pub fn spawn_update_queue(
     inner: Arc<ServerContextInner>,
     mut rx: mpsc::UnboundedReceiver<UpdateEvent>,
 ) {
     tokio::spawn(async move {
-        while let Some(event) = rx.recv().await {
+        let mut held: Option<UpdateEvent> = None;
+        loop {
+            let event = match held.take() {
+                Some(event) => event,
+                None => {
+                    // IntelliJ-EmmyLua: edits leave dependents' reference tables
+                    // stale while the user keeps typing; rebuild them once the
+                    // queue has been quiet for a moment.
+                    let stale = inner
+                        .analysis
+                        .with_snapshot(|analysis| analysis.db.has_stale_references())
+                        == Some(true);
+                    let next = if stale {
+                        match tokio::time::timeout(STALE_REFERENCES_IDLE, rx.recv()).await {
+                            Ok(next) => next,
+                            Err(_) => {
+                                inner.analysis.flush_stale_references().await;
+                                continue;
+                            }
+                        }
+                    } else {
+                        rx.recv().await
+                    };
+                    match next {
+                        Some(event) => event,
+                        None => break,
+                    }
+                }
+            };
+            // IntelliJ-EmmyLua: changes are full-text, so when the editor has sent
+            // more edits of the same document while the previous update ran, only
+            // the newest text needs analysing. Fast typing in a widely required
+            // module otherwise queued one full update per keystroke.
+            let event = match event {
+                UpdateEvent::DidChange(mut params) => {
+                    while let Ok(next) = rx.try_recv() {
+                        match next {
+                            UpdateEvent::DidChange(next_params)
+                                if next_params.text_document.uri == params.text_document.uri =>
+                            {
+                                params = next_params;
+                            }
+                            other => {
+                                held = Some(other);
+                                break;
+                            }
+                        }
+                    }
+                    UpdateEvent::DidChange(params)
+                }
+                other => other,
+            };
             let snapshot = ServerContextSnapshot::new(inner.clone());
             match event {
                 UpdateEvent::DidOpen(params) => {

@@ -190,9 +190,39 @@ pub(crate) fn changed_keys(old: Option<&FileExports>, new: Option<&FileExports>)
     }
 
     // Require aliases: consumers of the aliased module must refresh.
-    if old.aliases != new.aliases {
-        for alias in old.aliases.iter().chain(new.aliases.iter()) {
-            changed.insert(DependencyKey::Module(alias.module_file));
+    //
+    // IntelliJ-EmmyLua: compare which modules are aliased, not the alias
+    // declarations themselves. A declaration id carries its source position,
+    // so typing anywhere above `local X = require(...)` changed every alias and
+    // re-resolved the references of every file that requires the same modules
+    // (238 files per keystroke in koreader). The alias declaration is only
+    // resolved inside this file, which is rebuilt anyway; members it attaches to
+    // the module are compared above as `Member(Module(_), _)` keys.
+    let alias_modules = |exports: &FileExports| {
+        let mut modules: Vec<FileId> = exports
+            .aliases
+            .iter()
+            .map(|alias| alias.module_file)
+            .collect();
+        modules.sort_unstable_by_key(|file| file.id);
+        modules
+    };
+    let old_alias_modules = alias_modules(old);
+    let new_alias_modules = alias_modules(new);
+    if old_alias_modules != new_alias_modules {
+        for module_file in old_alias_modules.iter().chain(new_alias_modules.iter()) {
+            if old_alias_modules.contains(module_file) != new_alias_modules.contains(module_file)
+                || old_alias_modules
+                    .iter()
+                    .filter(|f| *f == module_file)
+                    .count()
+                    != new_alias_modules
+                        .iter()
+                        .filter(|f| *f == module_file)
+                        .count()
+            {
+                changed.insert(DependencyKey::Module(*module_file));
+            }
         }
     }
 

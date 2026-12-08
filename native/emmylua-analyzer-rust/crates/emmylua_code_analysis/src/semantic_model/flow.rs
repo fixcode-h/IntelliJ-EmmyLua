@@ -6090,6 +6090,19 @@ fn filter_type_by_primitive(
     primitive: &LuaType,
     keep_matching: bool,
 ) -> LuaType {
+    filter_type_by_primitive_in(model, ty, primitive, keep_matching, &mut Vec::new())
+}
+
+/// `expanding`: aliases being expanded on this path. A self-referencing alias
+/// (`---@alias R R|nil`) contains itself; its inner reference adds nothing, so it is
+/// dropped instead of recursing until the stack overflows (IntelliJ-EmmyLua).
+fn filter_type_by_primitive_in(
+    model: &SemanticModel,
+    ty: LuaType,
+    primitive: &LuaType,
+    keep_matching: bool,
+    expanding: &mut Vec<crate::LuaTypeDeclId>,
+) -> LuaType {
     if matches!(ty, LuaType::Any | LuaType::Unknown) {
         // `any` should still narrow to `table` in the true branch of `type(x)=='table'`.
         return if keep_matching { primitive.clone() } else { ty };
@@ -6115,7 +6128,13 @@ fn filter_type_by_primitive(
                     kept.push(component.clone());
                     continue;
                 }
-                let expanded = filter_type_by_primitive(model, target, primitive, keep_matching);
+                if expanding.contains(id) {
+                    continue;
+                }
+                expanding.push(id.clone());
+                let expanded =
+                    filter_type_by_primitive_in(model, target, primitive, keep_matching, expanding);
+                expanding.pop();
                 match expanded {
                     LuaType::Unknown => {}
                     LuaType::Union(union) => kept.extend(union.into_vec()),
@@ -6180,6 +6199,19 @@ fn filter_type_by_member_truthiness(
     key: &LuaMemberKey,
     keep_matching: bool,
 ) -> LuaType {
+    filter_type_by_member_truthiness_in(model, ty, key, keep_matching, &mut Vec::new())
+}
+
+/// `expanding`: aliases being expanded on this path. A self-referencing alias
+/// (`---@alias R R|nil`) contains itself; its inner reference adds nothing, so it is
+/// dropped instead of recursing until the stack overflows (IntelliJ-EmmyLua).
+fn filter_type_by_member_truthiness_in(
+    model: &SemanticModel,
+    ty: LuaType,
+    key: &LuaMemberKey,
+    keep_matching: bool,
+    expanding: &mut Vec<crate::LuaTypeDeclId>,
+) -> LuaType {
     let components: Vec<LuaType> = match ty {
         LuaType::Union(union) => union.into_vec(),
         other => vec![other],
@@ -6191,7 +6223,18 @@ fn filter_type_by_member_truthiness(
                 && def.kind == TypeDefKind::Alias
                 && let Some(target) = model.alias_target(&def)
             {
-                let expanded = filter_type_by_member_truthiness(model, target, key, keep_matching);
+                if expanding.contains(id) {
+                    continue;
+                }
+                expanding.push(id.clone());
+                let expanded = filter_type_by_member_truthiness_in(
+                    model,
+                    target,
+                    key,
+                    keep_matching,
+                    expanding,
+                );
+                expanding.pop();
                 if !matches!(expanded, LuaType::Unknown | LuaType::Never) {
                     kept.push(component);
                 }

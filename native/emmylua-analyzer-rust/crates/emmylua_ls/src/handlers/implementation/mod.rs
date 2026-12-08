@@ -18,6 +18,7 @@ pub async fn on_implementation_handler(
     params: GotoImplementationParams,
     cancel_token: CancellationToken,
 ) -> RequestOutcome<GotoDefinitionResponse> {
+    context.analysis().flush_stale_references().await;
     let uri = params.text_document_position_params.text_document.uri;
     let position = params.text_document_position_params.position;
     snapshot_query(context.analysis(), cancel_token, move |analysis| {

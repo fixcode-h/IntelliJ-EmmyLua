@@ -42,6 +42,7 @@ pub async fn on_resolve_code_lens_handler(
     code_lens: CodeLens,
     _: CancellationToken,
 ) -> RequestOutcome<CodeLens> {
+    context.analysis().flush_stale_references().await;
     let client_id = context
         .workspace_manager()
         .lock()
