@@ -63,6 +63,19 @@ mod overflow_report {
     }
 }
 
+unsafe extern "C" {
+    /// mimalloc: free what this thread's heap no longer uses back to the system.
+    fn mi_collect(force: bool);
+}
+
+/// IntelliJ-EmmyLua: syntax and flow trees are built on the worker threads and
+/// released from another one; each worker's heap gives its pages back only when
+/// it is asked to.
+fn return_freed_memory() {
+    rayon::broadcast(|_| unsafe { mi_collect(true) });
+    unsafe { mi_collect(true) };
+}
+
 fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
     let cmd_args = CmdArgs::parse();
     #[cfg(windows)]
@@ -74,6 +87,7 @@ fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
     // Analysis gives up (unknown type) once a thread has used 48 MB, well
     // before the 64 MB stack runs out (crash_context::stack_exhausted).
     emmylua_code_analysis::crash_context::set_stack_budget(STACK_SIZE / 4 * 3);
+    emmylua_code_analysis::set_memory_released_hook(return_freed_memory);
     let _ = rayon::ThreadPoolBuilder::new()
         .stack_size(STACK_SIZE)
         .thread_name(|index| format!("emmylua-worker-{index}"))
