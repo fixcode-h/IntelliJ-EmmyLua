@@ -3,9 +3,11 @@ name: Windows Unit Tests
 # 开发机是 Windows：不依赖 IntelliJ 的几个模块的单测在 Windows 上也跑一遍，路径分隔符、盘符、大小写这类差异在这里暴露。
 # 还没进出包门槛（auto-release.yml 的 tests-gate），先观察几次都绿再加进去。
 on:
+  # main 不再单独跑：出包（auto-release.yml）认 dev 上同一份代码的结果，dev→main 的 PR 也不跑
   push:
-    branches: [dev, main]
+    branches: [dev]
   pull_request:
+    branches-ignore: [main]
 
 concurrency:
   group: windows-unit-${{ github.ref }}

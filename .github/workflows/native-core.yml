@@ -2,8 +2,9 @@ name: Native Core
 
 # 新原生调试核心 native/emmy_debugger_core：各 Lua 版本的单元 / 端到端测试、动态 API 模式、性能基准。
 on:
+  # main 不再单独跑：出包（auto-release.yml）认 dev 上同一份代码的结果，dev→main 的 PR 也不跑
   push:
-    branches: [dev, main]
+    branches: [dev]
     paths:
       - "native/emmy_debugger_core/**"
       - "native/third-party/**"
@@ -14,6 +15,7 @@ on:
       - "native/CMakeLists.txt"
       - ".github/workflows/native-core.yml"
   pull_request:
+    branches-ignore: [main]
     paths:
       - "native/emmy_debugger_core/**"
       - "native/third-party/**"
@@ -23,6 +25,8 @@ on:
       - "native/tests/**"
       - "native/CMakeLists.txt"
       - ".github/workflows/native-core.yml"
+  # 出包时找不到 dev 上同一份代码的结果（直接推到 main 的提交），由 wait-for-checks.sh 手动触发
+  workflow_dispatch:
 
 concurrency:
   group: native-core-${{ github.ref }}

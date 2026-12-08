@@ -13,18 +13,21 @@ env:
 
 # 工作流运行的任务
 jobs:
-  # 出包门槛：同一个提交上的「Verify Plugin」「Native Core」「Android Agent」都通过才发版。
-  # 这几个工作流和本工作流同时被 push 触发，这里等它们跑完；因路径过滤没有触发的（这次没改到）算通过。
+  # 出包门槛：同一份代码上的「Verify Plugin」「Native Core」「Android Agent」「emmylua_ls」都通过才发版。
+  # 这几个工作流只在 dev 上跑，dev→main 的合并提交和 dev 的头文件树相同，认 dev 上的结果（还在跑就等）；
+  # 因路径过滤没有触发的（这次没改到）算通过；直接推到 main、dev 上没测过的代码由脚本手动触发再等。
   tests-gate:
     name: Wait for tests
     runs-on: ubuntu-latest
     permissions:
-      actions: read
+      # dev 上没测过这份代码时要手动触发测试工作流
+      actions: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: .github/scripts
-      - name: Wait for test workflows on this commit
+      - name: Wait for test workflows on this code
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -122,13 +125,41 @@ jobs:
 
   # 打包和测试门槛并行：包先打好，门槛通过后 release 只做发布，不再从头编一遍
   # emmylua_ls / luafmt 从仓库里的源码现编（native/emmylua-analyzer-rust），全部平台
+  # dev 上已经编过同一份源码时直接复用它的产物（find-prebuilt-emmylua-ls.sh），找不到才现编
+  emmylua-ls-prebuilt:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      found: ${{ steps.find.outputs.found }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash .github/scripts/find-prebuilt-emmylua-ls.sh "${{ runner.temp }}/prebuilt"
+      - if: steps.find.outputs.found == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: prebuilt-emmylua-ls
+          path: ${{ runner.temp }}/prebuilt
+          if-no-files-found: error
+
   emmylua-ls:
+    needs: emmylua-ls-prebuilt
+    if: needs.emmylua-ls-prebuilt.outputs.found != 'true'
     uses: ./.github/workflows/emmylua-ls.yml
     with:
       binaries-only: true
 
   package:
-    needs: [native-windows, android-agent, emmylua-ls]
+    needs: [native-windows, android-agent, emmylua-ls-prebuilt, emmylua-ls]
+    # emmylua-ls 复用时被跳过，跳过不算失败
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.versioning.outputs.version }}
@@ -212,9 +243,17 @@ jobs:
 
       # 现编的 emmylua_ls 各平台可执行文件放到 build/emmylua-ls/<平台>/，prepareSandbox 会放进插件的 server/ 目录
       - name: Download emmylua_ls binaries
+        if: needs.emmylua-ls-prebuilt.outputs.found != 'true'
         uses: actions/download-artifact@v4
         with:
           pattern: emmylua-ls-*
+          path: ${{ runner.temp }}/emmylua-ls
+      # 复用 dev 上的产物：里面就是 emmylua-ls-<平台>/ 这几个目录
+      - name: Download prebuilt emmylua_ls binaries
+        if: needs.emmylua-ls-prebuilt.outputs.found == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: prebuilt-emmylua-ls
           path: ${{ runner.temp }}/emmylua-ls
       - name: Place emmylua_ls binaries
         run: |

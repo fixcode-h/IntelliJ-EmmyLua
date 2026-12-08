@@ -41,6 +41,7 @@ dirs.workspace = true
 wax.workspace = true
 internment.workspace = true
 hashbrown.workspace = true
+rayon.workspace = true
 
 [dependencies.clap]
 workspace = true
@@ -49,6 +50,10 @@ optional = true
 [dependencies.mimalloc]
 workspace = true
 optional = true
+
+# IntelliJ-EmmyLua: report which file a stack overflow happened in (bin/emmylua_ls.rs)
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_Console", "Win32_Storage_FileSystem", "Win32_System_IO"] }
 
 [dev-dependencies]
 googletest.workspace = true
