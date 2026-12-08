@@ -282,6 +282,8 @@ pub(crate) struct SemanticLocalCache {
     pub(crate) evaluation_errors: HashSet<Option<LuaTypeDeclId>>,
     /// Closure returns depend on the VM environment: track active queries only.
     pub(crate) closure_return_in_progress: HashSet<(FileId, LuaSyntaxId)>,
+    /// Closures whose parameters are being inferred from their wrapping call.
+    pub(crate) closure_param_in_progress: HashSet<(FileId, LuaSyntaxId)>,
     pub(crate) expr_type: HashMap<(FileId, LuaSyntaxId), CacheEntry<LuaType>>,
     pub(crate) decl_type: HashMap<(FileId, SemanticId), CacheEntry<Option<LuaType>>>,
     pub(crate) member_type: HashMap<(FileId, SemanticId), CacheEntry<Option<LuaType>>>,
@@ -310,6 +312,8 @@ pub(crate) struct SemanticLocalCache {
     /// Memoized declaration/member-trace states for flow nodes outside a cycle. See
     /// [`TraceStateKey`] for why the path may be omitted from the key.
     pub(crate) trace_state: HashMap<TraceStateKey, CacheEntry<Option<LuaType>>>,
+    /// What a guard node says about a declaration; complete results only.
+    pub(crate) guard_narrowing: HashMap<(FileId, FlowId, SemanticId), Option<flow::Narrowing>>,
     pub(crate) correlated_narrowing:
         HashMap<(FileId, SemanticId, LuaSyntaxId, bool, FlowId), Vec<TraceCorrelation>>,
     pub(super) return_overload_rows:

@@ -2572,6 +2572,46 @@ fn trace_decl(
     result
 }
 
+/// IntelliJ-EmmyLua: what a guard says about `decl` does not depend on the read
+/// that walks through it. Every read below a long `if ... elseif ...` chain passes
+/// all earlier guards, so working it out from the syntax each time made the chain
+/// quadratic. Only complete results are kept. Out of line on purpose:
+/// `trace_decl_uncached` recurses through joins and its frame must stay small.
+#[inline(never)]
+fn guard_narrowing(
+    model: &SemanticModel,
+    tree: &FlowTree,
+    decl: &SemanticId,
+    cond_ptr: &emmylua_parser::LuaAstPtr<LuaExpr>,
+    flow_id: FlowId,
+    truthy: bool,
+    node: &FlowNode,
+) -> Option<Narrowing> {
+    let key = (model.file_id(), flow_id, decl.clone());
+    if let Some(narrowing) = model.cache.borrow().guard_narrowing.get(&key) {
+        return narrowing.clone();
+    }
+    let revision = model.cache.borrow().revision();
+    let narrow = if truthy {
+        narrow_condition
+    } else {
+        narrow_condition_false
+    };
+    let narrowing = narrow(
+        model,
+        tree,
+        decl,
+        cond_ptr,
+        flow_id,
+        antecedent_has_narrowing(tree, node.antecedent.clone()),
+    );
+    let mut cache = model.cache.borrow_mut();
+    if cache.is_complete(revision) {
+        cache.guard_narrowing.insert(key, narrowing.clone());
+    }
+    narrowing
+}
+
 fn trace_decl_uncached(
     model: &SemanticModel,
     decl: &SemanticId,
@@ -2823,22 +2863,12 @@ fn trace_decl_uncached(
                     }
                     break 'trace Some(LuaType::Never);
                 }
-                let narrow = if truthy {
-                    narrow_condition
-                } else {
-                    narrow_condition_false
-                };
                 if matches!(
                     purpose,
                     DeclTracePurpose::ReadValue | DeclTracePurpose::ReadContract(_)
-                ) && let Some(narrowing) = narrow(
-                    model,
-                    tree,
-                    decl,
-                    cond_ptr,
-                    current,
-                    antecedent_has_narrowing(tree, node.antecedent.clone()),
-                ) {
+                ) && let Some(narrowing) =
+                    guard_narrowing(model, tree, decl, cond_ptr, current, truthy, node)
+                {
                     path.push_narrowing(narrowing);
                 }
             }
@@ -3233,7 +3263,7 @@ fn trace_member_uncached(
 
 /// Narrowing kinds.
 #[derive(Clone, Debug)]
-enum Narrowing {
+pub(crate) enum Narrowing {
     /// Replacement: the value is exactly `ty` on this path (type guard / `== literal`).
     Replace(LuaType),
     /// Removal: remove the specified component from the base type (false branch of `== literal`).
@@ -6818,15 +6848,33 @@ fn merge_types(left: LuaType, right: LuaType) -> LuaType {
             other => candidates.push(other),
         }
     }
-    let mut types: Vec<LuaType> = Vec::new();
-    for ty in candidates {
-        // Wider base types absorb their constant/narrower type subsets (`"a" | string` → `string`).
-        if types.iter().any(|existing| type_is_broader(existing, &ty)) {
-            continue;
-        }
-        types.retain(|existing| !type_is_broader(&ty, existing));
-        types.push(ty);
-    }
+    // Wider base types absorb their constant/narrower type subsets (`"a" | string` → `string`).
+    // IntelliJ-EmmyLua: only six base types absorb anything, so note which are present
+    // instead of comparing every pair of members; merging the branches of a long
+    // `if ... elseif ...` chain one by one was cubic in the number of branches.
+    // `integer` and `number` absorb each other: the first one in order stays.
+    let numeric = candidates
+        .iter()
+        .find(|ty| matches!(ty, LuaType::Integer | LuaType::Number))
+        .cloned();
+    let broad: Vec<LuaType> = [
+        LuaType::String,
+        LuaType::Boolean,
+        LuaType::Table,
+        LuaType::Function,
+    ]
+    .into_iter()
+    .filter(|base| candidates.contains(base))
+    .chain(numeric)
+    .collect();
+    let types: Vec<LuaType> = if broad.is_empty() {
+        candidates
+    } else {
+        candidates
+            .into_iter()
+            .filter(|ty| !broad.iter().any(|base| type_is_broader(base, ty)))
+            .collect()
+    };
     if types.is_empty() {
         LuaType::Unknown
     } else {

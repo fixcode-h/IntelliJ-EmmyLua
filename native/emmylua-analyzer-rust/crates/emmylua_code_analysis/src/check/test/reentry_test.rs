@@ -395,3 +395,27 @@ fn lazy_alias_fields_keep_omission_checks_in_intersections() {
         );
     }
 }
+
+/// IntelliJ-EmmyLua: a method's implicit `self` was looked up by name among all
+/// signatures and matched the callback's explicit `self` parameter, whose type
+/// comes from the call that reads the outer `self`: endless recursion, stack
+/// overflow, and the whole server went down.
+#[test]
+fn callback_with_explicit_self_inside_method() {
+    let diags = check_source(
+        r#"
+        local M = {}
+        function M:Refresh(ItemInfo, Widget)
+            self.IconLoader:LoadIcon(ItemInfo.IconPath, self, function(self, TextureAsset, Widget)
+                Widget.Img_Icon:SetBrushFromTexture(TextureAsset)
+            end, Widget)
+        end
+        function M:Other()
+            self:Load(function(self)
+                print(self)
+            end)
+        end
+        "#,
+    );
+    assert_eq!(super::count_by_code(&diags, DiagnosticCode::SyntaxError), 0);
+}

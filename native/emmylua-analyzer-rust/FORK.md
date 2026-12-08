@@ -49,6 +49,8 @@ cd native/emmylua-analyzer-rust && cargo test -p emmylua_ls -p emmylua_code_anal
 | 性能：`await_in_sync` 的 `local_alias_callable_candidates` 先问流程树这个局部变量有没有被重新赋值，没有就不扫整个文件 | 原来每个调用都遍历一遍文件的全部赋值语句；kong 上这项检查 4.4 秒 → 1.6 秒 |
 | 性能：`facts.rs`、`flow.rs`、`infer/vm.rs` 的 `HashMap` / `HashSet` 从 std（SipHash）换成 hashbrown | 每文件事实表查得很频繁；kong 整体诊断 19.5 秒 → 15.6 秒，输出逐行一致 |
 | 误报：没写 `runtime.version`（`LuaLatest`）时语法仍按 5.5 解析，但默认开启的检查按 5.4 算（`CheckConfig::new`），`iter-variable-reassign` 只在明确选 Lua 5.5 时默认开 | 5.4 里给 `for` 变量赋值是合法的，原来有 `.emmyrc.json` 但没写版本的项目会被报错误 |
+| 崩溃：`signature_and_param_index_of_decl` 对方法的隐式 `self` 直接返回 None；`closure_param_vm` 加防重入（`closure_param_in_progress`）和栈预算检查 | 方法里 `self:Load(function(self) ... end)`：隐式 `self` 不在任何参数表里，按名字兜底时匹配到回调的显式 `self` 参数，而回调参数的类型又要算外层这次调用，`InferVm::run` ↔ `closure_param_vm` 无限递归（这条路不经过栈预算的入口）。用户文件 `c_UMG_Achievement_List_Main.lua` 单文件就崩；回归测试 `callback_with_explicit_self_inside_method` |
+| 性能：`merge_types` 只记下出现了哪几种会吸收别人的基础类型，不再两两比较；条件节点对某个声明的收窄结果按（流程节点，声明）缓存（`guard_narrowing`，只存完整结果） | 长 `if ... elseif ...` 链：2000 个分支 7.6 秒 → 2.1 秒；三个开源项目诊断结果不变 |
 | `examples/load_workspace.rs` | 量冷启动：`cargo run --release -p emmylua_code_analysis --example load_workspace -- <目录>` |
 | `examples/edit_file.rs` | 量编辑延迟：`cargo run --release -p emmylua_code_analysis --example edit_file -- <目录> <相对路径> [次数]`，每次在第 1 行后插一行再增量更新 |
 
