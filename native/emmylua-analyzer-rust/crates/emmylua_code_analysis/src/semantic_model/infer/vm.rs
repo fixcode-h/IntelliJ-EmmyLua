@@ -4251,11 +4251,32 @@ pub fn closure_param_vm(
     let Some(call_expr) = closure.ancestors::<LuaCallExpr>().next() else {
         return LuaType::Unknown;
     };
+    // IntelliJ-EmmyLua: the wrapping call can read this very parameter again (a
+    // parameter resolved to the wrong closure did, see `signature_and_param_index_of_decl`),
+    // and then this function called itself until the stack ran out and the whole
+    // server went down. One evaluation per closure at a time; a re-entry has no
+    // answer yet.
+    let key = (model.file_id(), closure_syntax);
+    if crate::crash_context::stack_exhausted()
+        || !model
+            .cache
+            .borrow_mut()
+            .closure_param_in_progress
+            .insert(key)
+    {
+        model.cache.borrow().mark_incomplete();
+        return LuaType::Unknown;
+    }
     let mut code = Vec::new();
     compile(LuaExpr::CallExpr(call_expr), model.file_id(), &mut code);
     code.push(Instr::Result);
     let mut vm = InferVm::new(model, &code);
     let _ = vm.run();
+    model
+        .cache
+        .borrow_mut()
+        .closure_param_in_progress
+        .remove(&key);
     vm.closure_params
         .get(&(closure_syntax, param_index))
         .cloned()
