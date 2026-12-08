@@ -137,6 +137,7 @@ pub(crate) struct CallSiteAnalysis {
 
 impl<'db> SemanticModel<'db> {
     pub fn new(db: &'db SemanticDatabase, file_id: FileId) -> Self {
+        crate::crash_context::note_stack_top();
         Self {
             view: AnalysisView::new(db).file(file_id),
             cache: Rc::new(LazyCache::default()),

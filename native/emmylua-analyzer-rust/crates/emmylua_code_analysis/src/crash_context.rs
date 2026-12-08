@@ -18,6 +18,7 @@ thread_local! {
 
 /// Remember the file this thread is about to analyse.
 pub fn enter_file(path: &Path) {
+    note_stack_top();
     let text = path.to_string_lossy();
     let bytes = text.as_bytes();
     // Keep the end of a long path: the file name matters most.
@@ -47,3 +48,71 @@ pub fn last_file(out: &mut [u8; CAPACITY]) -> usize {
 }
 
 pub const LAST_FILE_CAPACITY: usize = CAPACITY;
+
+// ── Stack budget ──
+//
+// Recursive inference over user types (self-referencing aliases, class/metatable
+// cycles, generated code nested thousands deep) used to run until the thread's
+// stack overflowed, which aborts the whole server. The central recursive entry
+// points call `stack_exhausted()` and give up (unknown type) once this thread
+// has used more than the budget, so one pathological file costs a degraded
+// result instead of a crash.
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+/// Default fits the 2 MB threads of tests and command-line tools; the language
+/// server raises it to match its 64 MB threads.
+static STACK_BUDGET: AtomicUsize = AtomicUsize::new(1536 * 1024);
+static REPORTED: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    static STACK_TOP: Cell<usize> = const { Cell::new(0) };
+}
+
+/// How much stack (bytes) analysis may use on one thread before giving up.
+pub fn set_stack_budget(bytes: usize) {
+    STACK_BUDGET.store(bytes, Ordering::Relaxed);
+}
+
+#[inline(always)]
+fn stack_pointer() -> usize {
+    let marker = 0u8;
+    std::hint::black_box(&marker) as *const u8 as usize
+}
+
+/// Record the shallowest stack position seen on this thread (stacks grow down,
+/// so the highest address). Called where analysis starts.
+#[inline]
+pub(crate) fn note_stack_top() {
+    let sp = stack_pointer();
+    let _ = STACK_TOP.try_with(|top| {
+        if sp > top.get() {
+            top.set(sp);
+        }
+    });
+}
+
+/// Whether this thread has used up its analysis stack budget.
+#[inline]
+pub(crate) fn stack_exhausted() -> bool {
+    let sp = stack_pointer();
+    let top = STACK_TOP.try_with(|top| top.get()).unwrap_or(0);
+    if top == 0 || top <= sp {
+        return false;
+    }
+    let exhausted = top - sp > STACK_BUDGET.load(Ordering::Relaxed);
+    if exhausted && !REPORTED.swap(true, Ordering::Relaxed) {
+        let mut buf = [0u8; CAPACITY];
+        let len = last_file(&mut buf);
+        log::warn!(
+            "analysis recursed too deep and gave up (recursive types?) in {}",
+            String::from_utf8_lossy(&buf[..len])
+        );
+    }
+    exhausted
+}
+
+/// Allow the "gave up" warning to be logged again (once per workspace diagnosis).
+pub fn reset_stack_report() {
+    REPORTED.store(false, Ordering::Relaxed);
+}

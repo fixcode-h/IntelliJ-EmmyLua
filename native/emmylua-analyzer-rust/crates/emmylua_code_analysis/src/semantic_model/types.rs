@@ -916,6 +916,9 @@ impl<'db> SemanticModel<'db> {
     }
     /// A member's declared type (keyed by declaring file, supports cross-file members; `@field` members carry the owner's generic context).
     pub fn type_of_member(&self, member: &SemanticId) -> Option<LuaType> {
+        if crate::crash_context::stack_exhausted() {
+            return None;
+        }
         let cache_file = match member {
             SemanticId::Member(key) => key.file_id,
             _ => self.view.file_id(),
@@ -1320,6 +1323,9 @@ impl<'db> SemanticModel<'db> {
         self.type_of_decl_at_impl(decl, offset)
     }
     pub(crate) fn type_of_decl_at_impl(&self, decl: &SemanticId, offset: TextSize) -> LuaType {
+        if crate::crash_context::stack_exhausted() {
+            return LuaType::Unknown;
+        }
         let (start, cached) = if let Some(tree) = self.flow_tree()
             && let Some(flow_id) = tree.get_flow_id_at(offset)
         {

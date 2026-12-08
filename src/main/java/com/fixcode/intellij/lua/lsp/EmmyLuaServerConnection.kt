@@ -12,7 +12,7 @@ import java.nio.file.Path
 
 /** 用 stdio 起 emmylua_ls。每次启动重新找可执行文件，改了设置重启服务器就生效。 */
 class EmmyLuaServerConnection(private val project: Project) : OSProcessStreamConnectionProvider() {
-    private val stderr = EmmyLuaStderrLog()
+    private val stderr = EmmyLuaStderrLog(project)
 
     init {
         addLogErrorHandler { stderr.append(it) }
@@ -36,6 +36,7 @@ class EmmyLuaServerConnection(private val project: Project) : OSProcessStreamCon
 
     override fun stop() {
         LOG.info("emmylua_ls 停止（${project.name}）")
+        EmmyLuaServerEvents.serverStopped(project)
         super.stop()
     }
 

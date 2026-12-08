@@ -2073,6 +2073,9 @@ pub(crate) fn decl_type(
     config: &Emmyrc,
     decl: SemanticId,
 ) -> TypeShell {
+    if crate::crash_context::stack_exhausted() {
+        return TypeShell::None;
+    }
     let facts = db.file_facts_of(file_id).expect("Failed to get file facts");
     let Some(decl) = facts.decl_by_id(&decl) else {
         return TypeShell::None;
@@ -2510,6 +2513,9 @@ pub(crate) fn member_type(
     config: &Emmyrc, // TODO: remove this params
     member: SemanticId,
 ) -> TypeShell {
+    if crate::crash_context::stack_exhausted() {
+        return TypeShell::None;
+    }
     let facts = db
         .file_facts_of(file_id)
         .expect("Failed to get file facts for the given file id");
@@ -3171,6 +3177,9 @@ fn expr_type(
     config: &Emmyrc,
     expr: LuaExpr,
 ) -> TypeShell {
+    if crate::crash_context::stack_exhausted() {
+        return TypeShell::None;
+    }
     // Deep member/call chains (1500+ levels) use an explicit task stack: avoids exhausting the native stack by recursive prefix evaluation.
     if let Some(shell) = expr_type_chain(db, facts, file, config, expr.clone()) {
         return shell;
