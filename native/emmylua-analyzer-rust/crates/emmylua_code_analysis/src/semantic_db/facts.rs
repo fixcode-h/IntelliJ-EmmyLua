@@ -5,6 +5,7 @@
 
 use hashbrown::{HashMap, HashSet};
 use std::str::FromStr;
+use std::sync::{Arc, OnceLock};
 
 use emmylua_parser::{
     BinaryOperator, LuaAssignStat, LuaAst, LuaAstNode, LuaAstToken, LuaBlock, LuaCallExpr,
@@ -31,8 +32,11 @@ use super::def::{
     OperatorDef, Scope, ScopeChild, ScopeKind, SemanticId, Signature, SignatureDoc, TypeDef,
     TypeDefFlags, TypeDefKind, TypeScope, TypeVisibility,
 };
+use crate::Emmyrc;
 use crate::WorkspaceId;
+use emmylua_parser::LuaParser;
 use emmylua_parser::VisibilityKind;
+use rowan::NodeCache;
 
 /// `---@diagnostic disable[-next-line|-line]` annotation: affected range + disabled code (None = all).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,10 +90,9 @@ pub struct FileFacts {
     pub scopes: Vec<Scope>,
     pub type_defs: Vec<TypeDef>,
     pub members: Vec<Member>,
-    pub name_uses: Vec<NameUse>,
-    /// All index-expression use sites in the file (`a.b` / `arr[1]` / `t[k]`).
-    /// For on-demand cross-file reference index resolution, avoiding cross-file resolve during FileFacts.
-    pub member_uses: Vec<MemberUse>,
+    /// Name and index-expression use sites, see [`FileUses`].
+    uses: OnceLock<Box<FileUses>>,
+    uses_source: Option<UsesSource>,
     pub signatures: Vec<Signature>,
     pub module_export: ModuleExport,
     /// Module export visibility (`---@meta no-require` → Hide; export target `---@internal/@public` tags).
@@ -119,14 +122,12 @@ pub struct FileFacts {
     generic_param_constraints_by_name: HashMap<SmolStr, Vec<(usize, usize)>>,
 
     // Buckets / indexes
-    name_use_by_start: Vec<(TextSize, usize)>,
     decl_by_range_start: Vec<(TextSize, usize)>,
     member_by_range_start: Vec<(TextSize, usize)>,
     visible_decls_by_name: HashMap<SmolStr, Vec<VisibleDeclEntry>>,
     decl_by_name: Vec<Bucket<SmolStr>>,
     decl_by_id: HashMap<SemanticId, usize>,
     member_by_id: HashMap<SemanticId, usize>,
-    member_use_by_syntax: HashMap<LuaSyntaxId, usize>,
     members_by_receiver: HashMap<AccessPath, HashMap<LuaMemberKey, Vec<usize>>>,
     member_by_value_syntax: HashMap<LuaSyntaxId, usize>,
     type_def_by_id: HashMap<SemanticId, usize>,
@@ -152,6 +153,37 @@ pub struct FileFacts {
     operator_by_owner_name: HashMap<(SemanticId, SmolStr), usize>,
 }
 
+/// IntelliJ-EmmyLua: the use sites of a file (every name and every index
+/// expression) and their lookup tables. They are only read while that file's
+/// own code is analysed, are about half of the facts by size, and are a pure
+/// function of the text, so they are dropped with the syntax tree
+/// (`FileFacts::release_uses`) and built again on first use.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct FileUses {
+    name_uses: Vec<NameUse>,
+    /// All index-expression use sites in the file (`a.b` / `arr[1]` / `t[k]`).
+    /// For on-demand cross-file reference index resolution, avoiding cross-file resolve during FileFacts.
+    member_uses: Vec<MemberUse>,
+    name_use_by_start: Vec<(TextSize, usize)>,
+    member_use_by_syntax: HashMap<LuaSyntaxId, usize>,
+}
+
+/// What `FileUses` is built from. Facts without a source keep their uses.
+#[derive(Debug, Clone)]
+struct UsesSource {
+    text: Arc<str>,
+    workspace_id: WorkspaceId,
+    emmyrc: Arc<Emmyrc>,
+}
+
+impl PartialEq for UsesSource {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for UsesSource {}
+
 /// See `FileFacts::members_by_owner_name`.
 const OWNER_NAME_INDEX_MIN: usize = 16;
 
@@ -171,15 +203,18 @@ impl FileFacts {
         self.scopes.shrink_to_fit();
         self.type_defs.shrink_to_fit();
         self.members.shrink_to_fit();
-        self.name_uses.shrink_to_fit();
-        self.member_uses.shrink_to_fit();
+        if let Some(uses) = self.uses.get_mut() {
+            uses.name_uses.shrink_to_fit();
+            uses.member_uses.shrink_to_fit();
+            uses.name_use_by_start.shrink_to_fit();
+            uses.member_use_by_syntax.shrink_to_fit();
+        }
         self.signatures.shrink_to_fit();
         self.version_conds.shrink_to_fit();
         self.operators.shrink_to_fit();
         self.usings.shrink_to_fit();
         self.diagnostic_disables.shrink_to_fit();
         self.annotation_errors.shrink_to_fit();
-        self.name_use_by_start.shrink_to_fit();
         self.decl_by_range_start.shrink_to_fit();
         self.member_by_range_start.shrink_to_fit();
         self.decl_by_name.shrink_to_fit();
@@ -192,7 +227,6 @@ impl FileFacts {
         self.visible_decls_by_name.shrink_to_fit();
         self.decl_by_id.shrink_to_fit();
         self.member_by_id.shrink_to_fit();
-        self.member_use_by_syntax.shrink_to_fit();
         self.members_by_receiver.shrink_to_fit();
         self.member_by_value_syntax.shrink_to_fit();
         self.type_def_by_id.shrink_to_fit();
@@ -248,11 +282,12 @@ impl FileFacts {
     ///
     /// Uses the precomputed start-sorted index instead of scanning all name uses.
     pub fn name_use_at_offset(&self, offset: TextSize) -> Option<&NameUse> {
-        let idx = self
+        let uses = self.uses();
+        let idx = uses
             .name_use_by_start
             .partition_point(|(start, _)| *start <= offset);
-        for (_, index) in self.name_use_by_start[..idx].iter().rev() {
-            let name_use = &self.name_uses[*index];
+        for (_, index) in uses.name_use_by_start[..idx].iter().rev() {
+            let name_use = &uses.name_uses[*index];
             if name_use.syntax.get_range().contains(offset) {
                 return Some(name_use);
             }
@@ -298,8 +333,89 @@ impl FileFacts {
     }
 
     pub fn member_use(&self, syntax: LuaSyntaxId) -> Option<&MemberUse> {
-        self.member_uses
-            .get(*self.member_use_by_syntax.get(&syntax)?)
+        let uses = self.uses();
+        uses.member_uses
+            .get(*uses.member_use_by_syntax.get(&syntax)?)
+    }
+
+    pub fn name_uses(&self) -> &[NameUse] {
+        &self.uses().name_uses
+    }
+
+    pub fn member_uses(&self) -> &[MemberUse] {
+        &self.uses().member_uses
+    }
+
+    fn uses(&self) -> &FileUses {
+        self.uses.get_or_init(|| {
+            let Some(source) = &self.uses_source else {
+                return Box::default();
+            };
+            // Same text, same config, same builder: the same uses as before.
+            let mut node_cache = NodeCache::default();
+            let parse_config = source.emmyrc.get_parse_config(&mut node_cache);
+            let tree = LuaParser::parse(&source.text, parse_config);
+            Box::new(
+                FactsBuilder::new(self.file_id, source.workspace_id)
+                    .build_uses(&tree.get_chunk_node(), &source.text),
+            )
+        })
+    }
+
+    /// Builds released uses from a syntax tree the caller already has, which
+    /// saves `uses()` parsing the text a second time.
+    pub(crate) fn prepare_uses(&self, chunk: &LuaChunk) {
+        if let Some(source) = &self.uses_source {
+            self.uses.get_or_init(|| {
+                Box::new(
+                    FactsBuilder::new(self.file_id, source.workspace_id)
+                        .build_uses(chunk, &source.text),
+                )
+            });
+        }
+    }
+
+    /// Lets the uses be dropped and built again from `text`.
+    pub(crate) fn set_uses_source(
+        &mut self,
+        text: Arc<str>,
+        workspace_id: WorkspaceId,
+        emmyrc: Arc<Emmyrc>,
+    ) {
+        self.uses_source = Some(UsesSource {
+            text,
+            workspace_id,
+            emmyrc,
+        });
+    }
+
+    /// Heap bytes of the facts without the uses, of the uses, and whether the
+    /// uses are loaded (see `semantic_db::memory`).
+    pub(crate) fn memory_bytes(&self) -> (u64, u64, bool) {
+        use super::memory::heap_of;
+        let uses = self.uses.get();
+        let uses_bytes = uses.map(heap_of).unwrap_or(0);
+        (
+            heap_of(self).saturating_sub(uses_bytes),
+            uses_bytes,
+            uses.is_some(),
+        )
+    }
+
+    /// Drops the uses if they can be built again. Returns whether it did.
+    /// IntelliJ-EmmyLua: a copy in fresh allocations that takes over the use
+    /// sites instead of copying them. The use sites are released after the
+    /// file's first analysis; left where they were built, between the
+    /// short-lived tables of indexing, they leave no hole in the copy.
+    pub(crate) fn compacted(&mut self) -> FileFacts {
+        let uses = std::mem::take(&mut self.uses);
+        let mut copy = self.clone();
+        copy.uses = uses;
+        copy
+    }
+
+    pub(crate) fn release_uses(&mut self) -> bool {
+        self.uses_source.is_some() && self.uses.take().is_some()
     }
 
     fn name_reference(&self, syntax: LuaSyntaxId) -> Option<SemanticId> {
@@ -647,16 +763,17 @@ impl FileFacts {
     ) -> impl Iterator<Item = LuaSyntaxId> + 'a {
         let start = visible_from(&self.scopes, decl);
         let end = visibility_end(&self.scopes, decl.scope_id);
-        let first = self
+        let uses = self.uses();
+        let first = uses
             .name_use_by_start
             .partition_point(|(pos, _)| *pos < start);
-        let last = self
+        let last = uses
             .name_use_by_start
             .partition_point(|(pos, _)| *pos <= end);
-        self.name_use_by_start[first..last]
+        uses.name_use_by_start[first..last]
             .iter()
             .filter_map(move |&(offset, index)| {
-                let usage = &self.name_uses[index];
+                let usage = &uses.name_uses[index];
                 (usage.name == decl.name
                     && self
                         .find_visible_decl_before_offset(&usage.name, offset)
@@ -1165,15 +1282,48 @@ impl FactsBuilder {
         }
     }
 
-    pub fn build(mut self, chunk: &LuaChunk, text: &str) -> FileFacts {
-        // One full tree walk: scopes/declarations/members + comments (namespace/using/type defs/---@type).
-        // Namespace dependencies and ---@type ownership are resolved in post-processing (over collected Vecs, without re-walking the tree).
+    /// The use sites alone (IntelliJ-EmmyLua, see `FileUses`). They are
+    /// complete after the tree walk; the post-processing in `build` only
+    /// touches declarations, members and types.
+    fn build_uses(mut self, chunk: &LuaChunk, text: &str) -> FileUses {
+        self.walk(chunk, text);
+        let mut uses = self.take_uses();
+        uses.name_uses.shrink_to_fit();
+        uses.member_uses.shrink_to_fit();
+        uses.name_use_by_start.shrink_to_fit();
+        uses.member_use_by_syntax.shrink_to_fit();
+        uses
+    }
+
+    fn take_uses(&mut self) -> FileUses {
+        let mut name_use_by_start = self
+            .name_uses
+            .iter()
+            .enumerate()
+            .map(|(i, name_use)| (name_use.syntax.get_range().start(), i))
+            .collect::<Vec<_>>();
+        name_use_by_start.sort_by_key(|(start, _)| *start);
+        FileUses {
+            name_uses: std::mem::take(&mut self.name_uses),
+            member_uses: std::mem::take(&mut self.member_uses),
+            name_use_by_start,
+            member_use_by_syntax: std::mem::take(&mut self.member_use_by_syntax),
+        }
+    }
+
+    fn walk(&mut self, chunk: &LuaChunk, text: &str) {
         for event in chunk.walk_descendants::<LuaAst>() {
             match event {
                 WalkEvent::Enter(node) => self.enter(&node, text),
                 WalkEvent::Leave(node) => self.leave(&node),
             }
         }
+    }
+
+    pub fn build(mut self, chunk: &LuaChunk, text: &str) -> FileFacts {
+        // One full tree walk: scopes/declarations/members + comments (namespace/using/type defs/---@type).
+        // Namespace dependencies and ---@type ownership are resolved in post-processing (over collected Vecs, without re-walking the tree).
+        self.walk(chunk, text);
 
         // Post-processing 0: inline `---@type` ownership for table fields (comments enter doc_type_map after the field node is visited).
         self.assign_member_doc_types(chunk);
@@ -1200,13 +1350,7 @@ impl FactsBuilder {
         // Post-processing 4: index `setmetatable(table, meta)` calls once.
         self.collect_setmetatable_calls(chunk);
 
-        let mut name_use_by_start = self
-            .name_uses
-            .iter()
-            .enumerate()
-            .map(|(i, name_use)| (name_use.syntax.get_range().start(), i))
-            .collect::<Vec<_>>();
-        name_use_by_start.sort_by_key(|(start, _)| *start);
+        let uses = self.take_uses();
 
         let mut decl_by_range_start = self
             .decls
@@ -1367,8 +1511,8 @@ impl FactsBuilder {
             scopes: self.scopes,
             type_defs: self.type_defs,
             members: self.members,
-            name_uses: self.name_uses,
-            member_uses: self.member_uses,
+            uses: OnceLock::from(Box::new(uses)),
+            uses_source: None,
             signatures: self.signatures,
             module_export: self.module_export,
             module_visibility: self.module_visibility,
@@ -1384,14 +1528,12 @@ impl FactsBuilder {
             setmetatable_calls: self.setmetatable_calls,
             unconstrained_generic_names,
             generic_param_constraints_by_name,
-            name_use_by_start,
             decl_by_range_start,
             member_by_range_start,
             visible_decls_by_name,
             decl_by_name,
             decl_by_id,
             member_by_id,
-            member_use_by_syntax: self.member_use_by_syntax,
             members_by_receiver: HashMap::new(),
             member_by_value_syntax,
             type_def_by_id,

@@ -24,8 +24,6 @@ use crate::{FileId, WorkspaceId};
 pub struct FileReferences {
     pub decl_refs: HashMap<SemanticId, Vec<TextRange>>,
     pub member_refs: HashMap<SemanticId, Vec<TextRange>>,
-    /// Member definition sites (`T.x = v` / `@field x` / table field keys / method names).
-    pub member_defs: HashMap<SemanticId, Vec<TextRange>>,
     /// Canonical identity-level dependencies of this file (P7).
     pub deps: FileDependencies,
 }
@@ -38,7 +36,7 @@ pub(crate) fn build_file_references(db: &SemanticDatabase, file_id: FileId) -> F
     let mut out = FileReferences::default();
 
     // Name use sites -> declarations (and identity-level dependencies).
-    for name_use in &facts.name_uses {
+    for name_use in facts.name_uses() {
         if let Some(decl) = resolve_name(db, file_id, name_use.syntax.get_range().start()) {
             push_target_dependencies(db, &decl, &mut out.deps);
             out.decl_refs
@@ -60,18 +58,8 @@ pub(crate) fn build_file_references(db: &SemanticDatabase, file_id: FileId) -> F
         }
     }
 
-    // Member definition sites (so the workspace reference index can give declaration ranges directly without re-scanning members per file).
-    for member in &facts.members {
-        if let Some(range) = member.id.member_key_range() {
-            out.member_defs
-                .entry(member.id.clone())
-                .or_default()
-                .push(range);
-        }
-    }
-
     // Index expression use sites -> members.
-    for member_use in &facts.member_uses {
+    for member_use in facts.member_uses() {
         if let Some(receiver) = &member_use.receiver
             && let Some(key) = member_path_key(db, receiver, &member_use.key)
         {
@@ -210,24 +198,27 @@ fn insert_member_owner_dependencies(
 pub struct WorkspaceReferenceIndex {
     pub decl_refs: HashMap<SemanticId, Vec<(FileId, TextRange)>>,
     pub member_refs: HashMap<SemanticId, Vec<(FileId, TextRange)>>,
-    pub member_defs: HashMap<SemanticId, Vec<(FileId, TextRange)>>,
     by_file: HashMap<FileId, Arc<FileReferences>>,
 }
 
 impl WorkspaceReferenceIndex {
+    /// Heap bytes without `by_file`, which shares the per-file tables.
+    pub(crate) fn memory_bytes(&self) -> u64 {
+        use crate::semantic_db::memory::map_heap;
+        map_heap(&self.decl_refs) + map_heap(&self.member_refs)
+    }
+
     pub(crate) fn remove_file(&mut self, file_id: FileId) {
         let Some(refs) = self.by_file.remove(&file_id) else {
             return;
         };
         retain_file_ranges(&mut self.decl_refs, file_id, &refs.decl_refs);
         retain_file_ranges(&mut self.member_refs, file_id, &refs.member_refs);
-        retain_file_ranges(&mut self.member_defs, file_id, &refs.member_defs);
     }
 
     pub(crate) fn add_file(&mut self, file_id: FileId, refs: Arc<FileReferences>) {
         extend_file_ranges(&mut self.decl_refs, file_id, &refs.decl_refs);
         extend_file_ranges(&mut self.member_refs, file_id, &refs.member_refs);
-        extend_file_ranges(&mut self.member_defs, file_id, &refs.member_defs);
         self.by_file.insert(file_id, refs);
     }
 }

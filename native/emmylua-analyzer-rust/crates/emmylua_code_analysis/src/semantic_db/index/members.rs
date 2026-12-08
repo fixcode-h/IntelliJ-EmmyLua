@@ -1,6 +1,7 @@
 //! Workspace member index: owner -> member references.
 
 use hashbrown::{HashMap, HashSet};
+use std::mem::size_of;
 use std::sync::{Arc, OnceLock};
 
 use smol_str::SmolStr;
@@ -29,12 +30,19 @@ use crate::{FileId, WorkspaceId};
 pub(crate) struct OwnerMembers {
     /// Source of truth, in insertion (source) order.
     entries: Vec<(MemberRef, LuaMemberKey)>,
-    /// `member id -> position in entries`, only for large buckets.
-    positions: Option<HashMap<SemanticId, usize>>,
+    /// Lookup maps, only for large buckets. Boxed: nearly all buckets are
+    /// small, and two inline maps made the empty bucket 128 bytes.
+    lookup: Option<Box<BucketLookup>>,
     /// All members, built on first query: most buckets are never listed whole,
     /// so an eager copy would double the index for nothing.
     all: OnceLock<Arc<[MemberRef]>>,
-    /// Per-key lists, only for large buckets (see `keyed`).
+}
+
+#[derive(Debug, Clone, Default)]
+struct BucketLookup {
+    /// `member id -> position in entries`.
+    positions: HashMap<SemanticId, usize>,
+    /// Per-key lists (see `keyed`), built by `rebuild_caches`.
     by_key: Option<HashMap<LuaMemberKey, Arc<[MemberRef]>>>,
 }
 
@@ -52,13 +60,37 @@ impl PartialEq for OwnerMembers {
 impl Eq for OwnerMembers {}
 
 impl OwnerMembers {
+    /// Heap bytes, shared lists included (see `semantic_db::memory`).
+    fn memory_bytes(&self) -> u64 {
+        use crate::semantic_db::memory::{heap_of, map_heap};
+        let list = |members: &Arc<[MemberRef]>| {
+            (members.len() * size_of::<MemberRef>()) as u64
+                + members.iter().map(heap_of).sum::<u64>()
+        };
+        heap_of(&self.entries)
+            + self.all.get().map(list).unwrap_or(0)
+            + self
+                .lookup
+                .as_ref()
+                .map(|lookup| {
+                    size_of::<BucketLookup>() as u64
+                        + map_heap(&lookup.positions)
+                        + lookup
+                            .by_key
+                            .as_ref()
+                            .map(|by_key| map_heap(by_key) + by_key.values().map(list).sum::<u64>())
+                            .unwrap_or(0)
+                })
+                .unwrap_or(0)
+    }
+
     fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
     fn position(&self, member_id: &SemanticId) -> Option<usize> {
-        match &self.positions {
-            Some(positions) => positions.get(member_id).copied(),
+        match &self.lookup {
+            Some(lookup) => lookup.positions.get(member_id).copied(),
             None => self
                 .entries
                 .iter()
@@ -72,8 +104,8 @@ impl OwnerMembers {
         }
         debug_assert!(member.id == member_id);
         self.entries.push((member, key));
-        if let Some(positions) = &mut self.positions {
-            positions.insert(member_id, self.entries.len() - 1);
+        if let Some(lookup) = &mut self.lookup {
+            lookup.positions.insert(member_id, self.entries.len() - 1);
         } else if self.entries.len() > SMALL_BUCKET {
             self.rebuild_positions();
         }
@@ -88,7 +120,9 @@ impl OwnerMembers {
         if self.entries.len() > SMALL_BUCKET {
             self.rebuild_positions();
         } else {
-            self.positions = None;
+            // Small again: `keyed` scans `entries`, as `rebuild_caches` would
+            // have it.
+            self.lookup = None;
         }
         true
     }
@@ -100,7 +134,7 @@ impl OwnerMembers {
             .enumerate()
             .map(|(index, (member, _))| (member.id.clone(), index))
             .collect();
-        self.positions = Some(positions);
+        self.lookup.get_or_insert_with(Default::default).positions = positions;
     }
 
     /// Rebuild the shared aggregate lists after this bucket changed.
@@ -108,7 +142,9 @@ impl OwnerMembers {
         self.all = OnceLock::new();
 
         if self.entries.len() <= SMALL_BUCKET {
-            self.by_key = None;
+            if let Some(lookup) = &mut self.lookup {
+                lookup.by_key = None;
+            }
             return;
         }
         let mut grouped: HashMap<&LuaMemberKey, Vec<MemberRef>> = HashMap::new();
@@ -121,7 +157,7 @@ impl OwnerMembers {
             .into_iter()
             .map(|(key, members)| (key.clone(), Arc::from(members)))
             .collect();
-        self.by_key = Some(by_key);
+        self.lookup.get_or_insert_with(Default::default).by_key = Some(by_key);
     }
 
     fn all(&self) -> Arc<[MemberRef]> {
@@ -141,7 +177,11 @@ impl OwnerMembers {
         if key.is_none() {
             return None;
         }
-        if let Some(by_key) = &self.by_key {
+        if let Some(by_key) = self
+            .lookup
+            .as_ref()
+            .and_then(|lookup| lookup.by_key.as_ref())
+        {
             return by_key.get(key).cloned();
         }
         let members: Vec<MemberRef> = self
@@ -176,6 +216,47 @@ pub struct WorkspaceMemberIndex {
 }
 
 impl WorkspaceMemberIndex {
+    /// IntelliJ-EmmyLua: drops the whole-bucket lists built on first query.
+    /// They are allocated in the middle of an analysis, between its
+    /// short-lived tables, and keep those pages from being returned.
+    pub(crate) fn release_lists(&mut self) {
+        for bucket in self
+            .owners
+            .values_mut()
+            .chain(self.owners_by_id.values_mut())
+        {
+            bucket.all.take();
+        }
+    }
+
+    pub(crate) fn memory_bytes(&self) -> u64 {
+        use crate::semantic_db::memory::map_heap;
+        let buckets = |bucket: &OwnerMembers| bucket.memory_bytes();
+        let table = |len: usize, entry: usize| (len * (entry + 1)) as u64;
+        table(
+            self.owners.capacity(),
+            size_of::<(SemanticId, OwnerMembers)>(),
+        ) + self.owners.values().map(buckets).sum::<u64>()
+            + table(
+                self.owners_by_id.capacity(),
+                size_of::<(OwnerId, OwnerMembers)>(),
+            )
+            + self.owners_by_id.values().map(buckets).sum::<u64>()
+            + map_heap(&self.by_file)
+            + map_heap(&self.by_file_owner_id)
+            + self
+                .paths
+                .values()
+                .map(|paths| {
+                    table(
+                        paths.capacity(),
+                        size_of::<(Arc<[LuaMemberKey]>, OwnerMembers)>(),
+                    ) + paths.values().map(buckets).sum::<u64>()
+                })
+                .sum::<u64>()
+            + map_heap(&self.by_file_paths)
+    }
+
     pub(crate) fn members_of_receiver_key(
         &self,
         root: &OwnerId,
@@ -321,7 +402,7 @@ impl WorkspaceMemberIndex {
                     .entry_ref(&key.path)
                     .or_default();
                 if bucket.insert(member_id.clone(), member_ref.clone(), key.key.clone()) {
-                    path_keys.push((key.clone(), member_id.clone()));
+                    path_keys.push((key.as_ref().clone(), member_id.clone()));
                     touched_paths.insert((key.root.clone(), key.path.clone()));
                 }
             }
@@ -557,8 +638,9 @@ mod owner_members_tests {
             bucket.rebuild_caches();
             assert_eq!(bucket.all().len(), count - 1);
             assert_eq!(names(&bucket.all())[0], "odd", "source order kept");
-            assert_eq!(bucket.positions.is_some(), count - 1 > SMALL_BUCKET);
-            assert_eq!(bucket.by_key.is_some(), count - 1 > SMALL_BUCKET);
+            assert_eq!(bucket.lookup.is_some(), count - 1 > SMALL_BUCKET);
+            let by_key = bucket.lookup.as_ref().and_then(|l| l.by_key.as_ref());
+            assert_eq!(by_key.is_some(), count - 1 > SMALL_BUCKET);
         }
     }
 

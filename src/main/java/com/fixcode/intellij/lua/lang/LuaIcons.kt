@@ -8,6 +8,7 @@ object LuaIcons {
 
     @JvmField val FILE: Icon = load("/icons/lua.svg")
     @JvmField val UNREAL_DECL: Icon = load("/icons/ueDecl.svg")
+    @JvmField val MEMORY: Icon = load("/icons/memory.svg")
 
     object Debugger {
         @JvmField val Console: Icon = load("/icons/console.svg")

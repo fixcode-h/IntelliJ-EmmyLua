@@ -5,6 +5,7 @@ pub(crate) mod facts;
 pub(crate) mod flow;
 pub(crate) mod index;
 pub(crate) mod inputs;
+pub(crate) mod memory;
 pub(crate) mod query;
 pub(crate) mod types;
 pub(crate) mod update;
@@ -14,6 +15,7 @@ mod tests;
 
 use hashbrown::{HashMap, HashSet};
 use itertools::Itertools;
+use rayon::prelude::*;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -47,6 +49,13 @@ pub(crate) struct FileCache {
     /// Cached file -> owning workspace, so shard/index scans do not strip paths
     /// against all roots on every lookup.
     pub(crate) workspace_id: Option<WorkspaceId>,
+    /// See `SemanticDatabase::compact_file_caches`.
+    compacted: bool,
+    /// Built, or use sites released, since the last `compact_file_caches`.
+    fresh: bool,
+    /// The file's own code has been analysed since its facts were built (see
+    /// `release_file_caches`).
+    analysed: std::sync::atomic::AtomicBool,
 }
 
 pub struct SemanticDatabase {
@@ -174,13 +183,88 @@ impl SemanticDatabase {
     }
 
     pub(crate) fn release_file_caches(&mut self, keep: &[FileId]) -> usize {
+        self.release_caches(keep, false)
+    }
+
+    /// Like `release_file_caches`, and also drops the use sites of workspace
+    /// files that have not been analysed yet.
+    pub(crate) fn release_all_file_caches(&mut self, keep: &[FileId]) -> usize {
+        self.release_caches(keep, true)
+    }
+
+    fn release_caches(&mut self, keep: &[FileId], all: bool) -> usize {
         let keep: HashSet<FileId> = keep.iter().copied().collect();
         for (file_id, cache) in self.files.iter_mut() {
             if !keep.contains(file_id) {
                 cache.flow = Default::default();
+                // The use sites of a workspace file are still needed for its
+                // first diagnosis, and building them twice would slow a
+                // workspace diagnosis down; library files are not diagnosed.
+                if all || *cache.analysed.get_mut() || cache.workspace_id != Some(WorkspaceId::Main)
+                {
+                    // The released use sites leave holes. Copying the facts
+                    // again in the middle of a workspace diagnosis would put
+                    // the copies between its short-lived tables, so that
+                    // waits for the release at its end.
+                    if cache.facts.release_uses() {
+                        cache.fresh = true;
+                    }
+                }
+                if all && cache.fresh {
+                    cache.compacted = false;
+                }
             }
         }
+        if all {
+            for members in self.workspace_index.members.values_mut() {
+                members.release_lists();
+            }
+        }
+        self.compact_file_caches();
         self.vfs.release_syntax_trees(&keep)
+    }
+
+    /// IntelliJ-EmmyLua: copies the facts and exports built since the last call
+    /// into fresh, exactly sized allocations. Building leaves them scattered
+    /// between short-lived tables, so the pages those tables occupied never
+    /// become free as a whole; the copies sit together and the old pages go
+    /// back to the system (about 15% of the resident size after indexing).
+    /// The copies are equal to the originals, hash table layout included.
+    fn compact_file_caches(&mut self) {
+        let mut scattered: Vec<&mut FileCache> = self
+            .files
+            .values_mut()
+            .filter(|cache| !cache.compacted)
+            .collect();
+        let fresh = scattered.iter().filter(|cache| cache.fresh).count();
+        scattered.par_iter_mut().for_each(|cache| {
+            cache.facts = cache.facts.compacted();
+            if let Some(exports) = Arc::get_mut(&mut cache.exports) {
+                *exports = exports.clone();
+            }
+            cache.compacted = true;
+            cache.fresh = false;
+        });
+        // After a bulk load, and after a workspace diagnosis, the member
+        // index is scattered the same way; a few edited files are not worth
+        // copying it for.
+        if fresh * 2 >= self.files.len().max(2) {
+            for members in self.workspace_index.members.values_mut() {
+                *members = members.clone();
+            }
+        }
+    }
+
+    /// Called before a file's own code is analysed: its released use sites
+    /// are built from the syntax tree, which that analysis needs anyway.
+    pub(crate) fn prepare_file_uses(&self, file_id: FileId) {
+        if let (Some(cache), Some(tree)) = (self.file_cache(file_id), self.syntax_tree_of(file_id))
+        {
+            cache.facts.prepare_uses(&tree.get_chunk_node());
+            cache
+                .analysed
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     pub(crate) fn syntax_tree_of(&self, file_id: FileId) -> Option<&LuaSyntaxTree> {
@@ -835,14 +919,22 @@ impl SemanticDatabase {
         let Some(_config) = self.config() else {
             return Vec::new();
         };
-        let mut out = Vec::new();
-        for &ws_id in self.all_workspace_ids() {
-            let index = query::workspace_reference_index_for(self, ws_id);
-            if let Some(ranges) = index.member_defs.get(member) {
-                out.extend(ranges.iter().copied());
-            }
-        }
-        out
+        // IntelliJ-EmmyLua: a member's id is its file and key range, so the
+        // definition site is the id itself for every member the file declares.
+        // (This used to be a map in each file's references plus a copy in the
+        // workspace reference index, one entry per member.)
+        let SemanticId::Member(key) = member else {
+            return Vec::new();
+        };
+        let Some(facts) = self.file_facts_of(key.file_id) else {
+            return Vec::new();
+        };
+        facts
+            .members
+            .iter()
+            .filter(|declared| &declared.id == member)
+            .map(|_| (key.file_id, key.key_range))
+            .collect()
     }
 
     /// File → owning workspace id.

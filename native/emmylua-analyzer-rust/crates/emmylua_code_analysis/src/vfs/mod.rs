@@ -305,12 +305,17 @@ impl Vfs {
         }
         // Released trees come back here: same text, same config, same tree.
         let tree = file.tree.get_or_init(|| {
-            let emmyrc = self.emmyrc.clone().unwrap_or_default();
+            let emmyrc = self.parse_emmyrc();
             let mut node_cache = NodeCache::default();
             let parse_config = emmyrc.get_parse_config(&mut node_cache);
             Arc::new(LuaParser::parse(&file.text, parse_config))
         });
         Some(tree.as_ref())
+    }
+
+    /// The configuration files are parsed with.
+    pub(crate) fn parse_emmyrc(&self) -> Arc<Emmyrc> {
+        self.emmyrc.clone().unwrap_or_default()
     }
 
     /// IntelliJ-EmmyLua: drop the syntax trees of every file not in `keep`.

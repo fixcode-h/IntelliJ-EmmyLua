@@ -1,7 +1,6 @@
 mod commands;
 
 use crate::context::{RequestOutcome, ServerContextSnapshot};
-use commands::get_commands_list;
 #[allow(unused)]
 pub use commands::*;
 use lsp_types::{
@@ -19,6 +18,9 @@ pub async fn on_execute_command_handler(
 ) -> RequestOutcome<Value> {
     let args = params.arguments;
     let command_name = params.command.as_str();
+    if command_name == MEMORY_USAGE_COMMAND {
+        return memory_usage(&context).await;
+    }
     dispatch_command(context, command_name, args).await;
     RequestOutcome::Ready(Value::Null)
 }

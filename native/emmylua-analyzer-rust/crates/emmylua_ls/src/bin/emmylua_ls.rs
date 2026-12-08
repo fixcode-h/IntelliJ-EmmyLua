@@ -1,10 +1,100 @@
 use clap::Parser;
 use emmylua_ls::cmd_args::CmdArgs;
 use mimalloc::MiMalloc;
+use std::alloc::{GlobalAlloc, Layout};
+use std::cell::Cell;
 use std::error::Error;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[global_allocator]
-static GLOBAL: MiMalloc = MiMalloc;
+static GLOBAL: CountingAlloc = CountingAlloc;
+
+/// IntelliJ-EmmyLua: mimalloc plus, only while a memory report is being built
+/// (`emmy.memoryUsage`), a per-thread count of the bytes allocated. The report
+/// measures a structure by what cloning it allocates.
+struct CountingAlloc;
+
+static COUNTING: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    static ALLOCATED: Cell<u64> = const { Cell::new(0) };
+}
+
+fn count(bytes: usize) {
+    if COUNTING.load(Ordering::Relaxed) {
+        let _ = ALLOCATED.try_with(|allocated| allocated.set(allocated.get() + bytes as u64));
+    }
+}
+
+unsafe impl GlobalAlloc for CountingAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        count(layout.size());
+        unsafe { MiMalloc.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        count(layout.size());
+        unsafe { MiMalloc.alloc_zeroed(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { MiMalloc.dealloc(ptr, layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        count(new_size.saturating_sub(layout.size()));
+        unsafe { MiMalloc.realloc(ptr, layout, new_size) }
+    }
+}
+
+fn allocated_by_this_thread() -> u64 {
+    ALLOCATED.with(Cell::get)
+}
+
+fn set_counting(on: bool) {
+    COUNTING.store(on, Ordering::Relaxed);
+}
+
+fn process_memory() -> emmylua_ls::ProcessMemory {
+    let mut sizes = [0usize; 8];
+    let [
+        elapsed,
+        user,
+        system,
+        resident,
+        peak_resident,
+        committed,
+        peak_committed,
+        faults,
+    ] = &mut sizes;
+    unsafe {
+        mi_process_info(
+            elapsed,
+            user,
+            system,
+            resident,
+            peak_resident,
+            committed,
+            peak_committed,
+            faults,
+        );
+    }
+    // mimalloc has no resident size on Linux and reports the committed one.
+    #[cfg(target_os = "linux")]
+    if let Some(pages) = std::fs::read_to_string("/proc/self/statm")
+        .ok()
+        .and_then(|statm| statm.split_whitespace().nth(1)?.parse::<usize>().ok())
+    {
+        *resident = pages * 4096;
+        *peak_resident = (*peak_resident).max(*resident);
+    }
+    emmylua_ls::ProcessMemory {
+        resident: *resident as u64,
+        peak_resident: *peak_resident as u64,
+        committed: *committed as u64,
+        peak_committed: *peak_committed as u64,
+    }
+}
 
 const STACK_SIZE: usize = 64 * 1024 * 1024;
 
@@ -66,13 +156,22 @@ mod overflow_report {
 unsafe extern "C" {
     /// mimalloc: free what this thread's heap no longer uses back to the system.
     fn mi_collect(force: bool);
+    /// mimalloc: process times and sizes; every pointer may be null.
+    fn mi_process_info(
+        elapsed_msecs: *mut usize,
+        user_msecs: *mut usize,
+        system_msecs: *mut usize,
+        current_rss: *mut usize,
+        peak_rss: *mut usize,
+        current_commit: *mut usize,
+        peak_commit: *mut usize,
+        page_faults: *mut usize,
+    );
 }
 
-/// IntelliJ-EmmyLua: syntax and flow trees are built on the worker threads and
-/// released from another one; each worker's heap gives its pages back only when
-/// it is asked to.
+/// IntelliJ-EmmyLua: a thread's heap gives its free pages back only when it
+/// is asked to; the analysis runs this on every thread that holds its data.
 fn return_freed_memory() {
-    rayon::broadcast(|_| unsafe { mi_collect(true) });
     unsafe { mi_collect(true) };
 }
 
@@ -88,6 +187,8 @@ fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
     // before the 64 MB stack runs out (crash_context::stack_exhausted).
     emmylua_code_analysis::crash_context::set_stack_budget(STACK_SIZE / 4 * 3);
     emmylua_code_analysis::set_memory_released_hook(return_freed_memory);
+    emmylua_code_analysis::set_allocation_meter(allocated_by_this_thread, set_counting);
+    emmylua_ls::set_process_memory_reader(process_memory);
     let _ = rayon::ThreadPoolBuilder::new()
         .stack_size(STACK_SIZE)
         .thread_name(|index| format!("emmylua-worker-{index}"))

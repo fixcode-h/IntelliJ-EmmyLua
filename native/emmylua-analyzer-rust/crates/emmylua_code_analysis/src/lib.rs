@@ -31,6 +31,7 @@ pub use crate::semantic_db::exports::{
     FileExportContribution, FileExports, GlobalExport, MemberExport,
 };
 pub use crate::semantic_db::facts::FileFacts;
+pub use crate::semantic_db::memory::{MemoryReport, set_allocation_meter};
 pub use check::{
     CheckConfig, CheckProfile, DiagnosticCode, get_default_severity, is_code_default_enable,
 };
@@ -199,10 +200,23 @@ impl EmmyLuaAnalysis {
     /// over: after the workspace is loaded, after a workspace diagnosis.
     pub fn release_file_caches(&mut self, keep: &[FileId]) -> usize {
         let released = self.db.release_file_caches(keep);
-        if let Some(hook) = MEMORY_RELEASED_HOOK.get() {
-            hook();
-        }
+        return_freed_memory();
         released
+    }
+
+    /// IntelliJ-EmmyLua: `release_file_caches`, plus the use sites of workspace
+    /// files that were never analysed (that one keeps them for the workspace
+    /// diagnosis that follows a load). Call when that diagnosis is over.
+    pub fn release_all_file_caches(&mut self, keep: &[FileId]) -> usize {
+        let released = self.db.release_all_file_caches(keep);
+        return_freed_memory();
+        released
+    }
+
+    /// IntelliJ-EmmyLua: what the database keeps in memory, by structure,
+    /// workspace and file.
+    pub fn memory_report(&self) -> MemoryReport {
+        self.db.memory_report()
     }
 
     pub fn reload_workspace_files(
@@ -232,6 +246,7 @@ impl EmmyLuaAnalysis {
         {
             crash_context::enter_file(path);
         }
+        self.db.prepare_file_uses(file_id);
         SemanticModel::new(&self.db, file_id)
     }
 
@@ -314,10 +329,19 @@ unsafe impl Sync for EmmyLuaAnalysis {}
 
 static MEMORY_RELEASED_HOOK: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 
-/// IntelliJ-EmmyLua: called after `release_file_caches` has freed a lot of
-/// memory, so the program that owns the allocator can hand it back to the
-/// system (the freed blocks belong to other threads' heaps and would otherwise
-/// stay resident).
-pub fn set_memory_released_hook(hook: fn()) {
-    let _ = MEMORY_RELEASED_HOOK.set(hook);
+/// IntelliJ-EmmyLua: `collect` makes the allocator hand the calling thread's
+/// free pages back to the system. Freed blocks stay with the heap of the
+/// thread that allocated them, so after `release_file_caches` it is run on
+/// every thread that holds analysis data.
+pub fn set_memory_released_hook(collect: fn()) {
+    let _ = MEMORY_RELEASED_HOOK.set(collect);
+}
+
+/// Runs the hook of `set_memory_released_hook`, if there is one, on the
+/// worker threads and this one.
+pub fn return_freed_memory() {
+    if let Some(collect) = MEMORY_RELEASED_HOOK.get().copied() {
+        rayon::broadcast(|_| collect());
+        collect();
+    }
 }
