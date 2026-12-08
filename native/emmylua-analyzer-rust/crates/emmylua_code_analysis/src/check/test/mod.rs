@@ -186,6 +186,8 @@ fn test_released_file_caches_are_rebuilt_on_demand() {
         let facts = db.file_facts_of(fid).expect("facts");
         (facts.name_uses().to_vec(), facts.member_uses().to_vec())
     };
+    // Use sites are only dropped once the file has been analysed.
+    db.prepare_file_uses(fid);
     let uses_before = uses(&db);
     assert!(!uses_before.0.is_empty() && !uses_before.1.is_empty());
     assert_eq!(db.release_file_caches(&[]), 1);
