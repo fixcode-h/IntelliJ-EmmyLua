@@ -1,6 +1,7 @@
 //! Workspace member index: owner -> member references.
 
 use hashbrown::{HashMap, HashSet};
+use std::mem::size_of;
 use std::sync::{Arc, OnceLock};
 
 use smol_str::SmolStr;
@@ -52,6 +53,23 @@ impl PartialEq for OwnerMembers {
 impl Eq for OwnerMembers {}
 
 impl OwnerMembers {
+    /// Heap bytes, shared lists included (see `semantic_db::memory`).
+    fn memory_bytes(&self) -> u64 {
+        use crate::semantic_db::memory::{heap_of, map_heap};
+        let list = |members: &Arc<[MemberRef]>| {
+            (members.len() * size_of::<MemberRef>()) as u64
+                + members.iter().map(heap_of).sum::<u64>()
+        };
+        heap_of(&self.entries)
+            + self.positions.as_ref().map(map_heap).unwrap_or(0)
+            + self.all.get().map(list).unwrap_or(0)
+            + self
+                .by_key
+                .as_ref()
+                .map(|by_key| map_heap(by_key) + by_key.values().map(list).sum::<u64>())
+                .unwrap_or(0)
+    }
+
     fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -176,6 +194,34 @@ pub struct WorkspaceMemberIndex {
 }
 
 impl WorkspaceMemberIndex {
+    pub(crate) fn memory_bytes(&self) -> u64 {
+        use crate::semantic_db::memory::map_heap;
+        let buckets = |bucket: &OwnerMembers| bucket.memory_bytes();
+        let table = |len: usize, entry: usize| (len * (entry + 1)) as u64;
+        table(
+            self.owners.capacity(),
+            size_of::<(SemanticId, OwnerMembers)>(),
+        ) + self.owners.values().map(buckets).sum::<u64>()
+            + table(
+                self.owners_by_id.capacity(),
+                size_of::<(OwnerId, OwnerMembers)>(),
+            )
+            + self.owners_by_id.values().map(buckets).sum::<u64>()
+            + map_heap(&self.by_file)
+            + map_heap(&self.by_file_owner_id)
+            + self
+                .paths
+                .values()
+                .map(|paths| {
+                    table(
+                        paths.capacity(),
+                        size_of::<(Arc<[LuaMemberKey]>, OwnerMembers)>(),
+                    ) + paths.values().map(buckets).sum::<u64>()
+                })
+                .sum::<u64>()
+            + map_heap(&self.by_file_paths)
+    }
+
     pub(crate) fn members_of_receiver_key(
         &self,
         root: &OwnerId,

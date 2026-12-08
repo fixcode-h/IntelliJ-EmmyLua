@@ -389,6 +389,19 @@ impl FileFacts {
         });
     }
 
+    /// Heap bytes of the facts without the uses, of the uses, and whether the
+    /// uses are loaded (see `semantic_db::memory`).
+    pub(crate) fn memory_bytes(&self) -> (u64, u64, bool) {
+        use super::memory::heap_of;
+        let uses = self.uses.get();
+        let uses_bytes = uses.map(heap_of).unwrap_or(0);
+        (
+            heap_of(self).saturating_sub(uses_bytes),
+            uses_bytes,
+            uses.is_some(),
+        )
+    }
+
     /// Drops the uses if they can be built again. Returns whether it did.
     pub(crate) fn release_uses(&mut self) -> bool {
         self.uses_source.is_some() && self.uses.take().is_some()

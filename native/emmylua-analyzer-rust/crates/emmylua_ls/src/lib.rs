@@ -8,6 +8,7 @@ mod util;
 
 pub use clap::Parser;
 pub use cmd_args::*;
+pub use handlers::{ProcessMemory, set_process_memory_reader};
 pub use server::{AsyncConnection, ExitError, run_ls};
 
 #[macro_use]

@@ -200,3 +200,23 @@ fn test_released_file_caches_are_rebuilt_on_demand() {
     assert_eq!(db.release_file_caches(&[fid]), 0);
     assert_eq!(codes(&db), before);
 }
+
+/// Without an allocation meter the sizes are zero, but every file and section
+/// is listed.
+#[test]
+fn test_memory_report_lists_files_and_sections() {
+    let mut db = SemanticDatabase::new();
+    db.update_config(Arc::new(Emmyrc::default()));
+    let uri = Uri::from_str("file:///C:/ws/test.lua").expect("uri");
+    let source = "local t = {}\nt.x = 1\nprint(t.x)\n";
+    db.set_file_content(&uri, Some(source.to_string()));
+    let report = db.memory_report();
+    assert_eq!(report.files, 1);
+    assert_eq!(report.text_bytes, source.len() as u64);
+    assert_eq!(report.top_files.len(), 1);
+    assert_eq!(report.workspaces.iter().map(|w| w.files).sum::<usize>(), 1);
+    let ids: Vec<_> = report.sections.iter().map(|section| section.id).collect();
+    for id in ["text", "facts", "uses", "memberIndex", "dependencyIndex"] {
+        assert!(ids.contains(&id), "{id} missing in {ids:?}");
+    }
+}

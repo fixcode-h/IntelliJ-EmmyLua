@@ -5,6 +5,7 @@ pub(crate) mod facts;
 pub(crate) mod flow;
 pub(crate) mod index;
 pub(crate) mod inputs;
+pub(crate) mod memory;
 pub(crate) mod query;
 pub(crate) mod types;
 pub(crate) mod update;

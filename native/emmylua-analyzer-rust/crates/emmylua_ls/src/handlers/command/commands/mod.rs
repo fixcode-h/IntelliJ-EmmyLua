@@ -12,10 +12,14 @@ mod emmy_add_doc_tag;
 mod emmy_auto_require;
 mod emmy_disable_code;
 mod emmy_fix_format;
+mod emmy_memory_usage;
 
 pub use emmy_add_doc_tag::make_auto_doc_tag_command;
 pub use emmy_auto_require::make_auto_require;
 pub use emmy_disable_code::{DisableAction, make_disable_code_command};
+pub use emmy_memory_usage::{
+    MEMORY_USAGE_COMMAND, ProcessMemory, memory_usage, set_process_memory_reader,
+};
 
 pub trait CommandSpec {
     const COMMAND: &str;
@@ -29,6 +33,7 @@ static COMMANDS: LazyLock<Vec<String>> = LazyLock::new(|| {
         DisableCodeCommand::COMMAND.to_string(),
         FixFormatCommand::COMMAND.to_string(),
         AddDocTagCommand::COMMAND.to_string(),
+        MEMORY_USAGE_COMMAND.to_string(),
     ]
 });
 

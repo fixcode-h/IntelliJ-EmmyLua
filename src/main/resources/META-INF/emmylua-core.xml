@@ -63,6 +63,9 @@
         <notificationGroup id="EmmyLua Formatting" displayType="BALLOON"/>
         <!-- emmylua_ls 崩溃、诊断工作区完成（lsp/EmmyLuaServerEvents） -->
         <notificationGroup id="EmmyLua Language Server" displayType="BALLOON"/>
+        <!-- 状态栏右下角的内存按钮：点开看 emmylua_ls 各部分占了多少内存，可导出（lsp/memory） -->
+        <statusBarWidgetFactory id="EmmyLuaMemory" order="after Position"
+                                implementation="com.fixcode.intellij.lua.lsp.memory.LuaMemoryWidgetFactory"/>
         <projectConfigurable groupId="language" id="preferences.Lua" displayName="EmmyLua"
                              instance="com.fixcode.intellij.lua.project.LuaSettingsConfigurable"/>
 

@@ -31,6 +31,7 @@ pub use crate::semantic_db::exports::{
     FileExportContribution, FileExports, GlobalExport, MemberExport,
 };
 pub use crate::semantic_db::facts::FileFacts;
+pub use crate::semantic_db::memory::{MemoryReport, set_allocation_meter};
 pub use check::{
     CheckConfig, CheckProfile, DiagnosticCode, get_default_severity, is_code_default_enable,
 };
@@ -203,6 +204,12 @@ impl EmmyLuaAnalysis {
             hook();
         }
         released
+    }
+
+    /// IntelliJ-EmmyLua: what the database keeps in memory, by structure,
+    /// workspace and file.
+    pub fn memory_report(&self) -> MemoryReport {
+        self.db.memory_report()
     }
 
     pub fn reload_workspace_files(

@@ -215,6 +215,12 @@ pub struct WorkspaceReferenceIndex {
 }
 
 impl WorkspaceReferenceIndex {
+    /// Heap bytes without `by_file`, which shares the per-file tables.
+    pub(crate) fn memory_bytes(&self) -> u64 {
+        use crate::semantic_db::memory::map_heap;
+        map_heap(&self.decl_refs) + map_heap(&self.member_refs) + map_heap(&self.member_defs)
+    }
+
     pub(crate) fn remove_file(&mut self, file_id: FileId) {
         let Some(refs) = self.by_file.remove(&file_id) else {
             return;
