@@ -35,7 +35,9 @@ pub use update::{BatchChange, FileChange, UpdateSummary};
 
 pub(crate) struct FileCache {
     facts: facts::FileFacts,
-    flow: flow::FlowTree,
+    /// IntelliJ-EmmyLua: built from the facts and the syntax tree on first use
+    /// and droppable again (`release_file_caches`), like the syntax tree itself.
+    flow: std::sync::OnceLock<flow::FlowTree>,
     exports: Arc<exports::FileExportContribution>,
     references: Arc<query::FileReferences>,
     /// Per-file module entry, replacing ModuleShard lookup during indexing.
@@ -157,7 +159,8 @@ impl SemanticDatabase {
     }
 
     pub(crate) fn flow_tree_of(&self, file_id: FileId) -> Option<&flow::FlowTree> {
-        self.file_cache(file_id).map(|f| &f.flow)
+        self.file_cache(file_id)
+            .map(|f| f.flow.get_or_init(|| flow::build_flow_tree(self, file_id)))
     }
 
     pub(crate) fn file_exports_of(
@@ -168,6 +171,16 @@ impl SemanticDatabase {
             Some(cache) => Some(cache.exports.as_ref()),
             None => None,
         }
+    }
+
+    pub(crate) fn release_file_caches(&mut self, keep: &[FileId]) -> usize {
+        let keep: HashSet<FileId> = keep.iter().copied().collect();
+        for (file_id, cache) in self.files.iter_mut() {
+            if !keep.contains(file_id) {
+                cache.flow = Default::default();
+            }
+        }
+        self.vfs.release_syntax_trees(&keep)
     }
 
     pub(crate) fn syntax_tree_of(&self, file_id: FileId) -> Option<&LuaSyntaxTree> {
