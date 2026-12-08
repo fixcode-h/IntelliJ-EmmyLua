@@ -43,6 +43,8 @@ cd native/emmylua-analyzer-rust && cargo test -p emmylua_ls -p emmylua_code_anal
 | 增量更新：一次编辑要刷新 16 个以上依赖文件的引用表时先记下（`stale_references`），队列空闲 400ms 后或查引用、重命名、代码透镜、调用层级之前再补齐（`set_defer_dependent_references`，只有语言服务器打开） | 引用表只给这几类请求用；在被很多文件引用的模块里打字，每个按键都要重建几百个文件的引用表。koreader `uimanager.lua` 每次按键 145ms → 10ms，停手后补齐约 120ms |
 | 崩溃：自引用的 alias（`---@alias R R|nil`、`---@alias A B|nil` + `---@alias B A|string`）展开时无限递归，栈溢出、整个进程退出（`undefined_field::is_valid_member` 加深度上限；`flow::filter_type_by_primitive` / `filter_type_by_member_truthiness` 记正在展开的 alias） | 用户「诊断工作区」时 emmylua_ls 反复崩溃重启 |
 | 崩溃定位：各线程记下正在分析的文件（`crash_context`，解析、facts、flow、导出、引用、`semantic_model`），Windows 上栈溢出时先把它写到 stderr（`bin/emmylua_ls.rs` 的 `overflow_report`）；tokio 和 rayon 线程栈都给 64MB | 栈溢出只打印线程名，用户项目反复崩、看不出是哪个文件；插件把 stderr 记进 idea.log |
+| 栈预算：分析引擎的核心递归入口（`type_of_expr_cached`、`type_of_decl_at_impl`、`type_of_member`、`member_info`、`alias_target`、`query::expr_type` / `decl_type` / `member_type`、`redefined_local::check_scope`）先查 `crash_context::stack_exhausted()`，本线程栈用量超过预算就放弃这一层（未知类型），日志记一次文件名；语言服务器预算 48MB（栈 64MB），其他 1.5MB | 用户项目里的无限递归（具体写法没拿到）64MB 栈也溢出、整个进程退出；按栈用量兜底，不再一个个追递归路径。koreader 诊断结果不变 |
+| 日志：每个工作区目录加载的文件数、大小、最大文件、耗时；诊断工作区的文件数、线程数、总耗时、问题数，超过 2 秒的文件记名字 | 用户反馈问题时从日志就能看出项目规模和慢在哪 |
 | `examples/load_workspace.rs` | 量冷启动：`cargo run --release -p emmylua_code_analysis --example load_workspace -- <目录>` |
 | `examples/edit_file.rs` | 量编辑延迟：`cargo run --release -p emmylua_code_analysis --example edit_file -- <目录> <相对路径> [次数]`，每次在第 1 行后插一行再增量更新 |
 

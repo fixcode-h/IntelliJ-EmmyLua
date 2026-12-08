@@ -92,6 +92,9 @@ pub fn member_info(
     prefix_type: &LuaType,
     key: &LuaMemberKey,
 ) -> Option<MemberInfo> {
+    if crate::crash_context::stack_exhausted() {
+        return None;
+    }
     member_info_impl(model, prefix_type, key)
 }
 

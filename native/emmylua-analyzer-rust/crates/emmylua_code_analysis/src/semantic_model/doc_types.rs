@@ -12,6 +12,9 @@ pub(crate) struct DocTypeScope<'a> {
 impl<'db> SemanticModel<'db> {
     /// Alias target type (after projection; generic parameter references keep `TplRef`, and instantiation is substituted by the caller).
     pub fn alias_target(&self, def: &TypeDef) -> Option<LuaType> {
+        if crate::crash_context::stack_exhausted() {
+            return None;
+        }
         {
             let cache = self.cache.borrow();
             if let Some(entry) = cache.alias_targets.get(&def.id) {
