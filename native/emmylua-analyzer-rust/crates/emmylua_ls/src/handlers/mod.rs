@@ -40,6 +40,7 @@ mod test;
 #[cfg(test)]
 mod test_lib;
 
+pub use command::{ProcessMemory, set_process_memory_reader};
 pub use initialized::{ClientConfig, init_analysis, initialized_handler};
 use lsp_types::{ClientCapabilities, ServerCapabilities};
 pub use notification_handler::on_notification_handler;

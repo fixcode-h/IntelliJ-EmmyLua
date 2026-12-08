@@ -52,14 +52,20 @@ use smol_str::SmolStr;
 /// Results are cached in the plain `SemanticDatabase` file cache and invalidated
 /// by file/config/workspace writes. It reads the same input fields so callers
 /// are correctly invalidated when the underlying text/config/roots change.
-pub(crate) fn build_file_facts(db: &SemanticDatabase, file_id: FileId, text: &str) -> FileFacts {
+pub(crate) fn build_file_facts(
+    db: &SemanticDatabase,
+    file_id: FileId,
+    text: &Arc<str>,
+) -> FileFacts {
     let workspace_id = file_workspace_id(db, file_id).unwrap_or(WorkspaceId::Main);
     let tree = db
         .vfs()
         .get_syntax_tree(&file_id)
         .expect("syntax tree must be built before read");
     let chunk = tree.get_chunk_node();
-    FactsBuilder::new(file_id, workspace_id).build(&chunk, text)
+    let mut facts = FactsBuilder::new(file_id, workspace_id).build(&chunk, text);
+    facts.set_uses_source(Arc::clone(text), workspace_id, db.vfs().parse_emmyrc());
+    facts
 }
 
 /// Rebuild all write-time caches from the current inputs.

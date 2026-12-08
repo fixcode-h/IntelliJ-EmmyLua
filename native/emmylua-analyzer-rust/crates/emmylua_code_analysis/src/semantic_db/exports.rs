@@ -138,7 +138,9 @@ pub struct MemberExport {
     pub owner_id: OwnerId,
     pub key: LuaMemberKey,
     /// 运行时成员的完整路径键, 与静态 owner 关联分别保存.
-    pub path_key: Option<MemberPathKey>,
+    /// Boxed (IntelliJ-EmmyLua): only a few members in a hundred have one, and
+    /// inline it was more than a quarter of every export.
+    pub path_key: Option<Box<MemberPathKey>>,
     pub is_direct: bool,
     // used for incremental updates.
     pub index_key_syntax: Option<LuaSyntaxId>,
@@ -158,7 +160,7 @@ pub struct MemberExport {
 impl MemberExport {
     pub fn export_key(&self) -> ExportKey {
         match &self.path_key {
-            Some(key) => ExportKey::RuntimeMember(key.clone()),
+            Some(key) => ExportKey::RuntimeMember(key.as_ref().clone()),
             None => ExportKey::Member(self.owner_id.clone(), self.key.clone()),
         }
     }
@@ -245,11 +247,11 @@ pub(super) fn build_file_exports(
                 .member_receiver(member)
                 .filter(|receiver| receiver.is_exact() && !member.key.is_none())
                 .map(|receiver| {
-                    MemberPathKey::new(
+                    Box::new(MemberPathKey::new(
                         canonical_member_owner_id(facts, file_id, &receiver.root, &aliases),
                         &receiver.keys,
                         member.key.clone(),
-                    )
+                    ))
                 }),
             is_direct: facts.is_direct_member(member),
             index_key_syntax: member.index_key_syntax,

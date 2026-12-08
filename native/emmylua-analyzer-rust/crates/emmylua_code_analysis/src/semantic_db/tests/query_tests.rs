@@ -1434,7 +1434,7 @@ fn test_flow_tree_builds_cfg() {
     let tree = db.analysis().flow_tree(fid).expect("flow tree");
     // The print name in call statement print(x) should bind to a flow node.
     let print_use = facts
-        .name_uses
+        .name_uses()
         .iter()
         .find(|u| u.name == "print")
         .expect("print use");
@@ -1638,7 +1638,7 @@ fn test_name_uses_and_decl_references() {
 
     let facts = db.analysis().file_facts(fid).expect("facts");
     let a = decl_local(&facts, "a");
-    let a_uses = facts.name_uses.iter().filter(|u| u.name == "a").count();
+    let a_uses = facts.name_uses().iter().filter(|u| u.name == "a").count();
     assert_eq!(a_uses, 3);
 
     let refs = db.analysis().decl_references(fid, a);
@@ -1655,7 +1655,7 @@ fn test_resolve_name_from_use() {
 
     // Find the use of `x` in `y = x + 1` and resolve it back to x's declaration.
     let x_use = facts
-        .name_uses
+        .name_uses()
         .iter()
         .find(|u| u.name == "x")
         .expect("x use");
@@ -1736,7 +1736,7 @@ print(x)",
 
     // The x in `print(x)` should resolve to the second `local x = 456`.
     let x_use = facts
-        .name_uses
+        .name_uses()
         .iter()
         .find(|u| u.name == "x" && u.syntax.get_range().start() > x_decls[1].name_range.start())
         .expect("x use after second decl");
@@ -2482,7 +2482,7 @@ fn access<'a>(facts: &'a FileFacts, source: &str, expression: &str) -> &'a Membe
         TextSize::from((start + expression.len()) as u32),
     );
     facts
-        .member_uses
+        .member_uses()
         .iter()
         .find(|usage| usage.syntax.get_range() == range)
         .unwrap()
@@ -2527,7 +2527,7 @@ D = u.a.x
     let model = ws.analysis.semantic_model(file);
     let facts = model.file_facts().unwrap();
     let usages: Vec<_> = facts
-        .member_uses
+        .member_uses()
         .iter()
         .filter(|usage| usage.key == LuaMemberKey::from("x") && usage.receiver.is_some())
         .collect();
@@ -2763,7 +2763,7 @@ local result = t.value
         let facts = model.file_facts().unwrap();
         let member = resolved_id(&model, access(facts, source, "t.value")).unwrap();
         let expected: Vec<_> = facts
-            .member_uses
+            .member_uses()
             .iter()
             .filter(|usage| usage.key == LuaMemberKey::from("value"))
             .map(|usage| (file, usage.key_range))
@@ -2804,7 +2804,7 @@ local result = M.value
         MemberSource::TableField { .. }
     ));
     let mut expected: Vec<_> = module_facts
-        .member_uses
+        .member_uses()
         .iter()
         .filter(|usage| usage.key == LuaMemberKey::from("value"))
         .map(|usage| (module, usage.key_range))
