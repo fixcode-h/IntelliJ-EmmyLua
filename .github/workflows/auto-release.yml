@@ -310,6 +310,8 @@ jobs:
 
   release:
     needs: [tests-gate, package]
+    # 上游有被跳过的任务（复用 emmylua_ls 时）也要照常发布，所以不能靠默认的 success()
+    if: ${{ !cancelled() && needs.tests-gate.result == 'success' && needs.package.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -374,6 +376,7 @@ jobs:
   # 没配 Secret JETBRAINS_MARKETPLACE_TOKEN 时跳过（插件第一次要在网站上手动上传并通过审核，之后才能用令牌发布）。
   marketplace:
     needs: [package, release]
+    if: ${{ !cancelled() && needs.package.result == 'success' && needs.release.result == 'success' }}
     runs-on: ubuntu-latest
     env:
       MARKETPLACE_TOKEN: ${{ secrets.JETBRAINS_MARKETPLACE_TOKEN }}
