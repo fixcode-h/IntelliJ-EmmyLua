@@ -51,6 +51,8 @@ pub(crate) struct FileCache {
     pub(crate) workspace_id: Option<WorkspaceId>,
     /// See `SemanticDatabase::compact_file_caches`.
     compacted: bool,
+    /// Built since the last `compact_file_caches`.
+    fresh: bool,
     /// The file's own code has been analysed since its facts were built (see
     /// `release_file_caches`).
     analysed: std::sync::atomic::AtomicBool,
@@ -181,6 +183,16 @@ impl SemanticDatabase {
     }
 
     pub(crate) fn release_file_caches(&mut self, keep: &[FileId]) -> usize {
+        self.release_caches(keep, false)
+    }
+
+    /// Like `release_file_caches`, and also drops the use sites of workspace
+    /// files that have not been analysed yet.
+    pub(crate) fn release_all_file_caches(&mut self, keep: &[FileId]) -> usize {
+        self.release_caches(keep, true)
+    }
+
+    fn release_caches(&mut self, keep: &[FileId], all: bool) -> usize {
         let keep: HashSet<FileId> = keep.iter().copied().collect();
         for (file_id, cache) in self.files.iter_mut() {
             if !keep.contains(file_id) {
@@ -188,8 +200,13 @@ impl SemanticDatabase {
                 // The use sites of a workspace file are still needed for its
                 // first diagnosis, and building them twice would slow a
                 // workspace diagnosis down; library files are not diagnosed.
-                if *cache.analysed.get_mut() || cache.workspace_id != Some(WorkspaceId::Main) {
-                    cache.facts.release_uses();
+                if all || *cache.analysed.get_mut() || cache.workspace_id != Some(WorkspaceId::Main)
+                {
+                    // The facts were laid out around the use sites: copy
+                    // them again so that the hole does not stay.
+                    if cache.facts.release_uses() {
+                        cache.compacted = false;
+                    }
                 }
             }
         }
@@ -209,16 +226,18 @@ impl SemanticDatabase {
             .values_mut()
             .filter(|cache| !cache.compacted)
             .collect();
+        let fresh = scattered.iter().filter(|cache| cache.fresh).count();
         scattered.par_iter_mut().for_each(|cache| {
             cache.facts = cache.facts.clone();
             if let Some(exports) = Arc::get_mut(&mut cache.exports) {
                 *exports = exports.clone();
             }
             cache.compacted = true;
+            cache.fresh = false;
         });
         // After a bulk load the member index is scattered the same way; a
         // few edited files are not worth copying it for.
-        if scattered.len() * 2 >= self.files.len().max(2) {
+        if fresh * 2 >= self.files.len().max(2) {
             for members in self.workspace_index.members.values_mut() {
                 *members = members.clone();
             }

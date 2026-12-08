@@ -206,6 +206,17 @@ impl EmmyLuaAnalysis {
         released
     }
 
+    /// IntelliJ-EmmyLua: `release_file_caches`, plus the use sites of workspace
+    /// files that were never analysed (that one keeps them for the workspace
+    /// diagnosis that follows a load). Call when that diagnosis is over.
+    pub fn release_all_file_caches(&mut self, keep: &[FileId]) -> usize {
+        let released = self.db.release_all_file_caches(keep);
+        if let Some(hook) = MEMORY_RELEASED_HOOK.get() {
+            hook();
+        }
+        released
+    }
+
     /// IntelliJ-EmmyLua: what the database keeps in memory, by structure,
     /// workspace and file.
     pub fn memory_report(&self) -> MemoryReport {
@@ -328,4 +339,11 @@ static MEMORY_RELEASED_HOOK: std::sync::OnceLock<fn()> = std::sync::OnceLock::ne
 /// stay resident).
 pub fn set_memory_released_hook(hook: fn()) {
     let _ = MEMORY_RELEASED_HOOK.set(hook);
+}
+
+/// Runs the hook of `set_memory_released_hook`, if there is one.
+pub fn return_freed_memory() {
+    if let Some(hook) = MEMORY_RELEASED_HOOK.get() {
+        hook();
+    }
 }

@@ -33,7 +33,10 @@ pub async fn memory_usage(context: &ServerContextSnapshot) -> RequestOutcome<Val
         .analysis()
         .query_blocking(|analysis| {
             let report = analysis.memory_report();
-            // Read after the report: measuring allocates and frees copies.
+            // Measuring allocates and frees copies; hand that memory back
+            // before reading the process size, or the window would mostly
+            // show its own footprint.
+            emmylua_code_analysis::return_freed_memory();
             let process = PROCESS_MEMORY.get().map(|reader| reader());
             let mut value = serde_json::to_value(report).ok()?;
             value
