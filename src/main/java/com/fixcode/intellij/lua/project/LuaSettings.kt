@@ -27,6 +27,13 @@ class LuaSettings : PersistentStateComponent<LuaSettings> {
     var alignTableFields: Boolean = true
 
     /**
+     * 打开项目、改了配置后让 emmylua_ls 把工作区里每个文件都诊断一遍，结果进「问题」窗口。
+     * 默认关：只诊断编辑器里打开的文件（用户 2026-12-08 提的；大项目整遍诊断要几十秒、占一半 CPU）。
+     * 通过环境变量 `EMMYLUA_WORKSPACE_DIAGNOSTICS` 交给 emmylua_ls，改了要重启服务器。
+     */
+    var diagnoseWorkspace: Boolean = false
+
+    /**
      * Lua 编辑器里显示右边距参考线（IDE 默认第 120 列那条竖线）。默认不显示；打开后仍受 IDE 全局
      * 「显示硬换行和视觉参考线」控制。见 editor/LuaRightMargin。
      */

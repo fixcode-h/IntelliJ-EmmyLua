@@ -1,5 +1,6 @@
 package com.fixcode.intellij.lua.lsp
 
+import com.fixcode.intellij.lua.project.LuaSettings
 import com.intellij.execution.configurations.GeneralCommandLine
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.diagnostic.logger
@@ -29,6 +30,8 @@ class EmmyLuaServerConnection(private val project: Project) : OSProcessStreamCon
         writeConfigFile()?.let { cmd.withEnvironment(CONFIG_ENV, it.toString()) }
         // 建索引时的临时内存释放后马上还给系统（mimalloc 默认攒着），大工作区常驻内存少约 0.5GB，耗时几乎不变。
         if (System.getenv(PURGE_ENV) == null) cmd.withEnvironment(PURGE_ENV, "0")
+        // 默认只诊断打开的文件；设置里勾了「诊断整个工作区」才整遍诊断
+        cmd.withEnvironment(WORKSPACE_DIAGNOSTICS_ENV, if (LuaSettings.instance.diagnoseWorkspace) "1" else "0")
         commandLine = cmd
         LOG.info("emmylua_ls 启动：${located.path}（${project.name}）")
         super.start()
@@ -57,6 +60,7 @@ class EmmyLuaServerConnection(private val project: Project) : OSProcessStreamCon
     companion object {
         const val CONFIG_ENV = "EMMYLUALS_CONFIG"
         private const val PURGE_ENV = "MIMALLOC_PURGE_DELAY"
+        private const val WORKSPACE_DIAGNOSTICS_ENV = "EMMYLUA_WORKSPACE_DIAGNOSTICS"
         private val LOG = logger<EmmyLuaServerConnection>()
     }
 }

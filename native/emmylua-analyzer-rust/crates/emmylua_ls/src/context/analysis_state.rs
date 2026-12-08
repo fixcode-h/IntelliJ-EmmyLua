@@ -19,6 +19,10 @@ pub struct AnalysisState {
     /// editor request (highlighting, hover, completion) waits behind them.
     background_permits: Arc<Semaphore>,
     gate: Arc<tokio::sync::RwLock<()>>,
+    /// IntelliJ-EmmyLua: documents open in the editor. Their syntax trees, flow
+    /// trees and use sites are kept when caches are released: switching back to
+    /// a tab re-requests highlighting, and rebuilding them made it flash.
+    open_files: std::sync::Mutex<std::collections::HashSet<lsp_types::Uri>>,
 }
 
 impl AnalysisState {
@@ -34,7 +38,45 @@ impl AnalysisState {
             gate: Arc::new(tokio::sync::RwLock::new(())),
             blocking_permits: Arc::new(Semaphore::new(Self::analysis_parallelism())),
             background_permits: Arc::new(Semaphore::new(Self::background_parallelism())),
+            open_files: Default::default(),
         }
+    }
+
+    pub fn set_file_open(&self, uri: &lsp_types::Uri, open: bool) {
+        let mut open_files = self
+            .open_files
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if open {
+            open_files.insert(uri.clone());
+        } else {
+            open_files.remove(uri);
+        }
+    }
+
+    /// The open documents that `analysis` knows, for the `keep` argument of
+    /// `release_file_caches` / `release_all_file_caches`.
+    pub fn open_file_ids(&self, analysis: &EmmyLuaAnalysis) -> Vec<emmylua_code_analysis::FileId> {
+        self.open_files
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .filter_map(|uri| analysis.get_file_id(uri))
+            .collect()
+    }
+
+    /// Releases what can be rebuilt from the text for every file that is not
+    /// open in the editor (`all`: `release_all_file_caches`).
+    pub async fn release_file_caches(&self, all: bool) -> usize {
+        self.update(|analysis| {
+            let keep = self.open_file_ids(analysis);
+            if all {
+                analysis.release_all_file_caches(&keep)
+            } else {
+                analysis.release_file_caches(&keep)
+            }
+        })
+        .await
     }
 
     /// IntelliJ-EmmyLua: rebuild the reference tables that edits deferred.

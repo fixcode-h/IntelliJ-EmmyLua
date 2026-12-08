@@ -14,7 +14,7 @@ mod workspace_state;
 pub use analysis_state::AnalysisState;
 pub use client::ClientProxy;
 pub use client_id::{ClientId, get_client_id};
-pub use diagnostic_service::DiagnosticService;
+pub use diagnostic_service::{DiagnosticService, workspace_diagnostics_enabled};
 pub use lsp_features::LspFeatures;
 use lsp_server::{Connection, ErrorCode, RequestId, Response};
 use lsp_types::ClientCapabilities;
