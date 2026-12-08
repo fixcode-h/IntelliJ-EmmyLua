@@ -169,11 +169,9 @@ unsafe extern "C" {
     );
 }
 
-/// IntelliJ-EmmyLua: syntax and flow trees are built on the worker threads and
-/// released from another one; each worker's heap gives its pages back only when
-/// it is asked to.
+/// IntelliJ-EmmyLua: a thread's heap gives its free pages back only when it
+/// is asked to; the analysis runs this on every thread that holds its data.
 fn return_freed_memory() {
-    rayon::broadcast(|_| unsafe { mi_collect(true) });
     unsafe { mi_collect(true) };
 }
 

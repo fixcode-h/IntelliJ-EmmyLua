@@ -411,7 +411,7 @@ async fn run_workspace_batch(
 
     if progress {
         let released = analysis
-            .update(|analysis| analysis.release_file_caches(&[]))
+            .update(|analysis| analysis.release_all_file_caches(&[]))
             .await;
         log::info!("released syntax and flow trees of {released} files after diagnosing");
         status_bar.finish_progress_task(

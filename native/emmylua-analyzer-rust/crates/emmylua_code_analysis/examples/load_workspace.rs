@@ -25,6 +25,7 @@ fn rss_mb() -> String {
 
 fn main() {
     let _ = env_logger_like();
+    emmylua_code_analysis::set_memory_released_hook(collect_this_thread);
     let root = PathBuf::from(std::env::args().nth(1).expect("工作区目录"));
     let emmyrc = Arc::new(Emmyrc::default());
     let mut analysis = EmmyLuaAnalysis::new();
@@ -55,6 +56,37 @@ fn main() {
         t.elapsed(),
         rss_mb()
     );
+    // What is left once a workspace diagnosis has gone over every file.
+    analysis.release_all_file_caches(&[]);
+    collect_freed_memory();
+    println!("release use sites as well: rss {}", rss_mb());
+    if std::env::var_os("DIAGNOSE").is_some() {
+        use rayon::prelude::*;
+        let t = Instant::now();
+        let ids = analysis.db.main_workspace_file_ids();
+        for chunk in ids.chunks(200) {
+            let problems: usize = chunk
+                .par_iter()
+                .map(|id| {
+                    analysis
+                        .diagnose_file(*id, tokio_util::sync::CancellationToken::new())
+                        .map_or(0, |d| d.len())
+                })
+                .sum();
+            std::hint::black_box(problems);
+            analysis.release_file_caches(&[]);
+        }
+        collect_freed_memory();
+        println!(
+            "diagnose {} files: {:.2?}  rss {}",
+            ids.len(),
+            t.elapsed(),
+            rss_mb()
+        );
+        analysis.release_all_file_caches(&[]);
+        collect_freed_memory();
+        println!("release everything: rss {}", rss_mb());
+    }
 }
 
 fn env_logger_like() -> Option<()> {
@@ -82,6 +114,9 @@ unsafe extern "C" {
 
 /// 让各线程的 mimalloc 堆把已经释放的页还给系统，RSS 才反映真实占用。
 fn collect_freed_memory() {
-    rayon::broadcast(|_| unsafe { mi_collect(true) });
+    emmylua_code_analysis::return_freed_memory();
+}
+
+fn collect_this_thread() {
     unsafe { mi_collect(true) };
 }

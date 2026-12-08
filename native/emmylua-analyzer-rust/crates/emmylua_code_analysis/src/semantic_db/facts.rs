@@ -403,6 +403,17 @@ impl FileFacts {
     }
 
     /// Drops the uses if they can be built again. Returns whether it did.
+    /// IntelliJ-EmmyLua: a copy in fresh allocations that takes over the use
+    /// sites instead of copying them. The use sites are released after the
+    /// file's first analysis; left where they were built, between the
+    /// short-lived tables of indexing, they leave no hole in the copy.
+    pub(crate) fn compacted(&mut self) -> FileFacts {
+        let uses = std::mem::take(&mut self.uses);
+        let mut copy = self.clone();
+        copy.uses = uses;
+        copy
+    }
+
     pub(crate) fn release_uses(&mut self) -> bool {
         self.uses_source.is_some() && self.uses.take().is_some()
     }

@@ -166,6 +166,7 @@ pub(crate) fn rebuild_file_after_write(
             deprecated: Arc::new(Default::default()),
             workspace_id,
             compacted: false,
+            fresh: true,
             analysed: Default::default(),
         },
     );
@@ -328,6 +329,7 @@ pub(crate) fn rebuild_all_caches(db: &mut SemanticDatabase) {
                         deprecated: Arc::new(Default::default()),
                         workspace_id,
                         compacted: false,
+                        fresh: true,
                         analysed: Default::default(),
                     },
                 ))
