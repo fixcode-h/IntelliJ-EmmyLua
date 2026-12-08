@@ -16,6 +16,12 @@
   -->
 
 <list>
+    <!-- 不写的话回退到控制台的亮青色，新版平台给它加了终端用的背景色 -->
+    <option name="LUA_PRIMITIVE_TYPE">
+        <value>
+            <option name="FOREGROUND" value="00E5E5"/>
+        </value>
+    </option>
     <option name="LUA_UP_VALUE">
         <value>
             <option name="FONT_TYPE" value="3"/>
