@@ -3,7 +3,6 @@ package com.fixcode.intellij.lua.lsp.memory
 import com.fixcode.intellij.lua.lsp.EmmyLuaServer
 import com.fixcode.intellij.lua.lsp.memory.LuaMemoryReport.Companion.formatBytes
 import com.fixcode.intellij.lua.lsp.memory.LuaMemoryReport.Companion.percent
-import com.google.gson.JsonElement
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.diagnostic.logger
@@ -103,7 +102,8 @@ internal class LuaMemoryDialog(private val project: Project) : DialogWrapper(pro
         val response = item.server.workspaceService
             .executeCommand(ExecuteCommandParams(LuaMemoryReport.COMMAND, emptyList()))
             .get(REPORT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        return LuaMemoryReport.parse(response as? JsonElement)
+        return LuaMemoryReport.parseResult(response)
+            ?: error("emmylua_ls 的回包认不出：${response?.javaClass?.name}")
     }
 
     private fun display(loaded: LuaMemoryReport) {

@@ -36,6 +36,19 @@ class LuaMemoryReportTest {
         assertEquals(3697755L, report.topFiles[0].bytes)
     }
 
+    /** LSP4J 把 executeCommand 的结果（声明成 Object）读成 Map，数字是 Double。 */
+    @Test
+    fun parsesTheMapLsp4jHandsBack() {
+        val asLsp4jReadsIt = com.google.gson.Gson().fromJson(json, Any::class.java)
+        assertTrue(asLsp4jReadsIt is Map<*, *>)
+        val report = LuaMemoryReport.parseResult(asLsp4jReadsIt)!!
+        assertEquals(413184000L, report.resident)
+        assertEquals(1073963008L, report.committed)
+        assertEquals(1324, report.files)
+        assertEquals(3697755L, report.topFiles[0].bytes)
+        assertNull(LuaMemoryReport.parseResult(null))
+    }
+
     @Test
     fun rowsAreSortedAndEndWithUnaccounted() {
         val report = report()

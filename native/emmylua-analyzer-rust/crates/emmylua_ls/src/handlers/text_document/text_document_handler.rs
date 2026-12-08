@@ -43,6 +43,7 @@ pub async fn process_did_open_text_document(
         let mut workspace = context.workspace_manager().lock().await;
         workspace.sync_open_file(uri.clone(), text.clone());
     }
+    context.analysis().set_file_open(&uri, true);
 
     if !should_process {
         return None;
@@ -194,6 +195,7 @@ pub async fn process_did_close_document(
     let mut workspace = context.workspace_manager().lock().await;
     workspace.close_open_file(&params.text_document.uri);
     drop(workspace);
+    context.analysis().set_file_open(uri, false);
     let lsp_features = context.lsp_features();
 
     // If the closed file no longer exists, remove it.
