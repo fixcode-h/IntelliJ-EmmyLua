@@ -273,6 +273,9 @@ impl DiagnosticService {
     }
 }
 
+/// Files slower than this are logged by name during workspace diagnostics.
+const SLOW_FILE: Duration = Duration::from_secs(2);
+
 async fn run_workspace_batch(
     analysis: Arc<AnalysisState>,
     client: Arc<ClientProxy>,
@@ -283,6 +286,15 @@ async fn run_workspace_batch(
     progress: bool,
 ) -> (Vec<(Uri, Vec<Diagnostic>)>, bool) {
     let valid_file_count = file_ids.len();
+    let started = std::time::Instant::now();
+    if progress {
+        emmylua_code_analysis::crash_context::reset_stack_report();
+        log::info!(
+            "diagnose workspace: {} files, {} workers",
+            valid_file_count,
+            AnalysisState::background_parallelism()
+        );
+    }
     if progress {
         status_bar
             .create_progress_task(ProgressTask::DiagnoseWorkspace)
@@ -317,6 +329,7 @@ async fn run_workspace_batch(
                     break;
                 }
                 let file_token = token.clone();
+                let file_started = std::time::Instant::now();
                 let result = analysis
                     .run_background_blocking(move |analysis| {
                         let diagnostics = analysis.diagnose_file(file_id, file_token)?;
@@ -324,6 +337,15 @@ async fn run_workspace_batch(
                         Some((uri, diagnostics))
                     })
                     .await;
+                // IntelliJ-EmmyLua: name the files that make workspace diagnostics slow.
+                let elapsed = file_started.elapsed();
+                if elapsed >= SLOW_FILE {
+                    let name = result
+                        .as_ref()
+                        .map(|(uri, _)| uri.as_str().to_string())
+                        .unwrap_or_else(|| format!("file #{}", file_id.id));
+                    log::warn!("diagnose workspace: {name} took {elapsed:.2?}");
+                }
                 let Some((uri, diagnostics)) = result else {
                     let _ = tx.send(None).await;
                     continue;
@@ -380,6 +402,24 @@ async fn run_workspace_batch(
         status_bar.finish_progress_task(
             ProgressTask::DiagnoseWorkspace,
             Some("Diagnosis complete".to_string()),
+        );
+        let problems: usize = result
+            .iter()
+            .map(|(_, diagnostics)| diagnostics.len())
+            .sum();
+        let files_with_problems = result.iter().filter(|(_, d)| !d.is_empty()).count();
+        log::info!(
+            "diagnose workspace {}: {}/{} files in {:.2?}, {} problems in {} files",
+            if count == valid_file_count {
+                "finished"
+            } else {
+                "cancelled"
+            },
+            count,
+            valid_file_count,
+            started.elapsed(),
+            problems,
+            files_with_problems
         );
     }
 

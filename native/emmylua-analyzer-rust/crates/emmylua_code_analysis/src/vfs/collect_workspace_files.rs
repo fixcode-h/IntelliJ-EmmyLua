@@ -118,7 +118,10 @@ pub fn collect_workspace_files(
         matcher.entries
     );
 
+    let started = std::time::Instant::now();
     for entry in &matcher.entries {
+        let before = files.len();
+        let entry_started = std::time::Instant::now();
         extend_loaded_files(
             &mut files,
             &mut loaded_paths,
@@ -131,9 +134,30 @@ pub fn collect_workspace_files(
             )
             .ok(),
         );
+        // IntelliJ-EmmyLua: per-root counts make "why is loading slow" answerable from the log.
+        let added = &files[before..];
+        let bytes: usize = added.iter().map(|file| file.content.len()).sum();
+        let largest = added.iter().max_by_key(|file| file.content.len());
+        log::info!(
+            "loaded {} files ({:.1} MB) from {:?}{} in {:.2?}{}",
+            added.len(),
+            bytes as f64 / 1_048_576.0,
+            entry.root,
+            if entry.is_library { " (library)" } else { "" },
+            entry_started.elapsed(),
+            largest
+                .map(|file| format!(", largest {} ({} KB)", file.path, file.content.len() / 1024))
+                .unwrap_or_default()
+        );
     }
 
-    log::info!("load files from workspace count: {:?}", files.len());
+    let total_bytes: usize = files.iter().map(|file| file.content.len()).sum();
+    log::info!(
+        "load files from workspace count: {:?} ({:.1} MB) in {:.2?}",
+        files.len(),
+        total_bytes as f64 / 1_048_576.0,
+        started.elapsed()
+    );
 
     for file in &files {
         log::debug!("loaded file: {:?}", file.path);

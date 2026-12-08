@@ -61,6 +61,8 @@
              选中一段、关掉开关、没有 luafmt 时交回 LSP4IJ 的格式化 -->
         <formattingService id="EmmyLuaFormatting" order="first" implementation="com.fixcode.intellij.lua.format.LuaFormattingService"/>
         <notificationGroup id="EmmyLua Formatting" displayType="BALLOON"/>
+        <!-- emmylua_ls 崩溃、诊断工作区完成（lsp/EmmyLuaServerEvents） -->
+        <notificationGroup id="EmmyLua Language Server" displayType="BALLOON"/>
         <projectConfigurable groupId="language" id="preferences.Lua" displayName="EmmyLua"
                              instance="com.fixcode.intellij.lua.project.LuaSettingsConfigurable"/>
 

@@ -71,6 +71,9 @@ fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
     // overflow cannot be caught and kills the server (highlighting disappears
     // until the IDE restarts it). Give runtime, blocking and rayon threads
     // 64 MB instead of the 2 MB default; it is only reserved, not committed.
+    // Analysis gives up (unknown type) once a thread has used 48 MB, well
+    // before the 64 MB stack runs out (crash_context::stack_exhausted).
+    emmylua_code_analysis::crash_context::set_stack_budget(STACK_SIZE / 4 * 3);
     let _ = rayon::ThreadPoolBuilder::new()
         .stack_size(STACK_SIZE)
         .thread_name(|index| format!("emmylua-worker-{index}"))

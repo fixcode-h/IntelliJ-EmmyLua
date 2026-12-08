@@ -32,6 +32,9 @@ fn check_scope(
     scope_idx: u32,
     parent_locals: &mut HashMap<String, SemanticId>,
 ) {
+    if crate::crash_context::stack_exhausted() {
+        return;
+    }
     let Some(scope) = facts.scopes.get(scope_idx as usize) else {
         return;
     };
