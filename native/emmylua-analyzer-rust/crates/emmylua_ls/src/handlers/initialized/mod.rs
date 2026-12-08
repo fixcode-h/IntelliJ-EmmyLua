@@ -88,6 +88,14 @@ pub async fn initialized_handler(
     )
     .await;
 
+    // IntelliJ-EmmyLua: an editor restored with the project asks for its
+    // highlighting while the workspace is still loading. On a large workspace
+    // that request outlasts the client's wait and is dropped, and nothing asks
+    // again until the text changes: calls stayed uncoloured in that file.
+    context
+        .client()
+        .refresh_editor_views(context.lsp_features());
+
     register_files_watch(context.clone()).await;
     Some(())
 }
@@ -136,7 +144,8 @@ pub async fn init_analysis(
     }
 
     // Only write critical section: update config / workspace roots / file set, then broadcast the new snapshot.
-    let removed_uris = analysis
+    let analysis_state = analysis;
+    let removed_uris = analysis_state
         .update(|analysis| {
             analysis.update_config(emmyrc.clone());
             for workspace in &workspace_folders {
@@ -149,8 +158,16 @@ pub async fn init_analysis(
                 }
             }
             let updated = analysis.reload_workspace_files(files, open_files);
-            // IntelliJ-EmmyLua: the indexes are built; syntax trees come back on first use.
-            let released = analysis.release_file_caches(&[]);
+            // IntelliJ-EmmyLua: the indexes are built; syntax trees come back on
+            // first use. The files open in the editor keep theirs.
+            let keep = analysis_state.open_file_ids(analysis);
+            // Without the workspace diagnosis that follows, no file needs its
+            // use sites kept for it.
+            let released = if crate::context::workspace_diagnostics_enabled() {
+                analysis.release_file_caches(&keep)
+            } else {
+                analysis.release_all_file_caches(&keep)
+            };
             log::info!("released syntax trees of {released} files after indexing");
             updated
         })

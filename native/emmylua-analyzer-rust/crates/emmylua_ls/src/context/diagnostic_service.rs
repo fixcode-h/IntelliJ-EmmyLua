@@ -109,6 +109,10 @@ impl DiagnosticService {
     }
 
     pub async fn add_workspace_diagnostic_task(&self, interval: u64, silent: bool) {
+        if !workspace_diagnostics_enabled() {
+            log::info!("workspace diagnostics are off: only open files are diagnosed");
+            return;
+        }
         let mut token = self.workspace_diagnostic_token.lock().await;
         if let Some(token) = token.as_ref() {
             token.cancel();
@@ -273,6 +277,17 @@ impl DiagnosticService {
     }
 }
 
+/// IntelliJ-EmmyLua: `EMMYLUA_WORKSPACE_DIAGNOSTICS=0` (set by the IntelliJ
+/// plugin unless the user asks for it) skips the pass that diagnoses every
+/// workspace file after loading and after a configuration reload; open files
+/// are still diagnosed as they are opened and edited.
+pub fn workspace_diagnostics_enabled() -> bool {
+    static ENABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        std::env::var("EMMYLUA_WORKSPACE_DIAGNOSTICS").map_or(true, |value| value.trim() != "0")
+    });
+    *ENABLED
+}
+
 /// Syntax and flow trees are released after this many files of a workspace diagnosis.
 const RELEASE_EVERY: usize = 2000;
 
@@ -382,9 +397,7 @@ async fn run_workspace_batch(
                 // tree behind; drop them now and then so a workspace diagnosis does not
                 // end up holding them for the whole workspace.
                 if count % RELEASE_EVERY == 0 && count != valid_file_count {
-                    analysis
-                        .update(|analysis| analysis.release_file_caches(&[]))
-                        .await;
+                    analysis.release_file_caches(false).await;
                 }
                 let percentage_done = ((count as f32 / valid_file_count as f32) * 100.0) as u32;
                 if last_percentage != percentage_done {
@@ -410,9 +423,7 @@ async fn run_workspace_batch(
     }
 
     if progress {
-        let released = analysis
-            .update(|analysis| analysis.release_all_file_caches(&[]))
-            .await;
+        let released = analysis.release_file_caches(true).await;
         log::info!("released syntax and flow trees of {released} files after diagnosing");
         status_bar.finish_progress_task(
             ProgressTask::DiagnoseWorkspace,

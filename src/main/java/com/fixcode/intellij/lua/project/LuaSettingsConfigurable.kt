@@ -43,6 +43,7 @@ class LuaSettingsConfigurable(private val project: Project) :
     private var declCheck: JCheckBox? = null
     private var blueprintsCheck: JCheckBox? = null
     private var unrealLuaDecl = proj.unrealLuaDecl
+    private var diagnoseWorkspace = app.diagnoseWorkspace
     private var unrealLuaDeclBlueprints = proj.unrealLuaDeclBlueprints
 
     override fun createPanel(): DialogPanel = panel {
@@ -75,6 +76,11 @@ class LuaSettingsConfigurable(private val project: Project) :
                     "代码格式化（Ctrl+Alt+L）的空格、对齐、换行规则在这个文件里配，新建时写一份接近旧版默认的配置。" +
                         "缩进宽度和 Tab 在「代码样式 → 常规」或 .editorconfig 里设"
                 )
+            }
+            row {
+                checkBox("诊断整个工作区（打开项目时把所有 Lua 文件检查一遍，结果在「问题」窗口）")
+                    .bindSelected(::diagnoseWorkspace)
+                    .comment("不勾只检查编辑器里打开的文件。大项目整遍检查要几十秒，期间占一半 CPU；改了会重启 emmylua_ls")
             }
             row {
                 checkBox("格式化整个文件时主动对齐表字段的 =（旧版效果）")
@@ -154,9 +160,11 @@ class LuaSettingsConfigurable(private val project: Project) :
         if (app.showRightMargin != marginBefore) LuaRightMargin.refreshAll()
         val newLibraries = libraries.lines().map { it.trim() }.filter { it.isNotEmpty() }.toTypedArray()
         val changed = serverPath != app.languageServerPath || level != app.languageLevel ||
+            diagnoseWorkspace != app.diagnoseWorkspace ||
             detectUnreal != proj.detectUnrealProject || !newLibraries.contentEquals(proj.additionalSourcesRoot)
         app.languageServerPath = serverPath.trim()
         app.languageLevel = level
+        app.diagnoseWorkspace = diagnoseWorkspace
         proj.detectUnrealProject = detectUnreal
         proj.additionalSourcesRoot = newLibraries
         if (changed) EmmyLuaServer.restart(project)
@@ -168,12 +176,14 @@ class LuaSettingsConfigurable(private val project: Project) :
 
     override fun isModified(): Boolean =
         super.isModified() || serverPath != app.languageServerPath || level != app.languageLevel ||
+            diagnoseWorkspace != app.diagnoseWorkspace ||
             detectUnreal != proj.detectUnrealProject || libraries != proj.additionalSourcesRoot.joinToString("\n") ||
             unrealLuaDecl != proj.unrealLuaDecl || unrealLuaDeclBlueprints != proj.unrealLuaDeclBlueprints
 
     override fun reset() {
         serverPath = app.languageServerPath
         level = app.languageLevel
+        diagnoseWorkspace = app.diagnoseWorkspace
         detectUnreal = proj.detectUnrealProject
         libraries = proj.additionalSourcesRoot.joinToString("\n")
         unrealLuaDecl = proj.unrealLuaDecl

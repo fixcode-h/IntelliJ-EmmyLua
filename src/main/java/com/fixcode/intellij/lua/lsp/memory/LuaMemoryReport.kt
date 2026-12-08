@@ -106,6 +106,16 @@ data class LuaMemoryReport(
         )
 
         /** 解析服务器回包；不是预期的形状时返回 null。 */
+        /**
+         * executeCommand 的结果在 LSP4J 里声明成 Object，Gson 把它读成 Map / List / Double，
+         * 不是 JsonElement，先转回 JSON 树再解析。
+         */
+        fun parseResult(result: Any?): LuaMemoryReport? = when (result) {
+            null -> null
+            is JsonElement -> parse(result)
+            else -> parse(com.google.gson.Gson().toJsonTree(result))
+        }
+
         fun parse(json: JsonElement?): LuaMemoryReport? {
             val root = (json as? JsonObject) ?: return null
             val sections = root.array("sections").map {
