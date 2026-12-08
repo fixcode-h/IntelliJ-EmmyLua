@@ -22,13 +22,32 @@ source_key() {
 }
 
 want=$(source_key HEAD)
-runs=$(gh run list --workflow emmylua-ls.yml --branch dev --event push --status success --limit 30 \
-  --json databaseId,headSha -q '.[] | "\(.databaseId) \(.headSha)"') || result false
+# 刚合进 dev 就出包时，dev 上那次编译可能还在跑：源码相同就等它跑完（比再编一遍快），没成功再往下找
+wait_limit=2700
+runs=$(gh run list --workflow emmylua-ls.yml --branch dev --event push --limit 30 \
+  --json databaseId,headSha,status,conclusion -q '.[] | select(.status != "completed" or .conclusion == "success") | "\(.databaseId) \(.headSha)"') || result false
 
 while read -r id head; do
   [ -n "${id:-}" ] || continue
   git cat-file -e "$head^{commit}" 2>/dev/null || continue
   [ "$(source_key "$head")" = "$want" ] || continue
+  waited=0
+  while :; do
+    state=$(gh run view "$id" --json status,conclusion -q '.status + ":" + .conclusion') || state="unknown:"
+    case "$state" in
+      completed:*) break ;;
+    esac
+    if [ "$waited" -ge "$wait_limit" ]; then
+      break
+    fi
+    echo "run $id（$head）源码相同、还在跑，等它"
+    sleep 30
+    waited=$((waited + 30))
+  done
+  if [ "$state" != "completed:success" ]; then
+    echo "run $id 没有成功（$state），继续找"
+    continue
+  fi
   echo "emmylua_ls 源码和 run $id（$head）相同，复用它的产物"
   rm -rf "$out"
   mkdir -p "$out"
