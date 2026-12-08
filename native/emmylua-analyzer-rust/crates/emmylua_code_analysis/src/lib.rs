@@ -200,9 +200,7 @@ impl EmmyLuaAnalysis {
     /// over: after the workspace is loaded, after a workspace diagnosis.
     pub fn release_file_caches(&mut self, keep: &[FileId]) -> usize {
         let released = self.db.release_file_caches(keep);
-        if let Some(hook) = MEMORY_RELEASED_HOOK.get() {
-            hook();
-        }
+        return_freed_memory();
         released
     }
 
@@ -211,9 +209,7 @@ impl EmmyLuaAnalysis {
     /// diagnosis that follows a load). Call when that diagnosis is over.
     pub fn release_all_file_caches(&mut self, keep: &[FileId]) -> usize {
         let released = self.db.release_all_file_caches(keep);
-        if let Some(hook) = MEMORY_RELEASED_HOOK.get() {
-            hook();
-        }
+        return_freed_memory();
         released
     }
 
@@ -333,17 +329,19 @@ unsafe impl Sync for EmmyLuaAnalysis {}
 
 static MEMORY_RELEASED_HOOK: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 
-/// IntelliJ-EmmyLua: called after `release_file_caches` has freed a lot of
-/// memory, so the program that owns the allocator can hand it back to the
-/// system (the freed blocks belong to other threads' heaps and would otherwise
-/// stay resident).
-pub fn set_memory_released_hook(hook: fn()) {
-    let _ = MEMORY_RELEASED_HOOK.set(hook);
+/// IntelliJ-EmmyLua: `collect` makes the allocator hand the calling thread's
+/// free pages back to the system. Freed blocks stay with the heap of the
+/// thread that allocated them, so after `release_file_caches` it is run on
+/// every thread that holds analysis data.
+pub fn set_memory_released_hook(collect: fn()) {
+    let _ = MEMORY_RELEASED_HOOK.set(collect);
 }
 
-/// Runs the hook of `set_memory_released_hook`, if there is one.
+/// Runs the hook of `set_memory_released_hook`, if there is one, on the
+/// worker threads and this one.
 pub fn return_freed_memory() {
-    if let Some(hook) = MEMORY_RELEASED_HOOK.get() {
-        hook();
+    if let Some(collect) = MEMORY_RELEASED_HOOK.get().copied() {
+        rayon::broadcast(|_| collect());
+        collect();
     }
 }

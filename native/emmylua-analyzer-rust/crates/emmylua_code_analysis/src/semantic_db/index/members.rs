@@ -216,6 +216,19 @@ pub struct WorkspaceMemberIndex {
 }
 
 impl WorkspaceMemberIndex {
+    /// IntelliJ-EmmyLua: drops the whole-bucket lists built on first query.
+    /// They are allocated in the middle of an analysis, between its
+    /// short-lived tables, and keep those pages from being returned.
+    pub(crate) fn release_lists(&mut self) {
+        for bucket in self
+            .owners
+            .values_mut()
+            .chain(self.owners_by_id.values_mut())
+        {
+            bucket.all.take();
+        }
+    }
+
     pub(crate) fn memory_bytes(&self) -> u64 {
         use crate::semantic_db::memory::map_heap;
         let buckets = |bucket: &OwnerMembers| bucket.memory_bytes();

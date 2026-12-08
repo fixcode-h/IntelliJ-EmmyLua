@@ -51,7 +51,7 @@ pub(crate) struct FileCache {
     pub(crate) workspace_id: Option<WorkspaceId>,
     /// See `SemanticDatabase::compact_file_caches`.
     compacted: bool,
-    /// Built since the last `compact_file_caches`.
+    /// Built, or use sites released, since the last `compact_file_caches`.
     fresh: bool,
     /// The file's own code has been analysed since its facts were built (see
     /// `release_file_caches`).
@@ -202,12 +202,22 @@ impl SemanticDatabase {
                 // workspace diagnosis down; library files are not diagnosed.
                 if all || *cache.analysed.get_mut() || cache.workspace_id != Some(WorkspaceId::Main)
                 {
-                    // The facts were laid out around the use sites: copy
-                    // them again so that the hole does not stay.
+                    // The released use sites leave holes. Copying the facts
+                    // again in the middle of a workspace diagnosis would put
+                    // the copies between its short-lived tables, so that
+                    // waits for the release at its end.
                     if cache.facts.release_uses() {
-                        cache.compacted = false;
+                        cache.fresh = true;
                     }
                 }
+                if all && cache.fresh {
+                    cache.compacted = false;
+                }
+            }
+        }
+        if all {
+            for members in self.workspace_index.members.values_mut() {
+                members.release_lists();
             }
         }
         self.compact_file_caches();
@@ -228,15 +238,16 @@ impl SemanticDatabase {
             .collect();
         let fresh = scattered.iter().filter(|cache| cache.fresh).count();
         scattered.par_iter_mut().for_each(|cache| {
-            cache.facts = cache.facts.clone();
+            cache.facts = cache.facts.compacted();
             if let Some(exports) = Arc::get_mut(&mut cache.exports) {
                 *exports = exports.clone();
             }
             cache.compacted = true;
             cache.fresh = false;
         });
-        // After a bulk load the member index is scattered the same way; a
-        // few edited files are not worth copying it for.
+        // After a bulk load, and after a workspace diagnosis, the member
+        // index is scattered the same way; a few edited files are not worth
+        // copying it for.
         if fresh * 2 >= self.files.len().max(2) {
             for members in self.workspace_index.members.values_mut() {
                 *members = members.clone();
