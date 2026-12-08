@@ -9,17 +9,21 @@ on:
         description: 只编二进制、不跑单测（出包时用）
         type: boolean
         default: false
+  # main 不再单独跑：出包（auto-release.yml）认 dev 上同一份代码的结果，dev→main 的 PR 也不跑
   push:
-    branches: [dev, main]
+    branches: [dev]
     paths:
       - native/emmylua-analyzer-rust/**
       - .github/scripts/build-emmylua-ls.sh
       - .github/workflows/emmylua-ls.yml
   pull_request:
+    branches-ignore: [main]
     paths:
       - native/emmylua-analyzer-rust/**
       - .github/scripts/build-emmylua-ls.sh
       - .github/workflows/emmylua-ls.yml
+  # 出包时找不到 dev 上同一份代码的结果（直接推到 main 的提交），由 wait-for-checks.sh 手动触发
+  workflow_dispatch:
 
 concurrency:
   group: emmylua-ls-${{ github.workflow_ref }}-${{ github.ref }}
