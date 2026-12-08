@@ -91,7 +91,13 @@ impl CheckConfig {
                 .collect(),
             global_disable_set,
             global_disable_glob,
-            level: emmyrc.get_language_level(),
+            // IntelliJ-EmmyLua: `LuaLatest` (no `runtime.version`) parses as 5.5 but
+            // must not turn on 5.5-only checks: on 5.4 code, assigning a `for`
+            // variable is legal and `iter-variable-reassign` was an error on it.
+            level: match emmyrc.runtime.version {
+                crate::EmmyrcLuaVersion::LuaLatest => LuaLanguageLevel::Lua54,
+                _ => emmyrc.get_language_level(),
+            },
             profile: None,
         }
     }

@@ -46,6 +46,15 @@ fn main() {
     analysis.add_main_workspace(root);
     analysis.reload_workspace_files(files, Vec::new());
     println!("index: {:.2?}  rss {}", t.elapsed(), rss_mb());
+    let t = Instant::now();
+    let released = analysis.release_file_caches(&[]);
+    collect_freed_memory();
+    println!(
+        "release caches of {} files: {:.2?}  rss {}",
+        released,
+        t.elapsed(),
+        rss_mb()
+    );
 }
 
 fn env_logger_like() -> Option<()> {
@@ -65,4 +74,14 @@ fn env_logger_like() -> Option<()> {
     log::set_logger(&LOGGER).ok()?;
     log::set_max_level(log::LevelFilter::Info);
     Some(())
+}
+
+unsafe extern "C" {
+    fn mi_collect(force: bool);
+}
+
+/// 让各线程的 mimalloc 堆把已经释放的页还给系统，RSS 才反映真实占用。
+fn collect_freed_memory() {
+    rayon::broadcast(|_| unsafe { mi_collect(true) });
+    unsafe { mi_collect(true) };
 }

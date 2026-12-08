@@ -133,8 +133,13 @@ fn test_check_config_default_enable_rules() {
     assert!(!config.is_code_enabled(&DiagnosticCode::UnknownDocTag));
     assert!(!config.is_code_enabled(&DiagnosticCode::IncompleteSignatureDoc));
     assert!(!config.is_code_enabled(&DiagnosticCode::NonLiteralExpressionsInAssert));
-    // Lua 5.5+ enables IterVariableReassign by default; Lua 5.4 disables it.
-    assert!(config.is_code_enabled(&DiagnosticCode::IterVariableReassign));
+    // Lua 5.5 enables IterVariableReassign by default; Lua 5.4 and an
+    // unspecified version do not.
+    assert!(!config.is_code_enabled(&DiagnosticCode::IterVariableReassign));
+    let mut emmyrc55 = Emmyrc::default();
+    emmyrc55.runtime.version = EmmyrcLuaVersion::Lua55;
+    let config55 = CheckConfig::new(&emmyrc55);
+    assert!(config55.is_code_enabled(&DiagnosticCode::IterVariableReassign));
     let mut emmyrc54 = Emmyrc::default();
     emmyrc54.runtime.version = EmmyrcLuaVersion::Lua54;
     let config54 = CheckConfig::new(&emmyrc54);
@@ -149,4 +154,37 @@ fn test_check_config_default_enable_rules() {
     let config = CheckConfig::new(&emmyrc);
     assert!(!config.is_code_enabled(&DiagnosticCode::SyntaxError));
     assert!(config.is_code_enabled(&DiagnosticCode::UnknownDocTag));
+}
+
+/// IntelliJ-EmmyLua: syntax trees and flow trees are dropped when idle and
+/// rebuilt on first use; the answers must not change.
+#[test]
+fn test_released_file_caches_are_rebuilt_on_demand() {
+    let emmyrc = Arc::new(Emmyrc::default());
+    let mut db = SemanticDatabase::new();
+    db.update_config(emmyrc.clone());
+    let uri = Uri::from_str("file:///C:/ws/test.lua").expect("uri");
+    let source = r#"
+        local a = 1
+        if a == 2 then print(a) end
+        local t = {}
+        t.x = undefined_name
+        print(t.y)
+    "#;
+    let fid = db.set_file_content(&uri, Some(source.to_string()));
+    db.update_main_root(std::path::PathBuf::from("C:/ws"));
+    let config = Arc::new(CheckConfig::new(&emmyrc));
+    let codes = |db: &SemanticDatabase| -> Vec<_> {
+        check_file(&SemanticModel::new(db, fid), config.clone())
+            .into_iter()
+            .map(|diagnostic| (diagnostic.code, diagnostic.range))
+            .collect()
+    };
+    let before = codes(&db);
+    assert!(!before.is_empty());
+    assert_eq!(db.release_file_caches(&[]), 1);
+    assert_eq!(codes(&db), before);
+    // Kept files are not touched.
+    assert_eq!(db.release_file_caches(&[fid]), 0);
+    assert_eq!(codes(&db), before);
 }

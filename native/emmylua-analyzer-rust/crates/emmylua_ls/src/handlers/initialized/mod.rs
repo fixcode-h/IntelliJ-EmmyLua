@@ -148,7 +148,11 @@ pub async fn init_analysis(
                     analysis.add_main_workspace(workspace.root.clone());
                 }
             }
-            analysis.reload_workspace_files(files, open_files)
+            let updated = analysis.reload_workspace_files(files, open_files);
+            // IntelliJ-EmmyLua: the indexes are built; syntax trees come back on first use.
+            let released = analysis.release_file_caches(&[]);
+            log::info!("released syntax trees of {released} files after indexing");
+            updated
         })
         .await;
 

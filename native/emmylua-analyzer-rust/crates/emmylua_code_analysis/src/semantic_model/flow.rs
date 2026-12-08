@@ -24,7 +24,7 @@ mod receiver;
 
 pub(crate) use metatable::metatable_type_at;
 
-use std::collections::HashSet;
+use hashbrown::HashSet;
 use std::ops::ControlFlow;
 use std::rc::Rc;
 
@@ -136,35 +136,46 @@ fn type_of_decl_read_at(
 /// function) that does not contain the declaration and starts before the read:
 /// the read is then inside that loop or after it, and may see the loop's write.
 fn written_on_later_iteration(model: &SemanticModel, decl: &SemanticId, offset: TextSize) -> bool {
-    let Some(tree) = model.flow_tree() else {
-        return false;
+    let key = (model.file_id(), decl.clone());
+    let cached = model.cache.borrow().loop_write_start.get(&key).copied();
+    let first_loop = match cached {
+        Some(first_loop) => first_loop,
+        None => {
+            let first_loop = first_loop_writing(model, decl);
+            model
+                .cache
+                .borrow_mut()
+                .loop_write_start
+                .insert(key, first_loop);
+            first_loop
+        }
     };
+    first_loop.is_some_and(|start| start <= offset)
+}
+
+/// Start of the earliest loop that assigns `decl` without containing its
+/// declaration. Computed once per declaration: doing the syntax lookups on
+/// every read made a file with N writes and N reads of one local cubic.
+fn first_loop_writing(model: &SemanticModel, decl: &SemanticId) -> Option<TextSize> {
+    let tree = model.flow_tree()?;
     if !tree.has_decl_assignment(decl) {
-        return false;
+        return None;
     }
-    let Some(decl_start) = model
+    let decl_start = model
         .file_facts()
         .and_then(|facts| facts.decl_by_id(decl))
         .and_then(|info| info.owner_syntax)
-        .map(|syntax| syntax.get_range().start())
-    else {
-        return false;
-    };
-    let Some(syntax_tree) = model.syntax_tree() else {
-        return false;
-    };
+        .map(|syntax| syntax.get_range().start())?;
+    let syntax_tree = model.syntax_tree()?;
     let root = syntax_tree.get_red_root();
     let end = root.text_range().end();
     tree.decl_assignment_positions(decl)
         .filter(|pos| *pos > decl_start && *pos < end)
-        .any(|pos| {
-            let Some(node) = root
+        .filter_map(|pos| {
+            let node = root
                 .token_at_offset(pos)
                 .right_biased()
-                .and_then(|token| token.parent())
-            else {
-                return false;
-            };
+                .and_then(|token| token.parent())?;
             node.ancestors()
                 .take_while(|node| LuaSyntaxKind::from(node.kind()) != LuaSyntaxKind::ClosureExpr)
                 .filter(|node| {
@@ -178,8 +189,10 @@ fn written_on_later_iteration(model: &SemanticModel, decl: &SemanticId, offset: 
                 })
                 .map(|node| node.text_range())
                 .take_while(|range| !range.contains(decl_start))
-                .any(|range| range.start() <= offset)
+                .map(|range| range.start())
+                .min()
         })
+        .min()
 }
 
 /// Literal types widen to their base type (`false` -> `boolean`, `0` ->
@@ -2559,6 +2572,46 @@ fn trace_decl(
     result
 }
 
+/// IntelliJ-EmmyLua: what a guard says about `decl` does not depend on the read
+/// that walks through it. Every read below a long `if ... elseif ...` chain passes
+/// all earlier guards, so working it out from the syntax each time made the chain
+/// quadratic. Only complete results are kept. Out of line on purpose:
+/// `trace_decl_uncached` recurses through joins and its frame must stay small.
+#[inline(never)]
+fn guard_narrowing(
+    model: &SemanticModel,
+    tree: &FlowTree,
+    decl: &SemanticId,
+    cond_ptr: &emmylua_parser::LuaAstPtr<LuaExpr>,
+    flow_id: FlowId,
+    truthy: bool,
+    node: &FlowNode,
+) -> Option<Narrowing> {
+    let key = (model.file_id(), flow_id, decl.clone());
+    if let Some(narrowing) = model.cache.borrow().guard_narrowing.get(&key) {
+        return narrowing.clone();
+    }
+    let revision = model.cache.borrow().revision();
+    let narrow = if truthy {
+        narrow_condition
+    } else {
+        narrow_condition_false
+    };
+    let narrowing = narrow(
+        model,
+        tree,
+        decl,
+        cond_ptr,
+        flow_id,
+        antecedent_has_narrowing(tree, node.antecedent.clone()),
+    );
+    let mut cache = model.cache.borrow_mut();
+    if cache.is_complete(revision) {
+        cache.guard_narrowing.insert(key, narrowing.clone());
+    }
+    narrowing
+}
+
 fn trace_decl_uncached(
     model: &SemanticModel,
     decl: &SemanticId,
@@ -2810,22 +2863,12 @@ fn trace_decl_uncached(
                     }
                     break 'trace Some(LuaType::Never);
                 }
-                let narrow = if truthy {
-                    narrow_condition
-                } else {
-                    narrow_condition_false
-                };
                 if matches!(
                     purpose,
                     DeclTracePurpose::ReadValue | DeclTracePurpose::ReadContract(_)
-                ) && let Some(narrowing) = narrow(
-                    model,
-                    tree,
-                    decl,
-                    cond_ptr,
-                    current,
-                    antecedent_has_narrowing(tree, node.antecedent.clone()),
-                ) {
+                ) && let Some(narrowing) =
+                    guard_narrowing(model, tree, decl, cond_ptr, current, truthy, node)
+                {
                     path.push_narrowing(narrowing);
                 }
             }
@@ -3220,7 +3263,7 @@ fn trace_member_uncached(
 
 /// Narrowing kinds.
 #[derive(Clone, Debug)]
-enum Narrowing {
+pub(crate) enum Narrowing {
     /// Replacement: the value is exactly `ty` on this path (type guard / `== literal`).
     Replace(LuaType),
     /// Removal: remove the specified component from the base type (false branch of `== literal`).
@@ -6805,15 +6848,33 @@ fn merge_types(left: LuaType, right: LuaType) -> LuaType {
             other => candidates.push(other),
         }
     }
-    let mut types: Vec<LuaType> = Vec::new();
-    for ty in candidates {
-        // Wider base types absorb their constant/narrower type subsets (`"a" | string` → `string`).
-        if types.iter().any(|existing| type_is_broader(existing, &ty)) {
-            continue;
-        }
-        types.retain(|existing| !type_is_broader(&ty, existing));
-        types.push(ty);
-    }
+    // Wider base types absorb their constant/narrower type subsets (`"a" | string` → `string`).
+    // IntelliJ-EmmyLua: only six base types absorb anything, so note which are present
+    // instead of comparing every pair of members; merging the branches of a long
+    // `if ... elseif ...` chain one by one was cubic in the number of branches.
+    // `integer` and `number` absorb each other: the first one in order stays.
+    let numeric = candidates
+        .iter()
+        .find(|ty| matches!(ty, LuaType::Integer | LuaType::Number))
+        .cloned();
+    let broad: Vec<LuaType> = [
+        LuaType::String,
+        LuaType::Boolean,
+        LuaType::Table,
+        LuaType::Function,
+    ]
+    .into_iter()
+    .filter(|base| candidates.contains(base))
+    .chain(numeric)
+    .collect();
+    let types: Vec<LuaType> = if broad.is_empty() {
+        candidates
+    } else {
+        candidates
+            .into_iter()
+            .filter(|ty| !broad.iter().any(|base| type_is_broader(base, ty)))
+            .collect()
+    };
     if types.is_empty() {
         LuaType::Unknown
     } else {

@@ -135,7 +135,17 @@ fn local_alias_callable_candidates(
     let root = tree.get_red_root();
     // Do not resurrect the initializer's contract after a prior reassignment.
     // A later assignment does not affect this call site.
-    for assignment in root.descendants().filter_map(LuaAssignStat::cast) {
+    // IntelliJ-EmmyLua: most locals are never reassigned; the flow tree knows
+    // that without walking every statement of the file for each call.
+    let never_reassigned = key.file_id == semantic_model.file_id()
+        && semantic_model
+            .flow_tree()
+            .is_some_and(|flow| !flow.has_decl_assignment(&SemanticId::Decl(key.clone())));
+    for assignment in root
+        .descendants()
+        .filter_map(LuaAssignStat::cast)
+        .take_while(|_| !never_reassigned)
+    {
         if assignment.get_position() >= call_position {
             continue;
         }

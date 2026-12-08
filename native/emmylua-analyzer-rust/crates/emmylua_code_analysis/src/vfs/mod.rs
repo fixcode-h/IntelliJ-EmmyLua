@@ -15,7 +15,7 @@ pub use loader::{LuaFileInfo, load_workspace_files, read_file_with_encoding};
 use lsp_types::Uri;
 use rowan::NodeCache;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 pub use virtual_url::VirtualUrlGenerator;
 
 use crate::Emmyrc;
@@ -231,7 +231,8 @@ impl Vfs {
             file_data.path = None;
             file_data.text = Arc::from("");
             file_data.line_index = Arc::new(LineIndex::parse(""));
-            file_data.tree = None;
+            file_data.tree = OnceLock::new();
+            file_data.parsed = false;
         }
     }
 
@@ -298,7 +299,34 @@ impl Vfs {
     }
 
     pub fn get_syntax_tree(&self, id: &FileId) -> Option<&LuaSyntaxTree> {
-        self.file(*id).and_then(|file| file.tree.as_deref())
+        let file = self.file(*id)?;
+        if !file.parsed {
+            return None;
+        }
+        // Released trees come back here: same text, same config, same tree.
+        let tree = file.tree.get_or_init(|| {
+            let emmyrc = self.emmyrc.clone().unwrap_or_default();
+            let mut node_cache = NodeCache::default();
+            let parse_config = emmyrc.get_parse_config(&mut node_cache);
+            Arc::new(LuaParser::parse(&file.text, parse_config))
+        });
+        Some(tree.as_ref())
+    }
+
+    /// IntelliJ-EmmyLua: drop the syntax trees of every file not in `keep`.
+    /// Trees are several times the size of the source and, once the indexes are
+    /// built, are only needed again for the files being looked at; they are
+    /// parsed again on first use. Returns how many were dropped.
+    pub fn release_syntax_trees(&mut self, keep: &HashSet<FileId>) -> usize {
+        let mut released = 0;
+        for file in &mut self.files {
+            if file.parsed && !keep.contains(&file.file_id) && file.tree.take().is_some() {
+                released += 1;
+            }
+        }
+        // The shared cache holds a reference to every node it has interned.
+        self.node_cache = NodeCache::default();
+        released
     }
 
     pub fn get_file_parse_error(&self, id: &FileId) -> Option<Vec<LuaParseError>> {
@@ -330,7 +358,11 @@ pub(crate) struct FileData {
     pub(crate) path: Option<PathBuf>,
     pub(crate) text: Arc<str>,
     pub(crate) line_index: Arc<LineIndex>,
-    pub(crate) tree: Option<Arc<LuaSyntaxTree>>,
+    /// IntelliJ-EmmyLua: the syntax tree is derived from `text` and can be
+    /// dropped and parsed again on demand (`Vfs::release_syntax_trees`); the
+    /// indexes built from it stay. `parsed` says whether the file has a tree at all.
+    pub(crate) tree: OnceLock<Arc<LuaSyntaxTree>>,
+    pub(crate) parsed: bool,
 }
 
 impl FileData {
@@ -348,7 +380,8 @@ impl FileData {
             path,
             text: text.into(),
             line_index,
-            tree,
+            parsed: tree.is_some(),
+            tree: tree.map(OnceLock::from).unwrap_or_default(),
         }
     }
 }

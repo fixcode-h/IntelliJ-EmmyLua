@@ -2,7 +2,24 @@
 mod tests {
     use crate::DiagnosticCode;
 
-    use crate::check::test::{check_source, count_by_code};
+    use crate::check::test::{check_source, check_source_with_emmyrc, count_by_code};
+    use crate::{Emmyrc, EmmyrcLuaVersion};
+
+    fn check_lua55(source: &str) -> Vec<crate::check::checker::Diagnostic> {
+        let mut emmyrc = Emmyrc::default();
+        emmyrc.runtime.version = EmmyrcLuaVersion::Lua55;
+        check_source_with_emmyrc(source, emmyrc)
+    }
+
+    /// Without `runtime.version` the 5.5-only check stays off.
+    #[test]
+    fn test_iter_variable_reassign_off_by_default() {
+        let diags = check_source("for i = 1, 10 do\n    i = i\nend");
+        assert_eq!(
+            count_by_code(&diags, DiagnosticCode::IterVariableReassign),
+            0
+        );
+    }
 
     #[test]
     fn test_const_reassign() {
@@ -35,7 +52,7 @@ mod tests {
     /// Reassigning `i` in `for i = 1, 10 do` → IterVariableReassign (enabled by default in Lua 5.5).
     #[test]
     fn test_iter_variable_reassign_for_range() {
-        let diags = check_source("for i = 1, 10 do\n    i = i\nend");
+        let diags = check_lua55("for i = 1, 10 do\n    i = i\nend");
         assert_eq!(
             count_by_code(&diags, DiagnosticCode::IterVariableReassign),
             1
@@ -45,7 +62,7 @@ mod tests {
     /// Both assignment targets are iteration variables; RHS reads are not writes.
     #[test]
     fn test_iter_variable_reassign_for_stat() {
-        let diags = check_source("for k, v in pairs({}) do\n    k, v = v, k\nend");
+        let diags = check_lua55("for k, v in pairs({}) do\n    k, v = v, k\nend");
         assert_eq!(
             count_by_code(&diags, DiagnosticCode::IterVariableReassign),
             2

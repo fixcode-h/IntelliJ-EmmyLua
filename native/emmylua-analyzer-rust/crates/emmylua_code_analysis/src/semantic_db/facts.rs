@@ -3,7 +3,7 @@
 //! Only stores raw facts that require whole-file inspection: declarations + lexical scopes + type definitions.
 //! Everything else (types, resolution, narrowing) is node-keyed queries.
 
-use std::collections::{HashMap, HashSet};
+use hashbrown::{HashMap, HashSet};
 use std::str::FromStr;
 
 use emmylua_parser::{
@@ -566,6 +566,14 @@ impl FileFacts {
     /// case; the fallback preserves the legacy first-same-name lookup for malformed
     /// or synthetic declarations without an owner.
     pub fn signature_and_param_index_of_decl(&self, decl: &Decl) -> Option<(&Signature, usize)> {
+        // IntelliJ-EmmyLua: a method's implicit `self` is in no parameter list. The
+        // same-name fallback below handed it the first closure in the file with an
+        // explicit `self` parameter, e.g. the callback in
+        // `self:Load(function(self) ... end)`, whose type is inferred from that very
+        // call: endless recursion.
+        if decl.is_implicit_self {
+            return None;
+        }
         if let Some(owner_syntax) = decl.owner_syntax
             && let Some(signature) = self.signature_by_closure(owner_syntax)
             && let Some(index) = signature
