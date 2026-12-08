@@ -3,7 +3,7 @@
 //! Only stores raw facts that require whole-file inspection: declarations + lexical scopes + type definitions.
 //! Everything else (types, resolution, narrowing) is node-keyed queries.
 
-use std::collections::{HashMap, HashSet};
+use hashbrown::{HashMap, HashSet};
 use std::str::FromStr;
 
 use emmylua_parser::{

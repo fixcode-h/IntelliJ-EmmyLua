@@ -272,7 +272,7 @@ fn eval_mapped_value(
 /// Nested functions keep their own generic context.
 pub fn sanitize_unresolved_generics(
     ty: &LuaType,
-    allowed: &std::collections::HashSet<GenericTplId>,
+    allowed: &hashbrown::HashSet<GenericTplId>,
 ) -> LuaType {
     use LuaType::*;
     match ty {
@@ -297,7 +297,7 @@ pub fn sanitize_unresolved_generics(
 pub fn sanitize_unresolved_generics_with_model(
     model: &SemanticModel,
     ty: &LuaType,
-    allowed: &std::collections::HashSet<GenericTplId>,
+    allowed: &hashbrown::HashSet<GenericTplId>,
 ) -> LuaType {
     use LuaType::*;
     match ty {

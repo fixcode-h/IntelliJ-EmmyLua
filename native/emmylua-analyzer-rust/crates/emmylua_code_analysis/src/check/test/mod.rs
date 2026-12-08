@@ -133,8 +133,13 @@ fn test_check_config_default_enable_rules() {
     assert!(!config.is_code_enabled(&DiagnosticCode::UnknownDocTag));
     assert!(!config.is_code_enabled(&DiagnosticCode::IncompleteSignatureDoc));
     assert!(!config.is_code_enabled(&DiagnosticCode::NonLiteralExpressionsInAssert));
-    // Lua 5.5+ enables IterVariableReassign by default; Lua 5.4 disables it.
-    assert!(config.is_code_enabled(&DiagnosticCode::IterVariableReassign));
+    // Lua 5.5 enables IterVariableReassign by default; Lua 5.4 and an
+    // unspecified version do not.
+    assert!(!config.is_code_enabled(&DiagnosticCode::IterVariableReassign));
+    let mut emmyrc55 = Emmyrc::default();
+    emmyrc55.runtime.version = EmmyrcLuaVersion::Lua55;
+    let config55 = CheckConfig::new(&emmyrc55);
+    assert!(config55.is_code_enabled(&DiagnosticCode::IterVariableReassign));
     let mut emmyrc54 = Emmyrc::default();
     emmyrc54.runtime.version = EmmyrcLuaVersion::Lua54;
     let config54 = CheckConfig::new(&emmyrc54);
