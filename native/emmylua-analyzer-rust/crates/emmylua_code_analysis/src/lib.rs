@@ -31,7 +31,7 @@ pub use crate::semantic_db::exports::{
     FileExportContribution, FileExports, GlobalExport, MemberExport,
 };
 pub use crate::semantic_db::facts::FileFacts;
-pub use crate::semantic_db::memory::{MemoryReport, set_allocation_meter};
+pub use crate::semantic_db::memory::{MemoryReport, set_allocation_meter, set_resident_allocator};
 pub use check::{
     CheckConfig, CheckProfile, DiagnosticCode, get_default_severity, is_code_default_enable,
 };
