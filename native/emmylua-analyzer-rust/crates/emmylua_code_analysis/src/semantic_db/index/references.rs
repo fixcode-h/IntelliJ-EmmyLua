@@ -216,6 +216,29 @@ impl WorkspaceReferenceIndex {
         retain_file_ranges(&mut self.member_refs, file_id, &refs.member_refs);
     }
 
+    /// IntelliJ-EmmyLua: a copy in fresh allocations (see
+    /// `SemanticDatabase::compact_file_caches`). `copied` gives each file's
+    /// table as it was and its copy; `by_file` takes the copy where it still
+    /// shares the old table, so the old one is freed.
+    pub(crate) fn compacted(
+        &self,
+        copied: &HashMap<FileId, (Arc<FileReferences>, Arc<FileReferences>)>,
+    ) -> Self {
+        let mut by_file = self.by_file.clone();
+        for (file_id, refs) in by_file.iter_mut() {
+            if let Some((old, copy)) = copied.get(file_id)
+                && Arc::ptr_eq(refs, old)
+            {
+                *refs = Arc::clone(copy);
+            }
+        }
+        Self {
+            decl_refs: self.decl_refs.clone(),
+            member_refs: self.member_refs.clone(),
+            by_file,
+        }
+    }
+
     pub(crate) fn add_file(&mut self, file_id: FileId, refs: Arc<FileReferences>) {
         extend_file_ranges(&mut self.decl_refs, file_id, &refs.decl_refs);
         extend_file_ranges(&mut self.member_refs, file_id, &refs.member_refs);

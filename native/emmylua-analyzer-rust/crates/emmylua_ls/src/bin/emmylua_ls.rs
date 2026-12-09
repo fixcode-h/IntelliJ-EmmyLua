@@ -4,6 +4,7 @@ use mimalloc::MiMalloc;
 use std::alloc::{GlobalAlloc, Layout};
 use std::cell::Cell;
 use std::error::Error;
+use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[global_allocator]
@@ -18,6 +19,35 @@ static COUNTING: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     static ALLOCATED: Cell<u64> = const { Cell::new(0) };
+    /// See `set_resident`.
+    static RESIDENT: Cell<bool> = const { Cell::new(false) };
+    static RESIDENT_HEAP: Cell<*mut c_void> = const { Cell::new(std::ptr::null_mut()) };
+}
+
+/// The calling thread's heap for resident data while `set_resident(true)` is
+/// in effect, else null (allocate from the ordinary heap).
+fn resident_heap() -> *mut c_void {
+    if !RESIDENT.try_with(Cell::get).unwrap_or(false) {
+        return std::ptr::null_mut();
+    }
+    RESIDENT_HEAP
+        .try_with(|heap| {
+            if heap.get().is_null() {
+                heap.set(unsafe { mi_heap_new() });
+            }
+            heap.get()
+        })
+        .unwrap_or(std::ptr::null_mut())
+}
+
+/// IntelliJ-EmmyLua: see `emmylua_code_analysis::set_resident_allocator`. A
+/// heap of mimalloc takes pages of its own, so the copies the analysis makes
+/// of its resident data do not fill the free slots that indexing left in the
+/// ordinary heap's pages, and those pages can go back to the system.
+fn set_resident(on: bool) -> bool {
+    RESIDENT
+        .try_with(|resident| resident.replace(on))
+        .unwrap_or(false)
 }
 
 fn count(bytes: usize) {
@@ -29,11 +59,19 @@ fn count(bytes: usize) {
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         count(layout.size());
+        let heap = resident_heap();
+        if !heap.is_null() {
+            return unsafe { mi_heap_malloc_aligned(heap, layout.size(), layout.align()) }.cast();
+        }
         unsafe { MiMalloc.alloc(layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         count(layout.size());
+        let heap = resident_heap();
+        if !heap.is_null() {
+            return unsafe { mi_heap_zalloc_aligned(heap, layout.size(), layout.align()) }.cast();
+        }
         unsafe { MiMalloc.alloc_zeroed(layout) }
     }
 
@@ -43,6 +81,11 @@ unsafe impl GlobalAlloc for CountingAlloc {
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         count(new_size.saturating_sub(layout.size()));
+        let heap = resident_heap();
+        if !heap.is_null() {
+            return unsafe { mi_heap_realloc_aligned(heap, ptr.cast(), new_size, layout.align()) }
+                .cast();
+        }
         unsafe { MiMalloc.realloc(ptr, layout, new_size) }
     }
 }
@@ -154,6 +197,15 @@ mod overflow_report {
 }
 
 unsafe extern "C" {
+    fn mi_heap_new() -> *mut c_void;
+    fn mi_heap_malloc_aligned(heap: *mut c_void, size: usize, alignment: usize) -> *mut c_void;
+    fn mi_heap_zalloc_aligned(heap: *mut c_void, size: usize, alignment: usize) -> *mut c_void;
+    fn mi_heap_realloc_aligned(
+        heap: *mut c_void,
+        ptr: *mut c_void,
+        new_size: usize,
+        alignment: usize,
+    ) -> *mut c_void;
     /// mimalloc: free what this thread's heap no longer uses back to the system.
     fn mi_collect(force: bool);
     /// mimalloc: process times and sizes; every pointer may be null.
@@ -188,6 +240,9 @@ fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
     emmylua_code_analysis::crash_context::set_stack_budget(STACK_SIZE / 4 * 3);
     emmylua_code_analysis::set_memory_released_hook(return_freed_memory);
     emmylua_code_analysis::set_allocation_meter(allocated_by_this_thread, set_counting);
+    if std::env::var_os("EMMYLUA_NO_RESIDENT_HEAP").is_none() {
+        emmylua_code_analysis::set_resident_allocator(set_resident);
+    }
     emmylua_ls::set_process_memory_reader(process_memory);
     let _ = rayon::ThreadPoolBuilder::new()
         .stack_size(STACK_SIZE)

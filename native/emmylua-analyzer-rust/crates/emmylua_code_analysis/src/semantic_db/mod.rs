@@ -220,8 +220,14 @@ impl SemanticDatabase {
                 members.release_lists();
             }
         }
+        // Trees first: their pages are free before the copies are made.
+        let released = self.vfs.release_syntax_trees(&keep);
+        let started = std::time::Instant::now();
         self.compact_file_caches();
-        self.vfs.release_syntax_trees(&keep)
+        if started.elapsed() >= std::time::Duration::from_millis(100) {
+            log::info!("compact file caches took {:.2?}", started.elapsed());
+        }
+        released
     }
 
     /// IntelliJ-EmmyLua: copies the facts and exports built since the last call
@@ -237,22 +243,83 @@ impl SemanticDatabase {
             .filter(|cache| !cache.compacted)
             .collect();
         let fresh = scattered.iter().filter(|cache| cache.fresh).count();
-        scattered.par_iter_mut().for_each(|cache| {
-            cache.facts = cache.facts.compacted();
-            if let Some(exports) = Arc::get_mut(&mut cache.exports) {
-                *exports = exports.clone();
-            }
-            cache.compacted = true;
-            cache.fresh = false;
-        });
-        // After a bulk load, and after a workspace diagnosis, the member
-        // index is scattered the same way; a few edited files are not worth
-        // copying it for.
-        if fresh * 2 >= self.files.len().max(2) {
-            for members in self.workspace_index.members.values_mut() {
-                *members = members.clone();
-            }
+        // In batches, handing the pages the originals leave back before the
+        // next batch: the copies cannot reuse them, and copying everything
+        // at once raised the peak by the size of the data.
+        let batch = (scattered.len() / COMPACT_BATCHES).max(COMPACT_MIN_BATCH);
+        for chunk in scattered.chunks_mut(batch) {
+            chunk.par_iter_mut().for_each(|cache| {
+                memory::resident(|| {
+                    cache.facts = cache.facts.compacted();
+                    if let Some(exports) = Arc::get_mut(&mut cache.exports) {
+                        *exports = exports.clone();
+                    }
+                });
+                cache.compacted = true;
+                cache.fresh = false;
+            });
+            crate::return_freed_memory();
         }
+        // After a bulk load, and after a workspace diagnosis, the workspace
+        // indexes and the reference tables are scattered the same way; a few
+        // edited files are not worth copying them for.
+        if fresh * 2 >= self.files.len().max(2) {
+            self.compact_indexes();
+            crate::return_freed_memory();
+        }
+    }
+
+    /// The workspace indexes, the reference tables, the dependency index and
+    /// the file texts, copied like `compact_file_caches` copies the facts, side
+    /// by side. A reference table is shared with its workspace's reference
+    /// index, and a text with the facts' use-site source: both take the copy.
+    fn compact_indexes(&mut self) {
+        let Self {
+            vfs,
+            files,
+            workspace_index,
+            dependency_index,
+            ..
+        } = self;
+        let query::WorkspaceIndexCache {
+            types,
+            global_types,
+            members,
+            owner_members,
+            owner_members_named,
+            decls,
+            modules,
+            deprecated,
+            references,
+        } = workspace_index;
+        rayon::scope(|scope| {
+            scope.spawn(|_| {
+                memory::resident(|| compact_references_and_texts(vfs, files, references))
+            });
+            for members in members.values_mut() {
+                scope.spawn(move |_| memory::resident(|| *members = members.clone()));
+            }
+            scope.spawn(|_| {
+                memory::resident(|| {
+                    for types in types.values_mut() {
+                        *types = types.clone();
+                    }
+                    for decls in decls.values_mut() {
+                        *decls = decls.clone();
+                    }
+                    for modules in modules.values_mut() {
+                        *modules = modules.clone();
+                    }
+                    for deprecated in deprecated.values_mut() {
+                        *deprecated = deprecated.clone();
+                    }
+                    *global_types = global_types.clone();
+                    *owner_members = owner_members.clone();
+                    *owner_members_named = owner_members_named.clone();
+                })
+            });
+            scope.spawn(|_| memory::resident(|| *dependency_index = dependency_index.clone()));
+        });
     }
 
     /// Called before a file's own code is analysed: its released use sites
@@ -1017,5 +1084,51 @@ impl SemanticDatabase {
     /// Query facade (crate-internal: used by semantic_model and tests).
     pub(crate) fn analysis(&self) -> AnalysisView<'_> {
         AnalysisView::new(self)
+    }
+}
+
+/// `compact_file_caches` copies in about this many batches, of at least
+/// `COMPACT_MIN_BATCH` files.
+const COMPACT_BATCHES: usize = 8;
+const COMPACT_MIN_BATCH: usize = 256;
+
+/// Part of `SemanticDatabase::compact_indexes`.
+fn compact_references_and_texts(
+    vfs: &mut Vfs,
+    files: &mut HashMap<FileId, FileCache>,
+    references: &mut HashMap<WorkspaceId, index::references::WorkspaceReferenceIndex>,
+) {
+    let texts = vfs.compact_texts();
+    for (file_id, cache) in files.iter_mut() {
+        if let Some((old, new)) = texts.get(file_id) {
+            cache.facts.relink_text(old, new);
+        }
+    }
+    drop(texts);
+    let copies: Vec<(
+        FileId,
+        Arc<query::FileReferences>,
+        Arc<query::FileReferences>,
+    )> = files
+        .iter()
+        .map(|(file_id, cache)| (*file_id, Arc::clone(&cache.references)))
+        .collect::<Vec<_>>()
+        .into_par_iter()
+        .map(|(file_id, old)| {
+            let copy = memory::resident(|| Arc::new(old.as_ref().clone()));
+            (file_id, old, copy)
+        })
+        .collect();
+    let copied: HashMap<FileId, (Arc<query::FileReferences>, Arc<query::FileReferences>)> = copies
+        .into_iter()
+        .map(|(file_id, old, copy)| (file_id, (old, copy)))
+        .collect();
+    for (file_id, cache) in files.iter_mut() {
+        if let Some((_, copy)) = copied.get(file_id) {
+            cache.references = Arc::clone(copy);
+        }
+    }
+    for index in references.values_mut() {
+        *index = index.compacted(&copied);
     }
 }

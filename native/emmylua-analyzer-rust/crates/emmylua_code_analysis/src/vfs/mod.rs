@@ -125,6 +125,21 @@ impl Vfs {
     /// Each rayon job parses with its own `NodeCache`, so syntax nodes are only
     /// shared between files parsed by the same job; the shared cache is still
     /// used for single-file updates.
+    /// IntelliJ-EmmyLua: copies every file's text and line index into fresh
+    /// allocations (see `SemanticDatabase::compact_indexes`). Returns the
+    /// old and the new text of each file, for the facts that share it.
+    pub(crate) fn compact_texts(&mut self) -> HashMap<FileId, (Arc<str>, Arc<str>)> {
+        let mut copied = HashMap::new();
+        for file in self.files.iter_mut() {
+            let old = Arc::clone(&file.text);
+            let new: Arc<str> = Arc::from(&*old);
+            file.text = Arc::clone(&new);
+            file.line_index = Arc::new(file.line_index.as_ref().clone());
+            copied.insert(file.file_id, (old, new));
+        }
+        copied
+    }
+
     pub(crate) fn insert_many(
         &mut self,
         inserts: Vec<(FileId, Option<Uri>, Option<PathBuf>, String)>,
