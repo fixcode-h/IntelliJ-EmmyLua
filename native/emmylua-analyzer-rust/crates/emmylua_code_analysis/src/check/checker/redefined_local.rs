@@ -99,8 +99,8 @@ fn check_decls(
     locals: &mut HashMap<String, SemanticId>,
 ) {
     for child in children {
-        if let ScopeChild::Decl(decl_id) = child
-            && let Some(decl) = facts.decl_by_id(decl_id)
+        if let ScopeChild::Decl(index) = child
+            && let Some(decl) = facts.decl(*index as usize)
             && decl.kind.is_local()
             && decl.name != "..."
             && !decl.name.starts_with('_')

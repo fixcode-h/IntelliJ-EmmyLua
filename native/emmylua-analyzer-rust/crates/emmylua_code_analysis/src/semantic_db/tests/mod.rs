@@ -1,6 +1,7 @@
 mod fix_tests;
 mod flow_loop_memo_tests;
 mod flow_read_memo_tests;
+mod member_index_tests;
 mod module_roots_tests;
 mod query_tests;
 
