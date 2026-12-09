@@ -6,11 +6,11 @@ use std::sync::{Arc, OnceLock};
 
 use smol_str::SmolStr;
 
+use crate::WorkspaceId;
 use crate::semantic_db::SemanticDatabase;
-use crate::semantic_db::def::{LuaMemberKey, MemberPathKey, MemberRef, OwnerId, SemanticId};
+use crate::semantic_db::def::{LuaMemberKey, MemberRef, OwnerId, SemanticId};
 use crate::semantic_db::exports::FileExports;
 use crate::semantic_db::query::file_matches_workspace_id;
-use crate::{FileId, WorkspaceId};
 
 /// Workspace-level member index: owner -> member references.
 ///
@@ -28,14 +28,33 @@ use crate::{FileId, WorkspaceId};
 /// than [`SMALL_BUCKET`] members, small buckets scan `entries` instead.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct OwnerMembers {
-    /// Source of truth, in insertion (source) order.
-    entries: Vec<(MemberRef, LuaMemberKey)>,
+    /// Source of truth, in insertion (source) order: member id and key. The
+    /// `MemberRef` handed out is rebuilt from them (IntelliJ-EmmyLua: storing
+    /// it repeated the file, which is in the id, and the name, which is the key;
+    /// 80 bytes an entry instead of 48).
+    entries: Vec<(SemanticId, LuaMemberKey)>,
     /// Lookup maps, only for large buckets. Boxed: nearly all buckets are
     /// small, and two inline maps made the empty bucket 128 bytes.
     lookup: Option<Box<BucketLookup>>,
     /// All members, built on first query: most buckets are never listed whole,
     /// so an eager copy would double the index for nothing.
     all: OnceLock<Arc<[MemberRef]>>,
+}
+
+/// The `MemberRef` `add_file_inner` makes for a member id and key.
+fn member_ref(id: &SemanticId, key: &LuaMemberKey) -> MemberRef {
+    let file_id = match id {
+        SemanticId::Member(key) => key.file_id,
+        _ => unreachable!("member index entries are member ids"),
+    };
+    MemberRef {
+        file_id,
+        id: id.clone(),
+        name: match key {
+            LuaMemberKey::Name(name) => name.clone(),
+            key => key.to_path().into(),
+        },
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -91,10 +110,7 @@ impl OwnerMembers {
     fn position(&self, member_id: &SemanticId) -> Option<usize> {
         match &self.lookup {
             Some(lookup) => lookup.positions.get(member_id).copied(),
-            None => self
-                .entries
-                .iter()
-                .position(|(member, _)| &member.id == member_id),
+            None => self.entries.iter().position(|(id, _)| id == member_id),
         }
     }
 
@@ -102,8 +118,8 @@ impl OwnerMembers {
         if self.position(&member_id).is_some() {
             return false;
         }
-        debug_assert!(member.id == member_id);
-        self.entries.push((member, key));
+        debug_assert!(member.id == member_id && member_ref(&member_id, &key) == member);
+        self.entries.push((member_id.clone(), key));
         if let Some(lookup) = &mut self.lookup {
             lookup.positions.insert(member_id, self.entries.len() - 1);
         } else if self.entries.len() > SMALL_BUCKET {
@@ -132,7 +148,7 @@ impl OwnerMembers {
             .entries
             .iter()
             .enumerate()
-            .map(|(index, (member, _))| (member.id.clone(), index))
+            .map(|(index, (id, _))| (id.clone(), index))
             .collect();
         self.lookup.get_or_insert_with(Default::default).positions = positions;
     }
@@ -148,9 +164,9 @@ impl OwnerMembers {
             return;
         }
         let mut grouped: HashMap<&LuaMemberKey, Vec<MemberRef>> = HashMap::new();
-        for (member, key) in &self.entries {
+        for (id, key) in &self.entries {
             if !key.is_none() {
-                grouped.entry(key).or_default().push(member.clone());
+                grouped.entry(key).or_default().push(member_ref(id, key));
             }
         }
         let by_key = grouped
@@ -164,7 +180,7 @@ impl OwnerMembers {
         Arc::clone(self.all.get_or_init(|| {
             self.entries
                 .iter()
-                .map(|(member, _)| member.clone())
+                .map(|(id, key)| member_ref(id, key))
                 .collect()
         }))
     }
@@ -188,7 +204,7 @@ impl OwnerMembers {
             .entries
             .iter()
             .filter(|(_, member_key)| member_key == key)
-            .map(|(member, _)| member.clone())
+            .map(|(id, key)| member_ref(id, key))
             .collect();
         (!members.is_empty()).then(|| Arc::from(members))
     }
@@ -209,10 +225,10 @@ pub struct WorkspaceMemberIndex {
     /// Canonical `OwnerId` buckets. Module export / require alias members attach
     /// here so `require("mod").extra` can see members contributed by other files.
     owners_by_id: HashMap<OwnerId, OwnerMembers>,
-    by_file: HashMap<FileId, Vec<(SemanticId, SemanticId)>>,
-    by_file_owner_id: HashMap<FileId, Vec<(OwnerId, SemanticId)>>,
     paths: HashMap<OwnerId, HashMap<Arc<[LuaMemberKey]>, OwnerMembers>>,
-    by_file_paths: HashMap<FileId, Vec<(MemberPathKey, SemanticId)>>,
+    // IntelliJ-EmmyLua: no per-file key lists. A file leaves with the exports
+    // it was added with (the cache's, see `update::apply_file_to_workspace_indexes`),
+    // which name the same buckets; the lists were a quarter of the index.
 }
 
 impl WorkspaceMemberIndex {
@@ -230,7 +246,6 @@ impl WorkspaceMemberIndex {
     }
 
     pub(crate) fn memory_bytes(&self) -> u64 {
-        use crate::semantic_db::memory::map_heap;
         let buckets = |bucket: &OwnerMembers| bucket.memory_bytes();
         let table = |len: usize, entry: usize| (len * (entry + 1)) as u64;
         table(
@@ -242,8 +257,6 @@ impl WorkspaceMemberIndex {
                 size_of::<(OwnerId, OwnerMembers)>(),
             )
             + self.owners_by_id.values().map(buckets).sum::<u64>()
-            + map_heap(&self.by_file)
-            + map_heap(&self.by_file_owner_id)
             + self
                 .paths
                 .values()
@@ -254,7 +267,6 @@ impl WorkspaceMemberIndex {
                     ) + paths.values().map(buckets).sum::<u64>()
                 })
                 .sum::<u64>()
-            + map_heap(&self.by_file_paths)
     }
 
     pub(crate) fn members_of_receiver_key(
@@ -325,44 +337,38 @@ impl WorkspaceMemberIndex {
             .and_then(|bucket| bucket.named(name))
     }
 
-    pub(crate) fn remove_file(&mut self, file_id: FileId) {
+    /// Removes what `add_file` added for `exports`.
+    pub(crate) fn remove_file(&mut self, exports: &FileExports) {
         let mut touched_paths = HashSet::new();
-        if let Some(entries) = self.by_file_paths.remove(&file_id) {
-            for (key, member_id) in entries {
-                if let Some(bucket) = self
+        let mut touched_raw: HashSet<SemanticId> = HashSet::new();
+        let mut touched_canonical: HashSet<OwnerId> = HashSet::new();
+        for member in &exports.members {
+            let member_id = &member.member;
+            if let Some(key) = &member.path_key
+                && let Some(bucket) = self
                     .paths
                     .get_mut(&key.root)
                     .and_then(|paths| paths.get_mut(&key.path))
-                    && bucket.remove(&member_id)
-                {
-                    touched_paths.insert((key.root, key.path));
-                }
+                && bucket.remove(member_id)
+            {
+                touched_paths.insert((key.root.clone(), key.path.clone()));
+            }
+            if !member.is_direct {
+                continue;
+            }
+            if let Some(bucket) = self.owners.get_mut(&member.owner)
+                && bucket.remove(member_id)
+            {
+                touched_raw.insert(member.owner.clone());
+            }
+            if let Some(bucket) = self.owners_by_id.get_mut(&member.owner_id)
+                && bucket.remove(member_id)
+            {
+                touched_canonical.insert(member.owner_id.clone());
             }
         }
         self.rebuild_path_caches(touched_paths);
-        let mut touched_raw: HashSet<SemanticId> = HashSet::new();
-        if let Some(keys) = self.by_file.remove(&file_id) {
-            for (owner, member_id) in keys {
-                if let Some(bucket) = self.owners.get_mut(&owner)
-                    && bucket.remove(&member_id)
-                {
-                    touched_raw.insert(owner);
-                }
-            }
-        }
-        Self::rebuild_owner_caches(&mut self.owners, touched_raw);
-
-        let mut touched_canonical: HashSet<OwnerId> = HashSet::new();
-        if let Some(keys) = self.by_file_owner_id.remove(&file_id) {
-            for (owner, member_id) in keys {
-                if let Some(bucket) = self.owners_by_id.get_mut(&owner)
-                    && bucket.remove(&member_id)
-                {
-                    touched_canonical.insert(owner);
-                }
-            }
-        }
-        Self::rebuild_owner_caches(&mut self.owners_by_id, touched_canonical);
+        self.rebuild_touched_caches(touched_raw, touched_canonical);
     }
 
     /// Insert one file's member contributions without rebuilding aggregate caches.
@@ -375,14 +381,7 @@ impl WorkspaceMemberIndex {
         touched_raw: &mut HashSet<SemanticId>,
         touched_canonical: &mut HashSet<OwnerId>,
         touched_paths: &mut HashSet<(OwnerId, Arc<[LuaMemberKey]>)>,
-    ) -> (
-        Vec<(SemanticId, SemanticId)>,
-        Vec<(OwnerId, SemanticId)>,
-        Vec<(MemberPathKey, SemanticId)>,
     ) {
-        let mut keys = Vec::new();
-        let mut canonical_keys = Vec::new();
-        let mut path_keys = Vec::new();
         for member in &exports.members {
             let member_id = member.member.clone();
             let member_ref = MemberRef {
@@ -402,7 +401,6 @@ impl WorkspaceMemberIndex {
                     .entry_ref(&key.path)
                     .or_default();
                 if bucket.insert(member_id.clone(), member_ref.clone(), key.key.clone()) {
-                    path_keys.push((key.as_ref().clone(), member_id.clone()));
                     touched_paths.insert((key.root.clone(), key.path.clone()));
                 }
             }
@@ -413,7 +411,6 @@ impl WorkspaceMemberIndex {
             let owner = member.owner.clone();
             let bucket = self.owners.entry(owner.clone()).or_default();
             if bucket.insert(member_id.clone(), member_ref.clone(), member.key.clone()) {
-                keys.push((owner.clone(), member_id.clone()));
                 touched_raw.insert(owner);
             }
 
@@ -422,12 +419,10 @@ impl WorkspaceMemberIndex {
                 .owners_by_id
                 .entry(canonical_owner.clone())
                 .or_default();
-            if canonical_bucket.insert(member_id.clone(), member_ref, member.key.clone()) {
-                canonical_keys.push((canonical_owner.clone(), member_id));
+            if canonical_bucket.insert(member_id, member_ref, member.key.clone()) {
                 touched_canonical.insert(canonical_owner);
             }
         }
-        (keys, canonical_keys, path_keys)
     }
 
     fn rebuild_touched_caches(
@@ -456,11 +451,11 @@ impl WorkspaceMemberIndex {
         })
     }
 
-    pub(crate) fn add_file(&mut self, file_id: FileId, exports: &FileExports) {
+    pub(crate) fn add_file(&mut self, exports: &FileExports) {
         let mut touched_raw: HashSet<SemanticId> = HashSet::new();
         let mut touched_canonical: HashSet<OwnerId> = HashSet::new();
         let mut touched_paths = HashSet::new();
-        let (keys, canonical_keys, path_keys) = self.add_file_inner(
+        self.add_file_inner(
             exports,
             &mut touched_raw,
             &mut touched_canonical,
@@ -468,9 +463,6 @@ impl WorkspaceMemberIndex {
         );
         self.rebuild_touched_caches(touched_raw, touched_canonical);
         self.rebuild_path_caches(touched_paths);
-        self.by_file.insert(file_id, keys);
-        self.by_file_owner_id.insert(file_id, canonical_keys);
-        self.by_file_paths.insert(file_id, path_keys);
     }
 }
 
@@ -491,15 +483,12 @@ pub(crate) fn build_workspace_member_index(
         if !file_matches_workspace_id(db, file_id, ws_id) {
             continue;
         }
-        let (keys, canonical_keys, path_keys) = index.add_file_inner(
+        index.add_file_inner(
             exports,
             &mut touched_raw,
             &mut touched_canonical,
             &mut touched_paths,
         );
-        index.by_file.insert(file_id, keys);
-        index.by_file_owner_id.insert(file_id, canonical_keys);
-        index.by_file_paths.insert(file_id, path_keys);
     }
     index.rebuild_touched_caches(touched_raw, touched_canonical);
     index.rebuild_path_caches(touched_paths);
@@ -592,8 +581,36 @@ pub(crate) fn build_member_aggregates(
 }
 
 #[cfg(test)]
+impl WorkspaceMemberIndex {
+    /// Every `(bucket, member)` pair, ignoring order: an edited file's members
+    /// go to the end of shared buckets, a full build adds files in id order.
+    pub(crate) fn contents(&self) -> std::collections::BTreeSet<String> {
+        let mut out = std::collections::BTreeSet::new();
+        for (owner, bucket) in &self.owners {
+            for (member, key) in &bucket.entries {
+                out.insert(format!("raw {owner:?} {member:?} {key:?}"));
+            }
+        }
+        for (owner, bucket) in &self.owners_by_id {
+            for (member, key) in &bucket.entries {
+                out.insert(format!("id {owner:?} {member:?} {key:?}"));
+            }
+        }
+        for (root, paths) in &self.paths {
+            for (path, bucket) in paths {
+                for (member, key) in &bucket.entries {
+                    out.insert(format!("path {root:?} {path:?} {member:?} {key:?}"));
+                }
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
 mod owner_members_tests {
     use super::*;
+    use crate::FileId;
     use rowan::{TextRange, TextSize};
 
     fn member(file: u32, at: u32, name: &str) -> (SemanticId, MemberRef, LuaMemberKey) {

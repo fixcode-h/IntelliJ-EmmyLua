@@ -1,7 +1,5 @@
 use rowan::TextSize;
 
-use super::SemanticId;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ScopeKind {
     Chunk,
@@ -18,7 +16,9 @@ pub enum ScopeKind {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ScopeChild {
     Scope(u32),
-    Decl(SemanticId),
+    /// Position in `FileFacts.decls` (IntelliJ-EmmyLua: was the decl's
+    /// `SemanticId`, 32 bytes a child instead of 8).
+    Decl(u32),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

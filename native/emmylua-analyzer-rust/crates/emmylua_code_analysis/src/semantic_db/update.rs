@@ -68,8 +68,10 @@ pub(crate) fn apply_file_to_workspace_indexes(
         if let Some(index) = db.workspace_index.types.get_mut(ws_id) {
             index.remove_file(file_id);
         }
-        if let Some(index) = db.workspace_index.members.get_mut(ws_id) {
-            index.remove_file(file_id);
+        if let Some(index) = db.workspace_index.members.get_mut(ws_id)
+            && let Some(old_exports) = old_exports
+        {
+            index.remove_file(old_exports);
         }
         if let Some(index) = db.workspace_index.decls.get_mut(ws_id) {
             index.remove_file(file_id);
@@ -102,7 +104,7 @@ pub(crate) fn apply_file_to_workspace_indexes(
             index.add_file(target_ws, file_id, exports);
         }
         if let Some(index) = db.workspace_index.members.get_mut(&target_ws) {
-            index.add_file(file_id, exports);
+            index.add_file(exports);
         }
         if let Some(index) = db.workspace_index.decls.get_mut(&target_ws) {
             index.add_file(file_id, exports);
