@@ -30,6 +30,35 @@ pub fn set_allocation_meter(allocated: fn() -> u64, enable: fn(bool)) {
     let _ = METER.set(Meter { allocated, enable });
 }
 
+static RESIDENT: OnceLock<fn(bool) -> bool> = OnceLock::new();
+
+/// IntelliJ-EmmyLua: `set(true)` makes the calling thread allocate from a heap
+/// of its own, kept for data that stays for good; `set(false)` goes back to
+/// the ordinary heap. It returns the previous state.
+///
+/// The allocator fills the free slots of pages that are already in use
+/// before it takes a new page. Indexing leaves most of its pages partly free,
+/// so copies made to tidy up the resident data (`compact_file_caches`) went
+/// into those slots and kept all of those pages resident.
+pub fn set_resident_allocator(set: fn(bool) -> bool) {
+    let _ = RESIDENT.set(set);
+}
+
+/// Runs `f` with the calling thread allocating from its resident heap.
+pub(crate) fn resident<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(fn(bool) -> bool, bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            (self.0)(self.1);
+        }
+    }
+    let Some(set) = RESIDENT.get().copied() else {
+        return f();
+    };
+    let _restore = Restore(set, set(true));
+    f()
+}
+
 /// Heap bytes owned by `value` (what a clone of it allocates). Data behind an
 /// `Arc` is shared by the clone and therefore not counted.
 pub(crate) fn heap_of<T: Clone>(value: &T) -> u64 {

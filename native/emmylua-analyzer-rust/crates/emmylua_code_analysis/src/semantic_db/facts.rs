@@ -376,6 +376,15 @@ impl FileFacts {
     }
 
     /// Lets the uses be dropped and built again from `text`.
+    /// Points the use-site source at `new` when it still shares `old`.
+    pub(crate) fn relink_text(&mut self, old: &Arc<str>, new: &Arc<str>) {
+        if let Some(source) = &mut self.uses_source
+            && Arc::ptr_eq(&source.text, old)
+        {
+            source.text = Arc::clone(new);
+        }
+    }
+
     pub(crate) fn set_uses_source(
         &mut self,
         text: Arc<str>,
