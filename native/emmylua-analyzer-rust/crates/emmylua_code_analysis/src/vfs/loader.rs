@@ -119,8 +119,44 @@ pub fn read_file_with_encoding(path: &Path, encoding: &str) -> Option<String> {
             return None;
         }
 
-        return Some(content.to_string());
+        return Some(normalize_line_endings(&content));
     }
 
-    Some(content.to_string())
+    Some(normalize_line_endings(&content))
+}
+
+/// IntelliJ-EmmyLua: files are kept with `\n` line ends, the text IntelliJ sends
+/// for an open document, so opening a file that is unchanged on disk matches the
+/// indexed text and needs no update (see `process_did_open_text_document`).
+/// Positions are lines and columns, which `\r\n` → `\n` leaves as they are, and
+/// Lua reads any line end in a long string as `\n`.
+fn normalize_line_endings(content: &str) -> String {
+    if content.contains("\r\n") {
+        content.replace("\r\n", "\n")
+    } else {
+        content.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crlf_is_read_as_lf() {
+        let dir = std::env::temp_dir().join(format!("emmylua-crlf-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.lua");
+        fs::write(&path, b"\xEF\xBB\xBFlocal a = [[x\r\ny]]\r\nreturn a\r\n").unwrap();
+        assert_eq!(
+            read_file_with_encoding(&path, "utf-8").as_deref(),
+            Some("local a = [[x\ny]]\nreturn a\n")
+        );
+        fs::write(&path, b"local b = 1\nreturn b").unwrap();
+        assert_eq!(
+            read_file_with_encoding(&path, "utf-8").as_deref(),
+            Some("local b = 1\nreturn b")
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

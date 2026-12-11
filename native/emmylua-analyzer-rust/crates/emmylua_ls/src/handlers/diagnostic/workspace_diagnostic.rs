@@ -15,6 +15,13 @@ pub async fn on_pull_workspace_diagnostic(
     _: WorkspaceDiagnosticParams,
     token: CancellationToken,
 ) -> RequestOutcome<WorkspaceDiagnosticReport> {
+    // IntelliJ-EmmyLua: not offered when workspace diagnostics are off (see
+    // `DiagnosticCapabilities`). A client asking anyway is left waiting until it
+    // cancels: an empty answer would only make it ask again.
+    if !crate::context::workspace_diagnostics_enabled() {
+        token.cancelled().await;
+        return RequestOutcome::Cancelled(CancelSource::Client);
+    }
     context
         .request_manager()
         .begin("workspace_diagnostic", token.clone())
