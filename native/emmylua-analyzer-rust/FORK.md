@@ -64,6 +64,8 @@ cd native/emmylua-analyzer-rust && cargo test -p emmylua_ls -p emmylua_code_anal
 | 日志：`rebuild caches` 各阶段带上常驻内存（Linux） | 量内存分布用 |
 | `examples/load_workspace.rs` | 量冷启动：`cargo run --release -p emmylua_code_analysis --example load_workspace -- <目录>` |
 | `examples/edit_file.rs` | 量编辑延迟：`cargo run --release -p emmylua_code_analysis --example edit_file -- <目录> <相对路径> [次数]`，每次在第 1 行后插一行再增量更新 |
+| 成员解析：前缀类型是含 `nil` 的联合（`---@field X T|nil`、`T?`）时去掉 `nil` 再找成员（`resolve_member_impl` 的 `without_nil_component`；只剩 `nil` 时不变） | 上游只认单个命名类型，`self.X:Method()` 跳转、悬停、方法高亮全失效（补全本来就行）；对 nil 取成员本身是错，由 `need-check-nil` 报（下一条起默认关闭）。kong / koreader 诊断逐条一致。回归测试 `*_nil_union_field` |
+| `need-check-nil` 默认关闭（`is_code_default_enable`），要用时在 `.emmyrc.json` 的 `diagnostics.enables` 里加；上游测试经 `test_lib::test_emmyrc` 照旧开着它跑 | 用户 2026-12-11 定：`---@field X T|nil` 是「以后再赋值」的常见写法，每处 `self.X:Method()` 都报「可能为 nil」是噪音 |
 
 真实代码上的效果（`emmylua_check`，`unnecessary-if` 条数）：koreader 1818 → 595，apisix 947 → 330；`need-check-nil` 也少了约 1000 条（kong）。剩下的多是返回字面量的桩函数（`isAndroid = function() return false end`，子类运行时覆盖）这类类型上说得通的情况。
 

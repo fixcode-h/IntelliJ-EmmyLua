@@ -24,6 +24,45 @@ mod tests {
         Ok(())
     }
 
+    /// `---@field Sys T|nil` / `T?`: hovering the method shows the same as on `T`.
+    #[gtest]
+    fn test_hover_method_on_nil_union_field() -> Result<()> {
+        let source = r#"
+            ---@class HD_System
+            local HD_System = {}
+
+            function HD_System:UpdateSlot(id)
+            end
+
+            ---@class Owner
+            ---@field Sys FIELD core system
+            local Owner = {}
+
+            function Owner:Run()
+                self.Sys:UpdateSlot(1)
+            end
+            "#
+        .replace("UpdateSlot(1)", "Update<??>Slot(1)");
+        let hover_of = |field: &str| -> Result<String> {
+            let mut ws = ProviderVirtualWorkspace::new();
+            let (content, position) =
+                ProviderVirtualWorkspace::handle_file_content(&source.replace("FIELD", field))?;
+            let file_id = ws.def(&content);
+            let result = hover(&ws.analysis, file_id, position)
+                .ok_or("couldn't get a hover")
+                .or_fail()?;
+            let HoverContents::Markup(content) = result.contents else {
+                panic!("expected markup hover");
+            };
+            Ok(content.value)
+        };
+        let expected = hover_of("HD_System")?;
+        verify_that!(&expected, contains_substring("UpdateSlot"))?;
+        verify_eq!(hover_of("HD_System|nil")?, expected.clone())?;
+        verify_eq!(hover_of("HD_System?")?, expected)?;
+        Ok(())
+    }
+
     fn dedent(input: &str) -> String {
         let lines: Vec<&str> = input.lines().collect();
         let mut min_indent = usize::MAX;
