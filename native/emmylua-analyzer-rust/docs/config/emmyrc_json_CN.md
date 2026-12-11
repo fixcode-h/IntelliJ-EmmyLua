@@ -299,6 +299,7 @@ EmmyLua Analyzer Rust 推荐把配置写在项目根目录的 `.emmyrc.json` 中
 - `missing-global-doc`
 - `unknown-doc-tag`
 - `non-literal-expressions-in-assert`
+- `need-check-nil`（IntelliJ-EmmyLua 默认关闭，要用时加进 `diagnostics.enables`）
 
 其余规则默认级别为 `warning`：
 
@@ -312,7 +313,6 @@ EmmyLua Analyzer Rust 推荐把配置写在项目根目录的 `.emmyrc.json` 中
 - `undefined-field`
 - `duplicate-type`
 - `redefined-label`
-- `need-check-nil`
 - `await-in-sync`
 - `return-type-mismatch`
 - `missing-return-value`

@@ -66,7 +66,7 @@ use super::{CheckConfig, check_file, checker::Diagnostic};
 
 /// Run all checks on a single source file and return diagnostics.
 pub(crate) fn check_source(source: &str) -> Vec<Diagnostic> {
-    check_source_with_emmyrc(source, Emmyrc::default())
+    check_source_with_emmyrc(source, crate::test_lib::test_emmyrc())
 }
 
 /// Run all checks on a single source file with a custom emmyrc and return diagnostics.
@@ -133,6 +133,8 @@ fn test_check_config_default_enable_rules() {
     assert!(!config.is_code_enabled(&DiagnosticCode::UnknownDocTag));
     assert!(!config.is_code_enabled(&DiagnosticCode::IncompleteSignatureDoc));
     assert!(!config.is_code_enabled(&DiagnosticCode::NonLiteralExpressionsInAssert));
+    // IntelliJ-EmmyLua: need-check-nil is opt-in.
+    assert!(!config.is_code_enabled(&DiagnosticCode::NeedCheckNil));
     // Lua 5.5 enables IterVariableReassign by default; Lua 5.4 and an
     // unspecified version do not.
     assert!(!config.is_code_enabled(&DiagnosticCode::IterVariableReassign));
@@ -151,7 +153,12 @@ fn test_check_config_default_enable_rules() {
         .diagnostics
         .enables
         .push(DiagnosticCode::UnknownDocTag);
+    emmyrc
+        .diagnostics
+        .enables
+        .push(DiagnosticCode::NeedCheckNil);
     let config = CheckConfig::new(&emmyrc);
+    assert!(config.is_code_enabled(&DiagnosticCode::NeedCheckNil));
     assert!(!config.is_code_enabled(&DiagnosticCode::SyntaxError));
     assert!(config.is_code_enabled(&DiagnosticCode::UnknownDocTag));
 }

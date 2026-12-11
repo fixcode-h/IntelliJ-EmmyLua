@@ -7,6 +7,12 @@ mod tests {
     #[gtest]
     fn test_1() -> Result<()> {
         let mut ws = ProviderVirtualWorkspace::new();
+        let mut emmyrc = Emmyrc::default();
+        emmyrc
+            .diagnostics
+            .enables
+            .push(DiagnosticCode::NeedCheckNil);
+        ws.update_emmyrc(emmyrc);
         ws.def(
             r#"
             ---@class Cast1

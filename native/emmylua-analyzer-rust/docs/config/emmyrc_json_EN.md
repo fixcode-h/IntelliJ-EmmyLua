@@ -299,6 +299,7 @@ Disabled by default:
 - `missing-global-doc`
 - `unknown-doc-tag`
 - `non-literal-expressions-in-assert`
+- `need-check-nil` (off by default in IntelliJ-EmmyLua; add it to `diagnostics.enables` to turn it on)
 
 All remaining built-in rules default to `warning`:
 
@@ -312,7 +313,6 @@ All remaining built-in rules default to `warning`:
 - `undefined-field`
 - `duplicate-type`
 - `redefined-label`
-- `need-check-nil`
 - `await-in-sync`
 - `return-type-mismatch`
 - `missing-return-value`
