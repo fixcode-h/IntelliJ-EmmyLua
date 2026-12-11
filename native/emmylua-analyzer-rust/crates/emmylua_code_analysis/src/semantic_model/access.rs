@@ -1079,7 +1079,6 @@ impl<'db> SemanticModel<'db> {
             index_expr
                 .get_prefix_expr()
                 .map(|prefix| self.prefix_type_for_member_resolution(&prefix))
-                .map(without_nil_component)
         });
         let module_owner = LazyCell::new(|| self.require_module_owner(index_expr));
 
@@ -1551,14 +1550,4 @@ fn member_surface_is_enumerable(ty: &LuaType) -> bool {
             | LuaType::Intersection(_)
             | LuaType::Union(_)
     )
-}
-
-/// `T|nil` / `T?` -> `T` for member resolution: indexing nil is an error anyway, so the
-/// member (definition, highlight, hover) comes from the non-nil part. Only-nil stays as is.
-fn without_nil_component(ty: LuaType) -> LuaType {
-    if !matches!(ty, LuaType::Union(_)) {
-        return ty;
-    }
-    let filtered = ty.filter_components(|component| !component.is_nil());
-    if filtered.is_never() { ty } else { filtered }
 }

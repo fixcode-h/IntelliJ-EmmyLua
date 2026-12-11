@@ -26,22 +26,10 @@ impl Default for VirtualWorkspace {
     }
 }
 
-/// Upstream defaults plus need-check-nil, which IntelliJ-EmmyLua turns off by
-/// default (`is_code_default_enable`); the upstream tests expect it on.
-pub fn test_emmyrc() -> Emmyrc {
-    let mut emmyrc = Emmyrc::default();
-    emmyrc
-        .diagnostics
-        .enables
-        .push(DiagnosticCode::NeedCheckNil);
-    emmyrc
-}
-
 impl VirtualWorkspace {
     pub fn new() -> Self {
         let generator = VirtualUrlGenerator::new();
         let mut analysis = EmmyLuaAnalysis::new();
-        analysis.update_config(Arc::new(test_emmyrc()));
         let base = &generator.base;
         analysis.add_main_workspace(base.clone());
         VirtualWorkspace {
@@ -55,7 +43,6 @@ impl VirtualWorkspace {
     pub fn new_with_init_std_lib() -> Self {
         let generator = VirtualUrlGenerator::new();
         let mut analysis = EmmyLuaAnalysis::new();
-        analysis.update_config(Arc::new(test_emmyrc()));
         analysis.init_std_lib(None);
         let base = &generator.base;
         analysis.add_main_workspace(base.clone());
@@ -244,7 +231,7 @@ impl VirtualWorkspace {
     }
 
     pub fn enable_check(&mut self, diagnostic_code: DiagnosticCode) {
-        let mut emmyrc = test_emmyrc();
+        let mut emmyrc = Emmyrc::default();
         emmyrc.diagnostics.enables.push(diagnostic_code);
         self.analysis.diagnostic.update_config(Arc::new(emmyrc));
     }
@@ -286,7 +273,7 @@ impl VirtualWorkspace {
     }
 
     pub fn enable_full_diagnostic(&mut self) {
-        let mut emmyrc = test_emmyrc();
+        let mut emmyrc = Emmyrc::default();
         let mut enables = emmyrc.diagnostics.enables;
         enables.push(DiagnosticCode::IncompleteSignatureDoc);
         enables.push(DiagnosticCode::MissingGlobalDoc);

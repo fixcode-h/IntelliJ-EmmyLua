@@ -165,9 +165,6 @@ pub fn is_code_default_enable(code: &DiagnosticCode, level: LuaLanguageLevel) ->
         DiagnosticCode::IncompleteSignatureDoc => false,
         DiagnosticCode::MissingGlobalDoc => false,
         DiagnosticCode::UnknownDocTag => false,
-        // IntelliJ-EmmyLua: `---@field x T|nil` is the common way to say "set later";
-        // warning on every `x:Method()` is noise. Opt in via `diagnostics.enables`.
-        DiagnosticCode::NeedCheckNil => false,
         // ... handle other variants
 
         // neovim-code-style

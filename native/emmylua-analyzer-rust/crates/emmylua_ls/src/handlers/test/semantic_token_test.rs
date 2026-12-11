@@ -122,42 +122,6 @@ m.foo()
         )?;
         Ok(())
     }
-    /// `---@field Sys T|nil` / `T?`: the method on the field is highlighted like on `T`.
-    #[gtest]
-    fn test_method_on_nil_union_field_is_highlighted() -> Result<()> {
-        let source = r#"
-            ---@class HD_System
-            local HD_System = {}
-
-            function HD_System:UpdateSlot(id)
-            end
-
-            ---@class Owner
-            ---@field Sys FIELD core system
-            local Owner = {}
-
-            function Owner:Run()
-                self.Sys:UpdateSlot(1)
-            end
-            "#;
-        let call_line = |data: &[u32]| {
-            decode(data)
-                .into_iter()
-                .filter(|token| token.0 == 12)
-                .collect::<Vec<_>>()
-        };
-        let mut ws = ProviderVirtualWorkspace::new();
-        let expected =
-            call_line(&ws.get_semantic_token_data(&source.replace("FIELD", "HD_System"))?);
-        let method = SemanticTokenTypeKind::Method.to_u32();
-        verify_that!(&expected, contains(eq(&(12, 25, 10, method, 0))))?;
-        for field in ["HD_System|nil", "HD_System?"] {
-            let mut ws = ProviderVirtualWorkspace::new();
-            let tokens = call_line(&ws.get_semantic_token_data(&source.replace("FIELD", field))?);
-            verify_eq!(&tokens, &expected)?;
-        }
-        Ok(())
-    }
     #[gtest]
     fn test_local_function() -> Result<()> {
         let mut ws = ProviderVirtualWorkspace::new();
