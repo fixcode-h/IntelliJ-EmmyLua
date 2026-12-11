@@ -1068,6 +1068,15 @@ impl<'db> SemanticModel<'db> {
         });
         result
     }
+    /// Declared type of the member an index expression resolves to (`---@field x T|nil` -> `T|nil`),
+    /// ignoring flow narrowing. Used when the narrowed prefix type comes back unknown: after
+    /// `if self.x == nil then return end`, the narrowing of `self.x` inside the
+    /// `self.x:Method()` it guards re-enters this resolution and yields unknown.
+    fn declared_member_type(&self, index_expr: &LuaIndexExpr) -> Option<LuaType> {
+        let member_id = self.resolve_member(index_expr)?.member_id?;
+        let ty = self.type_of_member(&member_id)?;
+        (!matches!(ty, LuaType::Unknown | LuaType::Any)).then_some(ty)
+    }
     pub(crate) fn resolve_member_impl(&self, index_expr: &LuaIndexExpr) -> Option<ResolvedMember> {
         let member_use = self.member_use(index_expr.get_syntax_id())?;
         let owner = member_use.owner.clone()?;
@@ -1078,7 +1087,16 @@ impl<'db> SemanticModel<'db> {
         let prefix_ty = LazyCell::new(|| {
             index_expr
                 .get_prefix_expr()
-                .map(|prefix| self.prefix_type_for_member_resolution(&prefix))
+                .map(|prefix| {
+                    let ty = self.prefix_type_for_member_resolution(&prefix);
+                    if matches!(ty, LuaType::Unknown)
+                        && let LuaExpr::IndexExpr(prefix_index) = &prefix
+                        && let Some(declared) = self.declared_member_type(prefix_index)
+                    {
+                        return declared;
+                    }
+                    ty
+                })
                 .map(without_nil_component)
         });
         let module_owner = LazyCell::new(|| self.require_module_owner(index_expr));
