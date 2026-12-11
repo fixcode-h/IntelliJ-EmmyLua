@@ -206,6 +206,71 @@ mod tests {
     }
 
     #[gtest]
+    fn test_goto_method_on_nil_union_field_after_guard() -> Result<()> {
+        let mut ws = ProviderVirtualWorkspace::new();
+        ws.def_file(
+            "sys.lua",
+            r#"
+                ---@class HD_System
+                local HD_System = {}
+
+                function HD_System:UpdateSlot(id)
+                end
+                return HD_System
+            "#,
+        );
+        check!(ws.check_definition(
+            r#"
+                ---@class Owner
+                ---@field Sys HD_System|nil core system
+                local Owner = {}
+
+                function Owner:Run()
+                    if self.Sys == nil then
+                        return false
+                    end
+                    return self.Sys:Update<??>Slot(1) == true
+                end
+            "#,
+            vec![Expected {
+                file: "sys.lua".to_string(),
+                line: 4
+            }]
+        ));
+        Ok(())
+    }
+
+    #[gtest]
+    fn test_goto_method_after_nil_guard_variants() -> Result<()> {
+        for (i, body) in [
+            "if self.Sys == nil then return false end\n return self.Sys:Update<??>Slot(1)",
+            "if not self.Sys then return false end\n return self.Sys:Update<??>Slot(1)",
+            "if self.Sys == nil then return end\n self.Sys:Update<??>Slot(1)",
+            "local s = self.Sys\n if s == nil then return end\n s:Update<??>Slot(1)",
+            "if self.Sys ~= nil then self.Sys:Update<??>Slot(1) end",
+            "if self.Sys == nil then return end\n local s = self.Sys\n s:Update<??>Slot(1)",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let mut ws = ProviderVirtualWorkspace::new();
+            ws.def_file("sys.lua", "---@class HD_System\nlocal HD_System = {}\nfunction HD_System:UpdateSlot(id)\nend\nreturn HD_System\n");
+            let src = format!(
+                "---@class Owner\n---@field Sys HD_System|nil core\nlocal Owner = {{}}\nfunction Owner:Run()\n{body}\nend\n"
+            );
+            let r = ws.check_definition(
+                &src,
+                vec![Expected {
+                    file: "sys.lua".to_string(),
+                    line: 2,
+                }],
+            );
+            assert!(r.is_ok(), "variant {i}: {body}");
+        }
+        Ok(())
+    }
+
+    #[gtest]
     fn test_goto_label_definition() -> Result<()> {
         let mut ws = ProviderVirtualWorkspace::new();
         check!(ws.check_definition(
