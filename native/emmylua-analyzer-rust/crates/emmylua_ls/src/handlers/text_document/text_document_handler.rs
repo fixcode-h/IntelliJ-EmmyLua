@@ -49,19 +49,41 @@ pub async fn process_did_open_text_document(
         return None;
     }
 
-    // Update file and get diagnostic settings
-    let (file_id, interval) = context
-        .analysis()
-        .update(|analysis| {
-            let file_id = analysis.update_file_by_uri(&uri, Some(text));
+    // IntelliJ-EmmyLua: opening a file whose text the index already has (the
+    // usual case: the file is unchanged on disk) changes nothing, so skip the
+    // update. An update takes the write lock, which waits for every request
+    // still running (a slow file's diagnostics, say), and the highlighting the
+    // editor asks for next waits behind it.
+    let unchanged = context.analysis().with_snapshot(|analysis| {
+        let file_id = analysis.get_file_id(&uri)?;
+        (analysis.db.get_file_text(file_id) == Some(text.as_str())).then(|| {
             let interval = analysis
                 .get_emmyrc()
                 .diagnostics
                 .diagnostic_interval
                 .unwrap_or(500);
-            (file_id, interval)
+            (Some(file_id), interval)
         })
-        .await;
+    });
+
+    // Update file and get diagnostic settings
+    let (file_id, interval) = match unchanged.flatten() {
+        Some(unchanged) => unchanged,
+        None => {
+            context
+                .analysis()
+                .update(|analysis| {
+                    let file_id = analysis.update_file_by_uri(&uri, Some(text));
+                    let interval = analysis
+                        .get_emmyrc()
+                        .diagnostics
+                        .diagnostic_interval
+                        .unwrap_or(500);
+                    (file_id, interval)
+                })
+                .await
+        }
+    };
     let supports_pull = context.lsp_features().supports_pull_diagnostic();
 
     // Schedule diagnostic task without holding any locks

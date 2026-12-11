@@ -16,7 +16,12 @@ impl RegisterCapabilities for DiagnosticCapabilities {
             Some(DiagnosticServerCapabilities::Options(DiagnosticOptions {
                 identifier: Some("EmmyLua".to_string()),
                 inter_file_dependencies: true,
-                workspace_diagnostics: true,
+                // IntelliJ-EmmyLua: LSP4IJ 0.30 pulls `workspace/diagnostic` whenever
+                // the server offers it, which diagnosed every workspace file at
+                // startup and after each save even with workspace diagnostics
+                // turned off. While that ran, opening or editing a file waited
+                // for the file being diagnosed, so highlighting came seconds late.
+                workspace_diagnostics: crate::context::workspace_diagnostics_enabled(),
                 ..Default::default()
             }))
     }

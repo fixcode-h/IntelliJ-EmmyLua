@@ -67,6 +67,7 @@ cd native/emmylua-analyzer-rust && cargo test -p emmylua_ls -p emmylua_code_anal
 | 成员解析：前缀类型是含 `nil` 的联合（`---@field X T|nil`、`T?`）时去掉 `nil` 再找成员（`resolve_member_impl` 的 `without_nil_component`；只剩 `nil` 时不变） | 上游只认单个命名类型，`self.X:Method()` 跳转、悬停、方法高亮全失效（补全本来就行）；对 nil 取成员本身是错，由 `need-check-nil` 报（下一条起默认关闭）。kong / koreader 诊断逐条一致。回归测试 `*_nil_union_field` |
 | `need-check-nil` 默认关闭（`is_code_default_enable`），要用时在 `.emmyrc.json` 的 `diagnostics.enables` 里加；上游测试经 `test_lib::test_emmyrc` 照旧开着它跑 | 用户 2026-12-11 定：`---@field X T|nil` 是「以后再赋值」的常见写法，每处 `self.X:Method()` 都报「可能为 nil」是噪音 |
 | 成员解析：前缀推出来是 unknown 时回退到它解析到的字段的声明类型（`declared_member_type`） | `if self.X == nil then return end` 之后，`self.X:Method()` 里 `self.X` 的流程收窄会回到这次成员解析，重入得到 unknown，判空后的调用全都跳不过去。kong / koreader 诊断逐条一致。回归测试 `test_goto_method_after_nil_guard_variants` |
+| `EMMYLUA_WORKSPACE_DIAGNOSTICS=0` 时不声明 `workspaceDiagnostics`，客户端照样来要 `workspace/diagnostic` 就一直挂着到它取消；打开文件时文本和索引里的一样就不更新（`process_did_open_text_document`）；读磁盘文件时 `\r\n` 换成 `\n`（`read_file_with_encoding`） | LSP4IJ 0.30 只要服务器声明了就主动拉工作区诊断，插件关着「诊断整个工作区」也照样整遍诊断（启动时、每次保存后）。更新要拿写锁，得等所有还在跑的请求（正在诊断的文件、打开着的大文件的诊断）做完，之后的着色请求又排在更新后面：小文件打开后 2–7 秒才有函数颜色。IntelliJ 发来的文本是 `\n` 换行，磁盘上 `\r\n` 的文件原来永远对不上。样例里先开一个诊断要 4 秒的文件再开小文件，着色 4.7–5.7 秒 → 1–40 毫秒；新旧版本对 CRLF 工作区的着色、诊断、大纲、跳转、引用、悬停逐条一致 |
 
 真实代码上的效果（`emmylua_check`，`unnecessary-if` 条数）：koreader 1818 → 595，apisix 947 → 330；`need-check-nil` 也少了约 1000 条（kong）。剩下的多是返回字面量的桩函数（`isAndroid = function() return false end`，子类运行时覆盖）这类类型上说得通的情况。
 
