@@ -35,6 +35,43 @@ mod tests {
         })
     }
 
+    /// `---@field Sys T|nil` / `T?`: `self.Sys:` completes the methods of `T`.
+    #[gtest]
+    fn test_completion_on_nil_union_field() -> Result<()> {
+        let source = r#"
+            ---@class HD_System
+            local HD_System = {}
+
+            function HD_System:UpdateSlot(id)
+            end
+
+            ---@class Owner
+            ---@field Sys FIELD core system
+            local Owner = {}
+
+            function Owner:Run()
+                self.Sys:UpdateSlot(1)
+            end
+            "#
+        .replace("self.Sys:UpdateSlot(1)", "self.Sys:<??>");
+        for field in ["HD_System|nil", "HD_System?"] {
+            let mut ws = ProviderVirtualWorkspace::new();
+            let items = get_completion_items(
+                &mut ws,
+                &source.replace("FIELD", field),
+                CompletionTriggerKind::TRIGGER_CHARACTER,
+            )?;
+            verify_that!(
+                items
+                    .iter()
+                    .map(|item| item.label.clone())
+                    .collect::<Vec<_>>(),
+                contains(eq("UpdateSlot"))
+            )?;
+        }
+        Ok(())
+    }
+
     #[gtest]
     fn test_require_completion_skips_removed_module() -> Result<()> {
         let mut ws = ProviderVirtualWorkspace::new();
