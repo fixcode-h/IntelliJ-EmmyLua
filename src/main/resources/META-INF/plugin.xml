@@ -1,4 +1,4 @@
-<idea-plugin xmlns:xi="http://www.w3.org/2001/XInclude">
+<idea-plugin xmlns:xi="http://www.w3.org/2001/XInclude" require-restart="true">
     <id>com.fixcode.emmylua.enhanced</id>
     <name>EmmyLua Enhanced</name>
     <vendor email="hi1778750163@gmail.com" url="https://github.com/fixcode-h/IntelliJ-EmmyLua">fixcode</vendor>

@@ -20,6 +20,7 @@
 - 崩溃兜底（`lsp/EmmyLuaServerEvents`）：emmylua_ls 崩了不会发进度 end，服务器停止或 stderr 报栈溢出时取消还在跑的进度条，并用 IDEA 通知（组 `EmmyLua Language Server`）说明崩在哪个文件；emmylua_ls 自己按栈用量放弃过深的推断（`crash_context`，见 `FORK.md`），正常不该再栈溢出。
 - 版本：`gradle.properties` 的 `lsp4ijVersion`、`emmyLuaLsVersion`（我们这份 emmylua_ls 基于的上游版本）。
 - emmylua_ls 自己维护（用户 2026-12-07 定）：源码在 `native/emmylua-analyzer-rust`（导入自上游主干 da8bf4c，比最新发布版 0.25.1 新，用户 2026-12-07 选的；改动记在它的 `FORK.md`），出包由 `.github/workflows/emmylua-ls.yml` 现编各平台 emmylua_ls 和 luafmt，不再下载上游的预编译版；本地用 `.github/scripts/build-emmylua-ls.sh` 编本机平台到 `build/emmylua-ls/`，Gradle 放进插件的 `server/<平台>/`。改 Rust 代码后跑 `cargo test -p emmylua_ls -p emmylua_code_analysis`。从上游移植修复时在 `FORK.md` 记一笔来源提交。
+- `plugin.xml` 声明 `require-restart="true"`：插件在 IDE 进程里起 MCP 的 HTTP 服务、调试器线程、emmylua_ls 进程，还有不少单例，热卸载总卸不干净，IDE 每次更新都弹「插件未完全卸载，建议重启」（用户 2026-12-12 嫌烦）。声明后更新直接提示重启，不再先试热卸载。
 - 包名 `com.fixcode.intellij.lua`。新文件不加文件头；从上游 EmmyLua 派生、仍保留上游代码的文件保留原 Apache 版权头。持久化名字（`@State` 名、存储文件、插件 ID、语言 ID `Lua`、文件类型名 `lua`、运行配置和断点类型 ID）不改。
 
 ## MCP 工具规范
