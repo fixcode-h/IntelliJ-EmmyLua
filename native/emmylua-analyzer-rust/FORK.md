@@ -64,6 +64,7 @@ cd native/emmylua-analyzer-rust && cargo test -p emmylua_ls -p emmylua_code_anal
 | 日志：`rebuild caches` 各阶段带上常驻内存（Linux） | 量内存分布用 |
 | `workspace/executeCommand` 的 `emmy.ping`：不带参数时主循环收到就回 `{"alive": true, "loading": 是否在加载}`（`main_loop_ping`，加载期间也不排队、不拿分析锁）；带 `{"analysis": true}` 时作为普通请求拿一次分析读锁再回。日志文件启动时不再清空，上一次的改名为 `<名字>.prev.log`（`logger/mod.rs`） | IDE 回到前台时用它判断服务器是死了、在加载还是卡住（插件 `lsp/EmmyLuaServerRecovery`）；崩溃后插件自动重启，原来一重启就把崩溃前的日志清掉了。见 `docs/design/lsp-lifecycle.md` |
 | `emmylua_check`：环境变量 `EMMYLUA_CHECK_RELEASE_CACHES=1` 时建完索引先 `release_all_file_caches`，检查时语法树、流程图、使用点都由文本重建；`examples/regression_bench.rs` 按 `.emmyrc.json` 加载工作区，输出加载、空闲内存、编辑延迟、整遍诊断的 JSON | 回归把关（`tools/regression`）：每次改动对三个开源项目和生成的 UE 项目逐条对比诊断（两种方式都要和基线一样）、性能对基线卡门槛 |
+| 工作区文件按名字排序再读（`vfs/loader.rs`，`WalkDir::sort_by_file_name`）：原来按目录的物理顺序，不同文件系统顺序不同，几个文件给同一个全局变量赋值时谁说了算跟着变，同一份代码在不同机器上诊断不一样（kong 的 `ngx` 相关 unnecessary-if、param-type-mismatch 差十几条）。排序后各机器一致，回归基线才能在 CI 上对上。 | `crates/emmylua_code_analysis/src/vfs/loader.rs` |
 | `examples/load_workspace.rs` | 量冷启动：`cargo run --release -p emmylua_code_analysis --example load_workspace -- <目录>` |
 | `examples/edit_file.rs` | 量编辑延迟：`cargo run --release -p emmylua_code_analysis --example edit_file -- <目录> <相对路径> [次数]`，每次在第 1 行后插一行再增量更新 |
 | 成员解析：前缀类型是含 `nil` 的联合（`---@field X T|nil`、`T?`）时去掉 `nil` 再找成员（`resolve_member_impl` 的 `without_nil_component`；只剩 `nil` 时不变） | 上游只认单个命名类型，`self.X:Method()` 跳转、悬停、方法高亮全失效（补全本来就行）；对 nil 取成员本身是错，由 `need-check-nil` 报（下一条起默认关闭）。kong / koreader 诊断逐条一致。回归测试 `*_nil_union_field` |

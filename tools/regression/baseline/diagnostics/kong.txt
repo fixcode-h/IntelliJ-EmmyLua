@@ -26,6 +26,8 @@ kong/api/api_helpers.lua:158:9 [redefined-local] Redefined local variable `ipair
 kong/api/api_helpers.lua:169:19 [param-type-mismatch] expected `integer` but found `{ [fname]: unknown }`.
 kong/api/api_helpers.lua:171:23 [param-type-mismatch] expected `(std.metatable|table)?` but found `nil`.
 kong/api/api_helpers.lua:220:25 [param-type-mismatch] expected `(std.metatable|table)?` but found `nil`.
+kong/api/api_helpers.lua:280:37 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `nil`.
+kong/api/api_helpers.lua:290:6 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 kong/api/api_helpers.lua:298:3 [preferred-local-alias] Prefer use local alias variable `header`
 kong/api/api_helpers.lua:299:3 [preferred-local-alias] Prefer use local alias variable `header`
 kong/api/api_helpers.lua:304:7 [preferred-local-alias] Prefer use local alias variable `header`
@@ -114,6 +116,7 @@ kong/api/routes/filter_chains.lua:175:33 [param-type-mismatch] expected `integer
 kong/api/routes/filter_chains.lua:99:17 [redefined-local] Redefined local variable `err_t`
 kong/api/routes/health.lua:16:26 [unused] dao is never used, if this is intentional, prefix it with an underscore: _dao
 kong/api/routes/health.lua:16:31 [unused] helpers is never used, if this is intentional, prefix it with an underscore: _helpers
+kong/api/routes/kong.lua:120:25 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `nil`.
 kong/api/routes/kong.lua:13:38 [unresolved-require] Cannot resolve module `ngx.errlog`.
 kong/api/routes/kong.lua:151:20 [unused] self is never used, if this is intentional, prefix it with an underscore: _self
 kong/api/routes/kong.lua:151:26 [unused] dao is never used, if this is intentional, prefix it with an underscore: _dao
@@ -148,6 +151,7 @@ kong/api/routes/kong.lua:74:26 [unused] dao is never used, if this is intentiona
 kong/api/routes/kong.lua:74:31 [unused] helpers is never used, if this is intentional, prefix it with an underscore: _helpers
 kong/api/routes/kong.lua:75:49 [param-type-mismatch] expected `(std.metatable|table)?` but found `nil`.
 kong/api/routes/plugins.lua:141:48 [param-type-mismatch] expected `(std.metatable|table)?` but found `nil`.
+kong/api/routes/plugins.lua:142:22 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `nil`.
 kong/api/routes/tags.lua:9:30 [unused] helpers is never used, if this is intentional, prefix it with an underscore: _helpers
 kong/api/routes/tags.lua:9:39 [unused] parent is never used, if this is intentional, prefix it with an underscore: _parent
 kong/api/routes/upstreams.lua:112:6 [unnecessary-if] Impossible `if` statement: this condition is always falsy
@@ -301,6 +305,7 @@ kong/clustering/data_plane.lua:166:13 [type-not-found] Type 'resty.websocket.cli
 kong/clustering/data_plane.lua:192:21 [undefined-field] Undefined field: `send_binary`
 kong/clustering/data_plane.lua:206:21 [undefined-field] Undefined field: `conf`
 kong/clustering/data_plane.lua:217:54 [redefined-local] Redefined local variable `premature`
+kong/clustering/data_plane.lua:224:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 kong/clustering/data_plane.lua:245:6 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 kong/clustering/data_plane.lua:251:54 [redefined-local] Redefined local variable `premature`
 kong/clustering/data_plane.lua:284:17 [redefined-local] Redefined local variable `err`
@@ -727,6 +732,8 @@ kong/cmd/utils/process_secrets.lua:5:24 [unresolved-require] Cannot resolve modu
 kong/cmd/utils/process_secrets.lua:6:24 [unresolved-require] Cannot resolve module `resty.openssl.digest`.
 kong/cmd/utils/process_secrets.lua:7:22 [unresolved-require] Cannot resolve module `resty.openssl.rand`.
 kong/cmd/utils/process_secrets.lua:87:14 [redefined-local] Redefined local variable `err`
+kong/cmd/utils/timer.lua:10:6 [unnecessary-if] Impossible `if` statement: this condition is always falsy
+kong/cmd/utils/timer.lua:4:6 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 kong/cmd/utils/tty.lua:1:21 [unresolved-require] Cannot resolve module `ffi`.
 kong/cmd/vault.lua:30:11 [inject-field] Fields cannot be injected into the reference of `packagelib` for `path`.
 kong/cmd/vault.lua:3:25 [unresolved-require] Cannot resolve module `pl.path`.
@@ -791,7 +798,6 @@ kong/conf_loader/parse.lua:246:6 [unnecessary-if] Unnecessary `if` statement: th
 kong/conf_loader/parse.lua:256:15 [undefined-field] Undefined field `info`.
 kong/conf_loader/parse.lua:297:55 [redundant-parameter] expected 1 parameters but found 2
 kong/conf_loader/parse.lua:299:55 [redundant-parameter] expected 1 parameters but found 2
-kong/conf_loader/parse.lua:47:6 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 kong/conf_loader/parse.lua:4:25 [unresolved-require] Cannot resolve module `pl.path`.
 kong/conf_loader/parse.lua:5:28 [unresolved-require] Cannot resolve module `socket.url`.
 kong/conf_loader/parse.lua:6:24 [unresolved-require] Cannot resolve module `pl.tablex`.
@@ -1194,7 +1200,6 @@ kong/db/schema/entities/certificates.lua:3:30 [unresolved-require] Cannot resolv
 kong/db/schema/entities/keys.lua:3:23 [unresolved-require] Cannot resolve module `cjson.safe`.
 kong/db/schema/entities/keys.lua:85:37 [param-type-mismatch] expected `any` but found `nil`.
 kong/db/schema/entities/routes.lua:50:26 [unresolved-require] Cannot resolve module `resty.router.router`.
-kong/db/schema/entities/routes_subschemas.lua:70:4 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 kong/db/schema/entities/services.lua:13:23 [undefined-field] Undefined field: `pow`
 kong/db/schema/entities/services.lua:3:21 [unresolved-require] Cannot resolve module `socket.url`.
 kong/db/schema/entities/vaults.lua:11:6 [unnecessary-if] Impossible `if` statement: this condition is always falsy
@@ -1205,7 +1210,6 @@ kong/db/schema/init.lua:1045:26 [param-type-mismatch] expected `(std.metatable|t
 kong/db/schema/init.lua:1155:8 [unnecessary-if] Unnecessary `if` statement: this condition is always truthy
 kong/db/schema/init.lua:1198:17 [unbalanced-assignments] The value is assigned as `nil` because the number of values is not enough.
 kong/db/schema/init.lua:11:34 [unresolved-require] Cannot resolve module `pl.tablex`.
-kong/db/schema/init.lua:1225:14 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 kong/db/schema/init.lua:1273:33 [param-type-mismatch] expected `integer` but found `string`.
 kong/db/schema/init.lua:12:29 [unresolved-require] Cannot resolve module `pl.tablex`.
 kong/db/schema/init.lua:1337:6 [unnecessary-if] Impossible `if` statement: this condition is always falsy
@@ -1223,7 +1227,7 @@ kong/db/schema/init.lua:1815:33 [undefined-field] Undefined field: `shorthand_fi
 kong/db/schema/init.lua:1816:6 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 kong/db/schema/init.lua:1843:21 [redefined-local] Redefined local variable `deprecation`
 kong/db/schema/init.lua:1880:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
-kong/db/schema/init.lua:1895:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
+kong/db/schema/init.lua:1895:8 [unnecessary-if] Unnecessary `if` statement: this condition is always truthy
 kong/db/schema/init.lua:190:19 [param-type-mismatch] expected `integer` but found `string`.
 kong/db/schema/init.lua:192:19 [param-type-mismatch] expected `integer` but found `string`.
 kong/db/schema/init.lua:1944:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
@@ -1259,7 +1263,6 @@ kong/db/schema/init.lua:635:15 [redefined-local] Redefined local variable `ok`
 kong/db/schema/init.lua:647:34 [preferred-local-alias] Prefer use local alias variable `names`
 kong/db/schema/init.lua:664:32 [preferred-local-alias] Prefer use local alias variable `names`
 kong/db/schema/init.lua:7:30 [unresolved-require] Cannot resolve module `cjson.safe`.
-kong/db/schema/init.lua:903:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 kong/db/schema/json.lua:7:26 [unresolved-require] Cannot resolve module `resty.lrucache`.
 kong/db/schema/json.lua:8:28 [unresolved-require] Cannot resolve module `resty.ljsonschema`.
 kong/db/schema/json.lua:9:28 [unresolved-require] Cannot resolve module `resty.ljsonschema.metaschema`.
@@ -1312,7 +1315,6 @@ kong/db/schema/others/declarative_config.lua:966:13 [redefined-local] Redefined 
 kong/db/schema/others/declarative_config.lua:980:27 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `nil`.
 kong/db/schema/others/declarative_config.lua:995:44 [param-type-mismatch] expected `any` but found `nil`.
 kong/db/schema/others/declarative_config.lua:999:33 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `table?`.
-kong/db/schema/others/wasm_filter.lua:29:4 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 kong/db/schema/plugin_loader.lua:47:31 [undefined-field] Undefined field: `validate`
 kong/db/schema/topological_sort.lua:71:12 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 kong/db/schema/typedefs.lua:164:51 [param-type-mismatch] expected `any` but found `nil`.
@@ -1338,10 +1340,6 @@ kong/db/strategies/connector.lua:150:18 [undefined-field] Undefined field: `data
 kong/db/strategies/connector.lua:156:18 [undefined-field] Undefined field: `database`
 kong/db/strategies/connector.lua:15:19 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
 kong/db/strategies/connector.lua:21:19 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
-kong/db/strategies/connector.lua:42:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
-kong/db/strategies/connector.lua:46:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
-kong/db/strategies/connector.lua:56:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
-kong/db/strategies/connector.lua:60:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 kong/db/strategies/connector.lua:70:63 [undefined-field] Undefined field: `database`
 kong/db/strategies/connector.lua:75:65 [undefined-field] Undefined field: `database`
 kong/db/strategies/connector.lua:81:18 [undefined-field] Undefined field: `database`
@@ -2038,7 +2036,6 @@ kong/pdk/response.lua:1121:12 [unnecessary-if] Impossible `if` statement: this c
 kong/pdk/response.lua:1160:18 [param-type-mismatch] expected `string` but found `(string|(nil,string))`.
 kong/pdk/response.lua:15:24 [unresolved-require] Cannot resolve module `string.buffer`.
 kong/pdk/response.lua:16:23 [unresolved-require] Cannot resolve module `cjson.safe`.
-kong/pdk/response.lua:40:4 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 kong/pdk/response.lua:41:24 [unresolved-require] Cannot resolve module `ngx.resp`.
 kong/pdk/response.lua:65:26 [unused] major_version is never used, if this is intentional, prefix it with an underscore: _major_version
 kong/pdk/response.lua:715:10 [unnecessary-if] Impossible `if` statement: this condition is always falsy
@@ -2441,6 +2438,7 @@ kong/plugins/prometheus/exporter.lua:12:36 [undefined-field] Undefined field `ge
 kong/plugins/prometheus/exporter.lua:14:17 [undefined-field] Undefined field `get_all_upstreams`.
 kong/plugins/prometheus/exporter.lua:14:8 [preferred-local-alias] Prefer use local alias variable `get_all_upstreams`
 kong/plugins/prometheus/exporter.lua:15:23 [assign-type-mismatch] expected `nil` but found `fun()`. expected `nil`, found `fun()`
+kong/plugins/prometheus/exporter.lua:202:30 [param-type-mismatch] expected `string` but found `nil`.
 kong/plugins/prometheus/exporter.lua:205:26 [unresolved-require] Cannot resolve module `resty.openssl.x509`.
 kong/plugins/prometheus/exporter.lua:309:16 [assign-type-mismatch] expected `string` but found `nil`. expected `string`, found `nil`
 kong/plugins/prometheus/exporter.lua:314:33 [assign-type-mismatch] expected `integer` but found `string`. expected `integer`, found `string`
@@ -2851,7 +2849,6 @@ kong/router/fields.lua:470:31 [undefined-field] Undefined field: `fields`
 kong/router/fields.lua:88:51 [redundant-parameter] expected 1 parameters but found 2
 kong/router/init.lua:25:15 [undefined-field] Undefined field: `trad`
 kong/router/init.lua:33:15 [undefined-field] Undefined field: `trad`
-kong/router/init.lua:63:47 [redundant-parameter] expected 3 parameters but found 4
 kong/router/traditional.lua:1107:14 [preferred-local-alias] Prefer use local alias variable `match_rules`
 kong/router/traditional.lua:1107:46 [redefined-local] Redefined local variable `route_t`
 kong/router/traditional.lua:1107:55 [redefined-local] Redefined local variable `ctx`
@@ -2960,6 +2957,7 @@ kong/runloop/balancer/consistent_hashing.lua:75:23 [undefined-field] Undefined f
 kong/runloop/balancer/consistent_hashing.lua:76:25 [undefined-field] Undefined field: `balancer`
 kong/runloop/balancer/healthcheckers.lua:217:29 [unresolved-require] Cannot resolve module `pl.file`.
 kong/runloop/balancer/healthcheckers.lua:23:25 [unresolved-require] Cannot resolve module `resty.healthcheck`.
+kong/runloop/balancer/healthcheckers.lua:269:10 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 kong/runloop/balancer/healthcheckers.lua:289:61 [redundant-parameter] expected 2 parameters but found 3
 kong/runloop/balancer/init.lua:178:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 kong/runloop/balancer/init.lua:318:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
@@ -3047,6 +3045,7 @@ kong/runloop/certificate.lua:480:28 [param-type-mismatch] expected `(V[]|table<i
 kong/runloop/certificate.lua:482:16 [redefined-local] Redefined local variable `field`
 kong/runloop/certificate.lua:4:25 [unresolved-require] Cannot resolve module `table.new`.
 kong/runloop/certificate.lua:500:17 [unused] v is never used, if this is intentional, prefix it with an underscore: _v
+kong/runloop/certificate.lua:500:28 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `nil`.
 kong/runloop/certificate.lua:7:36 [unresolved-require] Cannot resolve module `resty.openssl.x509.store`.
 kong/runloop/certificate.lua:8:30 [unresolved-require] Cannot resolve module `resty.openssl.x509`.
 kong/runloop/events.lua:120:14 [assign-type-mismatch] expected `string` but found `{ upstream: { id: unknown } }`. expected `string`, found `{ upstream: { id: unknown } }`
@@ -3087,6 +3086,7 @@ kong/runloop/handler.lua:1456:13 [redefined-local] Redefined local variable `ok`
 kong/runloop/handler.lua:1456:17 [redefined-local] Redefined local variable `err`
 kong/runloop/handler.lua:1513:54 [redundant-parameter] expected 0 parameters but found 1
 kong/runloop/handler.lua:1562:52 [redundant-parameter] expected 0 parameters but found 1
+kong/runloop/handler.lua:1647:10 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 kong/runloop/handler.lua:306:6 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 kong/runloop/handler.lua:307:45 [preferred-local-alias] Prefer use local alias variable `id`
 kong/runloop/handler.lua:321:6 [unnecessary-if] Impossible `if` statement: this condition is always falsy
@@ -3110,7 +3110,10 @@ kong/runloop/handler.lua:759:10 [unnecessary-if] Unnecessary `if` statement: thi
 kong/runloop/handler.lua:777:10 [unnecessary-if] Unnecessary `if` statement: this condition is always truthy
 kong/runloop/handler.lua:874:10 [preferred-local-alias] Prefer use local alias variable `get_phase`
 kong/runloop/handler.lua:90:26 [unresolved-require] Cannot resolve module `cjson.safe`.
+kong/runloop/handler.lua:933:10 [unnecessary-if] Impossible `if` statement: this condition is always falsy
+kong/runloop/handler.lua:937:10 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 kong/runloop/handler.lua:940:29 [redundant-parameter] expected 0 parameters but found 1
+kong/runloop/handler.lua:962:29 [assign-type-mismatch] expected `integer` but found `number`. expected `integer`, found `number`
 kong/runloop/log_level.lua:13:29 [unresolved-require] Cannot resolve module `resty.kong.log`.
 kong/runloop/log_level.lua:57:71 [undefined-field] Undefined field: `decode`
 kong/runloop/plugin_servers/init.lua:15:6 [unnecessary-if] Impossible `if` statement: this condition is always falsy
@@ -3126,7 +3129,9 @@ kong/runloop/plugin_servers/plugin.lua:296:8 [unnecessary-if] Impossible `if` st
 kong/runloop/plugin_servers/plugin.lua:2:25 [unresolved-require] Cannot resolve module `ngx.ssl`.
 kong/runloop/plugin_servers/plugin.lua:3:23 [unresolved-require] Cannot resolve module `table.clone`.
 kong/runloop/plugin_servers/process.lua:194:11 [redefined-local] Redefined local variable `pluginserver_timer`
+kong/runloop/plugin_servers/process.lua:196:33 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `nil`.
 kong/runloop/plugin_servers/process.lua:1:23 [unresolved-require] Cannot resolve module `cjson.safe`.
+kong/runloop/plugin_servers/process.lua:211:33 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `nil`.
 kong/runloop/plugin_servers/process.lua:2:25 [unresolved-require] Cannot resolve module `ngx.errlog`.
 kong/runloop/plugin_servers/process.lua:59:15 [redefined-local] Redefined local variable `err`
 kong/runloop/plugin_servers/rpc/mp_rpc.lua:127:18 [undefined-global] undefined global variable: `unpack`
@@ -3318,7 +3323,6 @@ kong/tools/rand.lua:35:36 [unresolved-require] Cannot resolve module `lua_system
 kong/tools/request_aware_table.lua:50:6 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 kong/tools/request_aware_table.lua:8:27 [unresolved-require] Cannot resolve module `table.new`.
 kong/tools/request_aware_table.lua:9:29 [unresolved-require] Cannot resolve module `table.clear`.
-kong/tools/sandbox/init.lua:156:12 [redundant-return-value] Annotations specify that at most 0 return value(s) are required, found 1 returned here instead.
 kong/tools/sandbox/init.lua:254:36 [param-type-mismatch] expected `unknown` but found `nil`.
 kong/tools/sandbox/init.lua:259:36 [param-type-mismatch] expected `unknown` but found `nil`.
 kong/tools/sandbox/init.lua:264:36 [param-type-mismatch] expected `unknown` but found `nil`.
@@ -3331,6 +3335,7 @@ kong/tools/sha256.lua:39:32 [unresolved-require] Cannot resolve module `ngx.base
 kong/tools/sha256.lua:6:26 [unresolved-require] Cannot resolve module `resty.openssl.digest`.
 kong/tools/stream_api.lua:150:17 [redundant-parameter] expected 0 parameters but found 1
 kong/tools/stream_api.lua:155:17 [redundant-parameter] expected 0 parameters but found 1
+kong/tools/stream_api.lua:244:28 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `nil`.
 kong/tools/stream_api.lua:246:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 kong/tools/stream_api.lua:314:21 [redundant-parameter] expected 0 parameters but found 1
 kong/tools/stream_api.lua:318:19 [redundant-parameter] expected 0 parameters but found 1
@@ -3341,7 +3346,6 @@ kong/tools/string.lua:239:6 [unnecessary-if] Impossible `if` statement: this con
 kong/tools/string.lua:24:19 [unresolved-require] Cannot resolve module `pl.stringx`.
 kong/tools/string.lua:30:20 [unresolved-require] Cannot resolve module `pl.stringx`.
 kong/tools/string.lua:350:36 [unresolved-require] Cannot resolve module `ngx.base64`.
-kong/tools/string.lua:387:6 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 kong/tools/string.lua:394:32 [unresolved-require] Cannot resolve module `resty.core.utils`.
 kong/tools/system.lua:13:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 kong/tools/system.lua:1:26 [unresolved-require] Cannot resolve module `pl.utils`.
@@ -4640,6 +4644,7 @@ spec/01-unit/03-conf_loader_spec.lua:102:3 [undefined-global] undefined global v
 spec/01-unit/03-conf_loader_spec.lua:1035:9 [undefined-global] undefined global variable: `it`
 spec/01-unit/03-conf_loader_spec.lua:1046:9 [undefined-global] undefined global variable: `it`
 spec/01-unit/03-conf_loader_spec.lua:1051:11 [undefined-global] undefined global variable: `finally`
+spec/01-unit/03-conf_loader_spec.lua:1052:19 [duplicate-set-field] Duplicate field `get_system_trusted_certs_filepath`.
 spec/01-unit/03-conf_loader_spec.lua:1056:17 [duplicate-set-field] Duplicate field `get_system_trusted_certs_filepath`.
 spec/01-unit/03-conf_loader_spec.lua:1073:17 [redefined-local] Redefined local variable `conf`
 spec/01-unit/03-conf_loader_spec.lua:1073:26 [redefined-local] Redefined local variable `errors`
@@ -6355,6 +6360,7 @@ spec/01-unit/19-hybrid/03-compat_spec.lua:139:3 [undefined-global] undefined glo
 spec/01-unit/19-hybrid/03-compat_spec.lua:142:5 [undefined-global] undefined global variable: `lazy_setup`
 spec/01-unit/19-hybrid/03-compat_spec.lua:177:5 [undefined-global] undefined global variable: `lazy_teardown`
 spec/01-unit/19-hybrid/03-compat_spec.lua:17:3 [undefined-global] undefined global variable: `lazy_teardown`
+spec/01-unit/19-hybrid/03-compat_spec.lua:18:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 spec/01-unit/19-hybrid/03-compat_spec.lua:23:3 [undefined-global] undefined global variable: `describe`
 spec/01-unit/19-hybrid/03-compat_spec.lua:24:5 [undefined-global] undefined global variable: `before_each`
 spec/01-unit/19-hybrid/03-compat_spec.lua:25:5 [undefined-global] undefined global variable: `after_each`
@@ -6528,7 +6534,6 @@ spec/01-unit/21-dns-client/01-utils_spec.lua:368:5 [undefined-global] undefined 
 spec/01-unit/21-dns-client/01-utils_spec.lua:376:5 [undefined-global] undefined global variable: `it`
 spec/01-unit/21-dns-client/01-utils_spec.lua:3:27 [unresolved-require] Cannot resolve module `pl.utils`.
 spec/01-unit/21-dns-client/01-utils_spec.lua:4:30 [unresolved-require] Cannot resolve module `pl.path`.
-spec/01-unit/21-dns-client/01-utils_spec.lua:7:4 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 spec/01-unit/21-dns-client/02-client_spec.lua:1005:14 [duplicate-set-field] Duplicate field `query_func`.
 spec/01-unit/21-dns-client/02-client_spec.lua:1021:3 [undefined-global] undefined global variable: `it`
 spec/01-unit/21-dns-client/02-client_spec.lua:1028:14 [duplicate-set-field] Duplicate field `query_func`.
@@ -6589,7 +6594,6 @@ spec/01-unit/21-dns-client/02-client_spec.lua:194:3 [undefined-global] undefined
 spec/01-unit/21-dns-client/02-client_spec.lua:196:5 [undefined-global] undefined global variable: `describe`
 spec/01-unit/21-dns-client/02-client_spec.lua:197:7 [undefined-global] undefined global variable: `it`
 spec/01-unit/21-dns-client/02-client_spec.lua:1:27 [unresolved-require] Cannot resolve module `pl.utils`.
-spec/01-unit/21-dns-client/02-client_spec.lua:21:4 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 spec/01-unit/21-dns-client/02-client_spec.lua:225:7 [undefined-global] undefined global variable: `it`
 spec/01-unit/21-dns-client/02-client_spec.lua:245:7 [undefined-global] undefined global variable: `it`
 spec/01-unit/21-dns-client/02-client_spec.lua:269:7 [undefined-global] undefined global variable: `it`
@@ -6688,7 +6692,6 @@ spec/01-unit/21-dns-client/03-client_cache_spec.lua:471:38 [unused] self is neve
 spec/01-unit/21-dns-client/03-client_cache_spec.lua:471:44 [unused] original_query_func is never used, if this is intentional, prefix it with an underscore: _original_query_func
 spec/01-unit/21-dns-client/03-client_cache_spec.lua:476:5 [undefined-global] undefined global variable: `it`
 spec/01-unit/21-dns-client/03-client_cache_spec.lua:48:16 [preferred-local-alias] Prefer use local alias variable `query_func`
-spec/01-unit/21-dns-client/03-client_cache_spec.lua:4:4 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 spec/01-unit/21-dns-client/03-client_cache_spec.lua:502:5 [undefined-global] undefined global variable: `it`
 spec/01-unit/21-dns-client/03-client_cache_spec.lua:534:5 [undefined-global] undefined global variable: `it`
 spec/01-unit/21-dns-client/03-client_cache_spec.lua:564:3 [undefined-global] undefined global variable: `describe`
@@ -15259,6 +15262,7 @@ spec/03-plugins/23-rate-limiting/01-schema_spec.lua:7:3 [undefined-global] undef
 spec/03-plugins/23-rate-limiting/01-schema_spec.lua:99:5 [undefined-global] undefined global variable: `it`
 spec/03-plugins/23-rate-limiting/02-policies_spec.lua:105:5 [undefined-global] undefined global variable: `describe`
 spec/03-plugins/23-rate-limiting/02-policies_spec.lua:111:7 [undefined-global] undefined global variable: `lazy_setup`
+spec/03-plugins/23-rate-limiting/02-policies_spec.lua:115:12 [unnecessary-if] Unnecessary `if` statement: this condition is always truthy
 spec/03-plugins/23-rate-limiting/02-policies_spec.lua:122:7 [undefined-global] undefined global variable: `before_each`
 spec/03-plugins/23-rate-limiting/02-policies_spec.lua:126:7 [undefined-global] undefined global variable: `it`
 spec/03-plugins/23-rate-limiting/02-policies_spec.lua:136:7 [undefined-global] undefined global variable: `it`
@@ -15438,6 +15442,7 @@ spec/03-plugins/24-response-rate-limiting/01-schema_spec.lua:89:5 [undefined-glo
 spec/03-plugins/24-response-rate-limiting/01-schema_spec.lua:8:1 [undefined-global] undefined global variable: `describe`
 spec/03-plugins/24-response-rate-limiting/01-schema_spec.lua:9:3 [undefined-global] undefined global variable: `it`
 spec/03-plugins/24-response-rate-limiting/02-policies_spec.lua:15:7 [undefined-global] undefined global variable: `lazy_setup`
+spec/03-plugins/24-response-rate-limiting/02-policies_spec.lua:19:12 [unnecessary-if] Unnecessary `if` statement: this condition is always truthy
 spec/03-plugins/24-response-rate-limiting/02-policies_spec.lua:29:7 [undefined-global] undefined global variable: `before_each`
 spec/03-plugins/24-response-rate-limiting/02-policies_spec.lua:33:7 [undefined-global] undefined global variable: `it`
 spec/03-plugins/24-response-rate-limiting/02-policies_spec.lua:44:7 [undefined-global] undefined global variable: `it`
@@ -18836,6 +18841,7 @@ spec/fixtures/custom_plugins/kong/plugins/rpc-concentrator-test/handler.lua:27:6
 spec/fixtures/custom_plugins/kong/plugins/rpc-concentrator-test/handler.lua:33:25 [unnecessary-assert] Impossible assert: this expression is always falsy; prefer `error()`
 spec/fixtures/custom_plugins/kong/plugins/rpc-concentrator-test/handler.lua:36:35 [unused] capabilities_list is never used, if this is intentional, prefix it with an underscore: _capabilities_list
 spec/fixtures/custom_plugins/kong/plugins/rpc-concentrator-test/handler.lua:7:36 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
+spec/fixtures/custom_plugins/kong/plugins/rpc-concentrator-test/handler.lua:9:29 [param-type-mismatch] expected `(string|number)` but found `nil`.
 spec/fixtures/custom_plugins/kong/plugins/rpc-debug/handler.lua:121:25 [undefined-global] undefined global variable: `loadstring`
 spec/fixtures/custom_plugins/kong/plugins/rpc-debug/handler.lua:91:76 [unused] register_payload is never used, if this is intentional, prefix it with an underscore: _register_payload
 spec/fixtures/custom_plugins/kong/plugins/rpc-debug/handler.lua:92:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
@@ -19034,7 +19040,6 @@ spec/helpers/dns.lua:12:23 [undefined-field] Undefined field: `gettime`
 spec/helpers/dns.lua:13:21 [undefined-field] Undefined field: `sleep`
 spec/helpers/dns.lua:142:9 [redefined-local] Redefined local variable `key`
 spec/helpers/dns.lua:192:9 [redefined-local] Redefined local variable `key`
-spec/helpers/dns.lua:7:4 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 spec/helpers/dns.lua:93:9 [redefined-local] Redefined local variable `key`
 spec/helpers/http_mock.lua:219:11 [type-not-found] Type 'http_mock' not found
 spec/helpers/http_mock.lua:225:15 [undefined-field] Undefined field: `listens`

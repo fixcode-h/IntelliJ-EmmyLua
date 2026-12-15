@@ -112,7 +112,9 @@ class EmmyLuaIdeTest {
             }
         }
 
-        val errors = pluginErrors(context.paths.logsDir)
+        // The starter keeps each run's IDE logs in a `log` folder under
+        // out/ide-tests (the property for it moved between starter versions).
+        val errors = pluginErrors(Path.of("out", "ide-tests").toAbsolutePath())
         assertTrue(errors.isEmpty(), "idea.log has errors from the plugin:\n" + errors.joinToString("\n"))
     }
 
@@ -198,7 +200,7 @@ class EmmyLuaIdeTest {
     /** idea.log 里本插件（包名、emmylua_ls 通知以外的 ERROR）的报错。 */
     private fun pluginErrors(logsDir: Path): List<String> {
         if (!logsDir.exists()) return emptyList()
-        return logsDir.walk().filter { it.isRegularFile() && it.fileName.toString().startsWith("idea") && it.toString().endsWith(".log") }
+        return logsDir.walk().filter { it.isRegularFile() && it.parent.fileName.toString() == "log" && it.fileName.toString().startsWith("idea") && it.toString().endsWith(".log") }
             .flatMap { log -> log.readLines().filter { " ERROR " in it && ("com.fixcode" in it || "EmmyLua" in it) } }
             .toList()
     }
