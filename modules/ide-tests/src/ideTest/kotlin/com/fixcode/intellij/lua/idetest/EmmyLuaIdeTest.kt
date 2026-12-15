@@ -1,0 +1,260 @@
+@file:OptIn(kotlin.io.path.ExperimentalPathApi::class)
+
+package com.fixcode.intellij.lua.idetest
+
+import com.intellij.driver.client.Driver
+import com.intellij.driver.client.Remote
+import com.intellij.driver.client.service
+import com.intellij.driver.model.OnDispatcher
+import com.intellij.driver.sdk.Project
+import com.intellij.driver.sdk.findFile
+import com.intellij.driver.sdk.invokeAction
+import com.intellij.driver.sdk.openEditor
+import com.intellij.driver.sdk.singleProject
+import com.intellij.driver.sdk.waitForIndicators
+import com.intellij.ide.starter.driver.engine.runIdeWithDriver
+import com.intellij.ide.starter.ide.IdeProductProvider
+import com.intellij.ide.starter.models.TestCase
+import com.intellij.ide.starter.plugins.PluginConfigurator
+import com.intellij.ide.starter.project.LocalProjectInfo
+import com.intellij.ide.starter.runner.Starter
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.absolutePathString
+import kotlin.io.path.copyToRecursively
+import kotlin.io.path.createTempDirectory
+import kotlin.io.path.exists
+import kotlin.io.path.isRegularFile
+import kotlin.io.path.readLines
+import kotlin.io.path.walk
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * 用真的 IntelliJ IDEA、真的插件包和插件自带的 emmylua_ls 走一遍用户每天用的路径。
+ * 这些行为以前只能装包后手点（v2.6.31「所有函数跳不过去」就是这样漏出去的）。
+ *
+ * 一次启动里按顺序检查（每一步失败都会说明是哪一步）：
+ * 1. 打开 UE 布局的项目（Content/Script，上层有 .uproject 和 UnLua 的 IntelliSense 声明），等 emmylua_ls 加载完；
+ * 2. 语义着色：打开的文件上有 emmylua_ls 给的语义高亮；
+ * 3. 跳转：`Util.Add` 跳到 Common/Util.lua；`self:RemoveFromParent()` 跳到 UnLua 声明（库目录自动探测）；
+ * 4. 格式化：整个文件格式化后表字段的 `=` 对齐（插件接管的 luafmt）；
+ * 5. 掉线恢复：杀掉 emmylua_ls，几秒内插件自己拉起新进程，跳转照样能用；
+ * 6. idea.log 里没有本插件的报错。
+ */
+class EmmyLuaIdeTest {
+
+    @Test
+    fun dailyWorkflow() {
+        val project = copyFixture()
+        val script = project.resolve("Content/Script")
+        val context = Starter.newContext(
+            "emmylua-daily-workflow",
+            TestCase(IdeProductProvider.IC, LocalProjectInfo(script))
+                .withVersion(System.getProperty("ide.test.version", "2025.2")),
+        ).apply {
+            PluginConfigurator(this)
+                .installPluginFromPluginManager("com.redhat.devtools.lsp4ij", System.getProperty("lsp4ij.version", "0.30.1"))
+                .installPluginFromPath(Path.of(checkNotNull(System.getProperty("path.to.build.plugin")) { "path.to.build.plugin is not set" }))
+        }
+
+        context.runIdeWithDriver().useDriverAndCloseIde {
+            waitForIndicators(5.minutes)
+            val ideProject = singleProject()
+
+            step("semantic highlighting") {
+                openEditor(file(ideProject, "UI/MainMenu.lua"), ideProject)
+                val keys = poll("emmylua_ls semantic highlighting on UI/MainMenu.lua", 3.minutes) {
+                    semanticKeys(ideProject).takeIf { it.isNotEmpty() }
+                }
+                println("semantic highlight keys: $keys")
+            }
+
+            step("go to definition in the workspace") {
+                gotoDeclarationAt(ideProject, "UI/MainMenu.lua", "Util.Add(", "Util.".length)
+                expectEditor(ideProject, "Util.lua", "function Util.Add")
+            }
+
+            step("go to definition in the UnLua IntelliSense library") {
+                gotoDeclarationAt(ideProject, "UI/MainMenu.lua", "self:RemoveFromParent", "self:".length)
+                expectEditor(ideProject, "UE.lua", "function UUserWidget:RemoveFromParent")
+            }
+
+            step("formatting aligns table fields") {
+                openEditor(file(ideProject, "Format/Table.lua"), ideProject)
+                invokeAction("ReformatCode")
+                val text = poll("Format/Table.lua reformatted", 1.minutes) {
+                    editorText(ideProject).takeIf { "a    =" in it }
+                }
+                val columns = text.lines().filter { "=" in it && it.trimStart().first().isLetter() && !it.startsWith("local") }
+                    .map { it.indexOf('=') }
+                assertTrue(columns.size == 2 && columns.distinct().size == 1, "table fields not aligned:\n$text")
+            }
+
+            step("emmylua_ls is restarted after it dies") {
+                val before = emmyluaLsProcesses()
+                assertTrue(before.isNotEmpty(), "no emmylua_ls process found")
+                before.forEach { it.destroyForcibly() }
+                val pids = before.map { it.pid() }.toSet()
+                poll("a new emmylua_ls process", 1.minutes) {
+                    emmyluaLsProcesses().firstOrNull { it.pid() !in pids }
+                }
+                poll("go to definition after the restart", 3.minutes) {
+                    runCatching {
+                        gotoDeclarationAt(ideProject, "UI/MainMenu.lua", "Util.Add(", "Util.".length)
+                        expectEditor(ideProject, "Util.lua", "function Util.Add", timeout = 15.seconds)
+                    }.getOrNull()
+                }
+            }
+        }
+
+        val errors = pluginErrors(context.paths.logsDir)
+        assertTrue(errors.isEmpty(), "idea.log has errors from the plugin:\n" + errors.joinToString("\n"))
+    }
+
+    private fun copyFixture(): Path {
+        val fixture = Path.of(checkNotNull(System.getProperty("emmylua.fixture")) { "emmylua.fixture is not set" })
+        val dir = createTempDirectory("emmylua-ide-test").resolve("ue-project")
+        fixture.copyToRecursively(dir, followLinks = false, overwrite = true)
+        return dir
+    }
+
+    private fun <T> step(name: String, block: () -> T): T {
+        println("=== step: $name")
+        return try {
+            block()
+        } catch (e: Throwable) {
+            throw AssertionError("step failed: $name: ${e.message}", e)
+        }
+    }
+
+    private fun <T : Any> poll(what: String, timeout: Duration, probe: () -> T?): T {
+        val deadline = System.nanoTime() + timeout.inWholeNanoseconds
+        var last: Throwable? = null
+        while (System.nanoTime() < deadline) {
+            try {
+                probe()?.let { return it }
+            } catch (e: Throwable) {
+                last = e
+            }
+            Thread.sleep(500)
+        }
+        throw AssertionError("timed out after $timeout waiting for $what", last)
+    }
+
+    private fun Driver.file(project: Project, relativePath: String) =
+        checkNotNull(findFile(relativePath, project)) { "file not found in the project: $relativePath" }
+
+    private fun Driver.selectedEditor(project: Project): EditorRef? =
+        withContext(OnDispatcher.EDT) { service<FileEditorManagerRef>(project).getSelectedTextEditor() }
+
+    private fun Driver.editorText(project: Project): String =
+        withContext(OnDispatcher.EDT) { service<FileEditorManagerRef>(project).getSelectedTextEditor()?.getDocument()?.getText().orEmpty() }
+
+    /** 打开文件，把光标放在 [anchor] 之后第 [column] 个字符上，执行「转到声明」。 */
+    private fun Driver.gotoDeclarationAt(project: Project, relativePath: String, anchor: String, column: Int) {
+        openEditor(file(project, relativePath), project)
+        withContext(OnDispatcher.EDT) {
+            val editor = checkNotNull(service<FileEditorManagerRef>(project).getSelectedTextEditor()) { "no editor for $relativePath" }
+            val text = editor.getDocument().getText()
+            val at = text.indexOf(anchor)
+            check(at >= 0) { "'$anchor' not found in $relativePath" }
+            editor.getCaretModel().moveToOffset(at + column)
+        }
+        invokeAction("GotoDeclaration")
+    }
+
+    /** 等到选中的编辑器是 [fileName]，并且光标所在行包含 [lineText]。 */
+    private fun Driver.expectEditor(project: Project, fileName: String, lineText: String, timeout: Duration = 1.minutes) {
+        poll("editor $fileName at '$lineText'", timeout) {
+            withContext(OnDispatcher.EDT) {
+                val editor = service<FileEditorManagerRef>(project).getSelectedTextEditor() ?: return@withContext null
+                if (editor.getVirtualFile().getName() != fileName) return@withContext null
+                val document = editor.getDocument()
+                val line = document.getLineNumber(editor.getCaretModel().getOffset())
+                val text = document.getText().lines().getOrNull(line).orEmpty()
+                if (lineText in text) true else null
+            }
+        }
+    }
+
+    /** 当前编辑器上 emmylua_ls 语义着色用到的配色键（插件把语义 token 映射到 LUA_ 开头的键）。 */
+    private fun Driver.semanticKeys(project: Project): Set<String> = withContext(OnDispatcher.EDT) {
+        val document = service<FileEditorManagerRef>(project).getSelectedTextEditor()?.getDocument() ?: return@withContext emptySet()
+        service<DaemonCodeAnalyzerRef>(project).getHighlights(document, null, project)
+            .mapNotNull { runCatching { it.getHighlighter()?.getTextAttributesKey()?.getExternalName() }.getOrNull() }
+            .filter { it.startsWith("LUA_") }
+            .toSet()
+    }
+
+    private fun emmyluaLsProcesses(): List<ProcessHandle> = ProcessHandle.allProcesses()
+        .filter { p -> p.info().command().map { Path.of(it).fileName.toString().startsWith("emmylua_ls") }.orElse(false) }
+        .toList()
+
+    /** idea.log 里本插件（包名、emmylua_ls 通知以外的 ERROR）的报错。 */
+    private fun pluginErrors(logsDir: Path): List<String> {
+        if (!logsDir.exists()) return emptyList()
+        return logsDir.walk().filter { it.isRegularFile() && it.fileName.toString().startsWith("idea") && it.toString().endsWith(".log") }
+            .flatMap { log -> log.readLines().filter { " ERROR " in it && ("com.fixcode" in it || "EmmyLua" in it) } }
+            .toList()
+    }
+}
+
+@Remote("com.intellij.openapi.fileEditor.FileEditorManager")
+interface FileEditorManagerRef {
+    fun getSelectedTextEditor(): EditorRef?
+}
+
+@Remote("com.intellij.openapi.editor.Editor")
+interface EditorRef {
+    fun getDocument(): DocumentRef
+    fun getCaretModel(): CaretModelRef
+    fun getVirtualFile(): VirtualFileRef
+}
+
+@Remote("com.intellij.openapi.editor.Document")
+interface DocumentRef {
+    fun getText(): String
+    fun getLineNumber(offset: Int): Int
+}
+
+@Remote("com.intellij.openapi.editor.CaretModel")
+interface CaretModelRef {
+    fun moveToOffset(offset: Int)
+    fun getOffset(): Int
+}
+
+@Remote("com.intellij.openapi.vfs.VirtualFile")
+interface VirtualFileRef {
+    fun getName(): String
+}
+
+@Remote(
+    serviceInterface = "com.intellij.codeInsight.daemon.DaemonCodeAnalyzer",
+    value = "com.intellij.codeInsight.daemon.impl.DaemonCodeAnalyzerImpl",
+)
+interface DaemonCodeAnalyzerRef {
+    fun getHighlights(document: DocumentRef, severity: HighlightSeverityRef?, project: Project): List<HighlightInfoRef>
+}
+
+@Remote("com.intellij.lang.annotation.HighlightSeverity")
+interface HighlightSeverityRef
+
+@Remote("com.intellij.codeInsight.daemon.impl.HighlightInfo")
+interface HighlightInfoRef {
+    fun getHighlighter(): RangeHighlighterRef?
+}
+
+@Remote("com.intellij.openapi.editor.ex.RangeHighlighterEx")
+interface RangeHighlighterRef {
+    fun getTextAttributesKey(): TextAttributesKeyRef?
+}
+
+@Remote("com.intellij.openapi.editor.colors.TextAttributesKey")
+interface TextAttributesKeyRef {
+    fun getExternalName(): String
+}
