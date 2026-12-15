@@ -1,0 +1,64 @@
+# emmylua_ls 的回归把关（tools/regression/run.py）：诊断和基线逐条一样、释放缓存前后一样，性能不比基线差。
+# 用户的约束是「效果不能差」；改到 emmylua_ls 源码或把关脚本时跑。有意改变诊断或性能时，
+# 在 PR 里用 `run.py --update` 重写基线并一起提交（基线的 diff 就是这次改动对诊断的影响）。
+name: emmylua_ls regression
+
+on:
+  pull_request:
+    paths:
+      - native/emmylua-analyzer-rust/**
+      - tools/regression/**
+      - .github/workflows/emmylua-regression.yml
+  push:
+    branches: [main]
+    paths:
+      - native/emmylua-analyzer-rust/**
+      - tools/regression/**
+      - .github/workflows/emmylua-regression.yml
+  workflow_dispatch:
+    inputs:
+      update:
+        description: 用这次的结果重写基线，产物里下载新的 baseline 目录
+        type: boolean
+        default: false
+
+concurrency:
+  group: emmylua-regression-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/emmylua-analyzer-rust
+      # 和出包同一个 release 配置（fat LTO），量出来的性能才是用户拿到的
+      - name: Build emmylua_check and regression_bench
+        working-directory: native/emmylua-analyzer-rust
+        run: |
+          cargo build --release -p emmylua_check
+          cargo build --release -p emmylua_code_analysis --example regression_bench
+      - name: Cache corpora
+        uses: actions/cache@v4
+        with:
+          path: build/regression
+          key: regression-corpora-${{ hashFiles('tools/regression/corpora.json', 'tools/regression/gen_ue_workspace.py') }}
+      - name: Diagnostics and performance against the baseline
+        run: |
+          python3 tools/regression/run.py \
+            --check native/emmylua-analyzer-rust/target/release/emmylua_check \
+            --bench native/emmylua-analyzer-rust/target/release/examples/regression_bench \
+            --summary "$GITHUB_STEP_SUMMARY" \
+            ${{ inputs.update && '--update' || '' }}
+      - name: Upload diagnostics and baseline
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regression-output
+          path: |
+            build/regression/out/
+            tools/regression/baseline/
+          if-no-files-found: ignore
