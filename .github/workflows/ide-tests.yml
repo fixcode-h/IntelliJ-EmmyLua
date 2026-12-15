@@ -1,0 +1,58 @@
+# IDE 自动化测试（modules/ide-tests）：真的 IntelliJ IDEA + 本次打出的插件包 + 插件自带的 emmylua_ls，
+# 走一遍打开 UE 项目、语义着色、跳转（工作区和 UnLua 声明）、格式化、emmylua_ls 被杀后自动恢复。
+# 以前这些只能装包后手点。
+name: IDE tests
+
+on:
+  pull_request:
+    paths:
+      - src/**
+      - native/emmylua-analyzer-rust/**
+      - modules/**
+      - build.gradle.kts
+      - gradle.properties
+      - settings.gradle
+      - .github/workflows/ide-tests.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ide-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ide-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/emmylua-analyzer-rust
+      # 插件包里要有 emmylua_ls 和 luafmt（prepareSandbox 从 build/emmylua-ls 拷进 server/）
+      - name: Build emmylua_ls
+        run: bash .github/scripts/build-emmylua-ls.sh build/emmylua-ls linux-x64
+      - name: Install Xvfb
+        run: sudo apt-get update -q && sudo apt-get install -y -q xvfb
+      - name: Cache downloaded IDEs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/JetBrains/ide-starter
+          key: ide-starter-${{ hashFiles('modules/ide-tests/build.gradle.kts') }}
+      - name: Run IDE tests
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" ./gradlew --no-daemon :modules:ide-tests:ideTest
+      - name: Upload IDE logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ide-tests-output
+          path: |
+            out/ide-tests/**/log/**
+            out/ide-tests/**/reports/**
+            modules/ide-tests/out/ide-tests/**/log/**
+            modules/ide-tests/build/reports/tests/**
+          if-no-files-found: ignore

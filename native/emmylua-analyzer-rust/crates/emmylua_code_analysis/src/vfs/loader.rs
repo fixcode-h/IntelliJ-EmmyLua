@@ -69,9 +69,13 @@ pub fn load_workspace_files(
     // IntelliJ-EmmyLua: walk first, then read on all cores. Opening tens of
     // thousands of small files one after another was most of the startup time
     // on Windows (30000 declaration files: 10.7 s out of an 18 s start).
+    // Sorted by name so files get the same ids in the same order on every
+    // machine: directory order differs between file systems, and where two
+    // files assign the same global, which one wins follows that order.
     let mut paths = Vec::new();
     for entry in WalkDir::new(root)
         .follow_links(true)
+        .sort_by_file_name()
         .into_iter()
         .filter_entry(|e| !exclude_dir.iter().any(|dir| e.path().starts_with(dir)))
         .filter_map(|e| e.ok())

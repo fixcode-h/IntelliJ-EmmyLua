@@ -34,7 +34,7 @@ pub async fn run_check(cmd_args: CmdArgs) -> Result<(), Box<dyn Error + Sync + S
         .ok_or("Failed to load workspace")?
         .clone();
 
-    let analysis = match init::load_workspace(
+    let mut analysis = match init::load_workspace(
         main_path.clone(),
         workspaces.clone(),
         cmd_args.config,
@@ -47,6 +47,13 @@ pub async fn run_check(cmd_args: CmdArgs) -> Result<(), Box<dyn Error + Sync + S
             return Err("Failed to load workspace".into());
         }
     };
+
+    // EMMYLUA_CHECK_RELEASE_CACHES=1: drop syntax trees, flow graphs and use sites right after
+    // indexing, the way the language server does, so every check rebuilds them from the text.
+    // The regression gate (tools/regression) runs both ways and expects identical output.
+    if std::env::var("EMMYLUA_CHECK_RELEASE_CACHES").is_ok_and(|v| v == "1") {
+        analysis.release_all_file_caches(&[]);
+    }
 
     let db = &analysis.db;
     let need_check_files = db.main_workspace_file_ids();

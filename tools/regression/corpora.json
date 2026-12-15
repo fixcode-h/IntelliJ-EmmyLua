@@ -1,0 +1,10 @@
+{
+  "kong": {"kind": "git", "repo": "https://github.com/Kong/kong", "commit": "e329db8a35cce33dd88c74ca08dcd9bc8b8ed137",
+           "bench": {"diagnose": true, "edit": "kong/tools/utils.lua", "runs": 2}},
+  "koreader": {"kind": "git", "repo": "https://github.com/koreader/koreader", "commit": "31224b2ad82c75b22320ede5b6d5f58b7ad22c0f"},
+  "apisix": {"kind": "git", "repo": "https://github.com/apache/apisix", "commit": "0787fec681c01d9325436b696b79bdd1837e520e"},
+  "ue-small": {"kind": "generated", "root": "Script", "files": 1500, "decls": 1000, "seed": 1, "heavy": 3, "chain": 200},
+  "ue-large": {"kind": "generated", "root": "Script", "files": 9000, "decls": 10000, "seed": 2, "heavy": 6, "chain": 400,
+               "diagnostics": false,
+               "bench": {"diagnose": true, "edit": "Common/Util_0.lua", "runs": 2}}
+}
