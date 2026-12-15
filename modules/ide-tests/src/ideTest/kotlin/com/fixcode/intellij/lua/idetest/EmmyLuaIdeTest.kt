@@ -5,6 +5,7 @@ package com.fixcode.intellij.lua.idetest
 import com.intellij.driver.client.Driver
 import com.intellij.driver.client.Remote
 import com.intellij.driver.client.service
+import com.intellij.driver.model.LockSemantics
 import com.intellij.driver.model.OnDispatcher
 import com.intellij.driver.sdk.Project
 import com.intellij.driver.sdk.findFile
@@ -152,15 +153,15 @@ class EmmyLuaIdeTest {
         checkNotNull(findFile(relativePath, project)) { "file not found in the project: $relativePath" }
 
     private fun Driver.selectedEditor(project: Project): EditorRef? =
-        withContext(OnDispatcher.EDT) { service<FileEditorManagerRef>(project).getSelectedTextEditor() }
+        withContext(OnDispatcher.EDT, LockSemantics.READ_ACTION) { service<FileEditorManagerRef>(project).getSelectedTextEditor() }
 
     private fun Driver.editorText(project: Project): String =
-        withContext(OnDispatcher.EDT) { service<FileEditorManagerRef>(project).getSelectedTextEditor()?.getDocument()?.getText().orEmpty() }
+        withContext(OnDispatcher.EDT, LockSemantics.READ_ACTION) { service<FileEditorManagerRef>(project).getSelectedTextEditor()?.getDocument()?.getText().orEmpty() }
 
     /** 打开文件，把光标放在 [anchor] 之后第 [column] 个字符上，执行「转到声明」。 */
     private fun Driver.gotoDeclarationAt(project: Project, relativePath: String, anchor: String, column: Int) {
         openEditor(file(project, relativePath), project)
-        withContext(OnDispatcher.EDT) {
+        withContext(OnDispatcher.EDT, LockSemantics.READ_ACTION) {
             val editor = checkNotNull(service<FileEditorManagerRef>(project).getSelectedTextEditor()) { "no editor for $relativePath" }
             val text = editor.getDocument().getText()
             val at = text.indexOf(anchor)
@@ -173,7 +174,7 @@ class EmmyLuaIdeTest {
     /** 等到选中的编辑器是 [fileName]，并且光标所在行包含 [lineText]。 */
     private fun Driver.expectEditor(project: Project, fileName: String, lineText: String, timeout: Duration = 1.minutes) {
         poll("editor $fileName at '$lineText'", timeout) {
-            withContext(OnDispatcher.EDT) {
+            withContext(OnDispatcher.EDT, LockSemantics.READ_ACTION) {
                 val editor = service<FileEditorManagerRef>(project).getSelectedTextEditor() ?: return@withContext null
                 if (editor.getVirtualFile().getName() != fileName) return@withContext null
                 val document = editor.getDocument()
@@ -185,7 +186,7 @@ class EmmyLuaIdeTest {
     }
 
     /** 当前编辑器上 emmylua_ls 语义着色用到的配色键（插件把语义 token 映射到 LUA_ 开头的键）。 */
-    private fun Driver.semanticKeys(project: Project): Set<String> = withContext(OnDispatcher.EDT) {
+    private fun Driver.semanticKeys(project: Project): Set<String> = withContext(OnDispatcher.EDT, LockSemantics.READ_ACTION) {
         val document = service<FileEditorManagerRef>(project).getSelectedTextEditor()?.getDocument() ?: return@withContext emptySet()
         service<DaemonCodeAnalyzerRef>(project).getHighlights(document, null, project)
             .mapNotNull { runCatching { it.getHighlighter()?.getTextAttributesKey()?.getExternalName() }.getOrNull() }
