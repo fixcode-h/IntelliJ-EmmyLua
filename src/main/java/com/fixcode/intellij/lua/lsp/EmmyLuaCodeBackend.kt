@@ -26,6 +26,7 @@ import com.intellij.psi.search.GlobalSearchScope
 import com.redhat.devtools.lsp4ij.LSPIJUtils
 import com.redhat.devtools.lsp4ij.LanguageServerItem
 import com.redhat.devtools.lsp4ij.LanguageServerManager
+import com.redhat.devtools.lsp4ij.LanguageServersRegistry
 import com.redhat.devtools.lsp4ij.ServerStatus
 import org.eclipse.lsp4j.DefinitionParams
 import org.eclipse.lsp4j.Diagnostic
@@ -61,6 +62,15 @@ class EmmyLuaCodeBackend(private val project: Project) : LuaCodeBackend {
         if (EmmyLuaServerLocator.locate() == null) {
             return ServerState.Unavailable(
                 "找不到 emmylua_ls：请用户在「设置 → 语言和框架 → EmmyLua」里填写 emmylua_ls 的路径或把它加进 PATH；在那之前用 grep 找 Lua 代码。"
+            )
+        }
+        // 被 LSP4IJ 禁用（多次启动失败）时 start 不起作用，别让 Agent 白等
+        val enabled = runCatching {
+            LanguageServersRegistry.getInstance().getServerDefinition(EmmyLuaServer.ID)?.isEnabled(project)
+        }.getOrNull()
+        if (enabled == false) {
+            return ServerState.Unavailable(
+                "emmylua_ls 被 LSP4IJ 禁用了（多次启动失败）：请用户在 IDE 的「语言服务器」窗口里重新启用 EmmyLua，或点 IDE 通知里的「重新启用」；在那之前用 grep 找 Lua 代码。"
             )
         }
         when (status) {

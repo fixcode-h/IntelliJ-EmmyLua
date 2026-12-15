@@ -1,6 +1,6 @@
 # emmylua_ls 的生命周期：掉线的原因、检测和恢复
 
-状态：草案，等用户审阅（2026-12-15）。审完再动代码。
+状态：用户 2026-12-15 同意按建议做（第 7 节两项都按建议：默认一直保持运行；卡住只提示）。实现见第 8 节。
 
 ## 现象
 
@@ -159,3 +159,15 @@ LSP 没有标准的 ping。在 emmylua_ls 加一个 `workspace/executeCommand` �
 
 - 3.1 默认「一直保持运行」（多占约 1 GB 内存，打开 Lua 文件不用再等）还是只把停止延时放宽到 30 分钟？建议一直保持运行。
 - 3.3 疑似卡住时只提示、不自动重启？建议只提示。
+
+## 8. 实现情况（2026-12-15）
+
+- 诊断：`EmmyLuaServerConnection` 区分 IDE 停止和进程自己退出，记退出码；`ServerExit` 按退出码和 stderr 线索（栈溢出及文件、`memory allocation of … failed`、panic，退出前 5 秒内的才算）分类；idea.log 记运行时长和 stderr 最后 20 行。emmylua_ls 的日志启动时把上一份改名为 `*.prev.log`。
+- 保持运行：`LuaSettings.keepServerRunning`（默认开，设置页「没有打开 Lua 文件时也保持 emmylua_ls 运行」），覆盖 `keepServerAlive()`；`emmylua-core.xml` 里 `lastDocumentDisconnectedTimeout="1800"`。
+- 自动恢复：`EmmyLuaServerRecovery.onUnexpectedExit`，`CrashLoopGuard`（10 分钟 3 次）；通知带「打开日志目录」（`EmmyLuaServerLocator.logDir`），放弃时带「重启 emmylua_ls」。`EmmyLuaProgressFeature.finishLoad` 调 `workspaceLoaded()` 重跑所有打开的 Lua 文件的高亮。
+- 前台检查：`EmmyLuaActivationListener` → `checkOnActivation()`；`emmy.ping` 见 `FORK.md`。实测（3000 文件工作区，debug 版）：加载中主循环 ping 10 毫秒内回 `loading: true`，分析 ping 排到加载完才回，加载完主循环 ping 1 毫秒。
+- `lua_code`：服务器被 LSP4IJ 禁用时直接返回不可用并说明怎么重新启用。
+- 问题 9（进度估计）：核对过，`measured()` 只在收到加载完成时有值，崩溃中断的加载不会记，不用改。
+- 问题 11（内存窗口）：服务器没运行时已显示「没有取到数据：emmylua_ls 没在运行……」，不用改。
+- 问题 12（孤儿进程）：实测关掉 stdin 后 emmylua_ls 1.7 秒内退出（退出码 0），不用改。
+- 没做：问题 7（`LanguageServerManager.stop` 不返回 future，等旧进程得绕开 LSP4IJ，收益小）；问题 6（升级编译用的 LSP4IJ）和问题 8（空闲整理内存）按第 5 节先量再定。

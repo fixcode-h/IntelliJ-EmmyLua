@@ -34,6 +34,12 @@ class LuaSettings : PersistentStateComponent<LuaSettings> {
     var diagnoseWorkspace: Boolean = false
 
     /**
+     * 没有打开 Lua 文件时也保持 emmylua_ls 运行（用户 2026-12-15 定，默认开）。LSP4IJ 默认在最后一个 Lua 文件关掉 5 秒后
+     * 停掉服务器，再打开要整个重新加载工作区。关掉时 30 分钟后才停。见 lsp/EmmyLuaServerFactory、docs/design/lsp-lifecycle.md。
+     */
+    var keepServerRunning: Boolean = true
+
+    /**
      * Lua 编辑器里显示右边距参考线（IDE 默认第 120 列那条竖线）。默认不显示；打开后仍受 IDE 全局
      * 「显示硬换行和视觉参考线」控制。见 editor/LuaRightMargin。
      */

@@ -21,6 +21,10 @@ pub async fn on_execute_command_handler(
     if command_name == MEMORY_USAGE_COMMAND {
         return memory_usage(&context).await;
     }
+    if command_name == PING_COMMAND {
+        // The plain ping is answered by the main loop; this is the analysis one.
+        return analysis_ping(&context).await;
+    }
     dispatch_command(context, command_name, args).await;
     RequestOutcome::Ready(Value::Null)
 }

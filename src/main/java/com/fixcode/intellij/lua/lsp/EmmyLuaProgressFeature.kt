@@ -71,6 +71,7 @@ class EmmyLuaProgressFeature : LSPProgressFeature() {
         indicator.isIndeterminate = false
         indicator.fraction = 1.0
         indicator.text = "${serverName()}: ${LuaBundle.message("lsp.progress.load.done")}"
+        EmmyLuaServerRecovery.getInstance(project).workspaceLoaded()
     }
 
     private fun stopTicker(indicator: ProgressIndicator, load: Load) {

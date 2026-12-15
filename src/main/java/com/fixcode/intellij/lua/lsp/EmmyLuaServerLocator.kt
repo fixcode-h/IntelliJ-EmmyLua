@@ -60,6 +60,20 @@ object EmmyLuaServerLocator {
         return "${located.path}（$source）"
     }
 
+    /**
+     * emmylua_ls 自己的日志目录（每个工作区一个文件，上一次运行的改名为 `*.prev.log`），和它的 `logger/best_log_path.rs` 一致。
+     * emmylua_ls 继承 IDE 的环境变量，所以这里算出来的就是它用的。
+     */
+    fun logDir(): Path? = runCatching {
+        if (SystemInfo.isWindows) {
+            System.getenv("LOCALAPPDATA")?.let { Path.of(it, "emmylua_ls", "logs") }
+        } else {
+            val data = System.getenv("XDG_DATA_HOME")?.let { Path.of(it) }
+                ?: Path.of(System.getProperty("user.home"), ".local", "share")
+            data.resolve("emmylua_ls").resolve("logs")
+        }
+    }.getOrNull()
+
     fun bundled(): Path? {
         val dir = platformDir ?: return null
         val pluginPath = PluginManagerCore.getPlugin(PluginId.getId(PLUGIN_ID))?.pluginPath ?: return null
