@@ -85,7 +85,9 @@
     </extensions>
 
     <extensions defaultExtensionNs="com.redhat.devtools.lsp4ij">
-        <server id="emmylua" name="EmmyLua" factoryClass="com.fixcode.intellij.lua.lsp.EmmyLuaServerFactory">
+        <!-- lastDocumentDisconnectedTimeout：设置里关掉「保持 emmylua_ls 运行」时，最后一个 Lua 文件关掉 30 分钟后才停（LSP4IJ 默认 5 秒） -->
+        <server id="emmylua" name="EmmyLua" factoryClass="com.fixcode.intellij.lua.lsp.EmmyLuaServerFactory"
+                lastDocumentDisconnectedTimeout="1800">
             <description><![CDATA[
             EmmyLua 语言服务器（<a href="https://github.com/EmmyLuaLs/emmylua-analyzer-rust">emmylua_ls</a>）：
             跳转、补全、查找引用、重命名、诊断、格式化、语义高亮。配置写在工作区的 <code>.emmyrc.json</code>。
@@ -95,6 +97,12 @@
         <semanticTokensColorsProvider serverId="emmylua"
                                       class="com.fixcode.intellij.lua.lsp.EmmyLuaSemanticTokensColors"/>
     </extensions>
+
+    <applicationListeners>
+        <!-- IDEA 回到前台时检查 emmylua_ls 是否还在、是否响应（见 lsp/EmmyLuaServerRecovery.kt） -->
+        <listener class="com.fixcode.intellij.lua.lsp.EmmyLuaActivationListener"
+                  topic="com.intellij.openapi.application.ApplicationActivationListener"/>
+    </applicationListeners>
 
     <actions>
         <action class="com.fixcode.intellij.lua.translation.TranslateSelectionAction" id="lua.translate.selection"

@@ -3,7 +3,9 @@ use std::error::Error;
 use tokio::sync::oneshot;
 
 use crate::context;
-use crate::handlers::{on_notification_handler, on_request_handler, on_response_handler};
+use crate::handlers::{
+    main_loop_ping, on_notification_handler, on_request_handler, on_response_handler,
+};
 
 use super::connection::AsyncConnection;
 
@@ -124,6 +126,11 @@ impl ServerMessageProcessor {
     ) -> Result<bool, Box<dyn Error + Sync + Send>> {
         match msg {
             Message::Request(req) => {
+                // IntelliJ-EmmyLua: `emmy.ping` is answered here, ahead of the handlers.
+                if let Some(response) = main_loop_ping(&req, false) {
+                    connection.send(response.into())?;
+                    return Ok(false);
+                }
                 if connection.handle_shutdown(&req).await? {
                     server_context.close().await;
                     return Ok(true); // Shutdown requested
