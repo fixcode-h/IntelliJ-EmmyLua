@@ -11,12 +11,25 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** 用 stdio 起 emmylua_ls。每次启动重新找可执行文件，改了设置重启服务器就生效。 */
+/**
+ * 用 stdio 起 emmylua_ls。每次启动重新找可执行文件，改了设置重启服务器就生效。
+ * LSP4IJ 每次启动都新建一个，所以一个实例对应一个进程。
+ *
+ * 进程不是 IDE 停的（崩溃、被任务管理器结束）时，记下退出码和原因，交给 [EmmyLuaServerRecovery] 自动重启
+ * （见 docs/design/lsp-lifecycle.md）。
+ */
 class EmmyLuaServerConnection(private val project: Project) : OSProcessStreamConnectionProvider() {
-    private val stderr = EmmyLuaStderrLog(project)
+    private val stderr = EmmyLuaStderrLog()
+    private var startedAt = 0L
+
+    /** 进程自己退出了（不是 IDE 停的）：LSP4IJ 随后的 stop() 只是收尾。 */
+    @Volatile
+    private var exitedOnItsOwn = false
 
     init {
         addLogErrorHandler { stderr.append(it) }
+        // 先于 LSP4IJ 自己的回调注册（它在 start() 里才加），所以这里先看到退出
+        addUnexpectedServerStopHandler { onUnexpectedExit() }
     }
 
     override fun start() {
@@ -34,13 +47,24 @@ class EmmyLuaServerConnection(private val project: Project) : OSProcessStreamCon
         cmd.withEnvironment(WORKSPACE_DIAGNOSTICS_ENV, if (LuaSettings.instance.diagnoseWorkspace) "1" else "0")
         commandLine = cmd
         LOG.info("emmylua_ls 启动：${located.path}（${project.name}）")
+        startedAt = System.currentTimeMillis()
+        EmmyLuaServerRecovery.getInstance(project).serverStarting()
         super.start()
     }
 
     override fun stop() {
-        LOG.info("emmylua_ls 停止（${project.name}）")
+        if (!exitedOnItsOwn) LOG.info("emmylua_ls 停止：由 IDE 停止（${project.name}）")
         EmmyLuaServerEvents.serverStopped(project)
         super.stop()
+    }
+
+    private fun onUnexpectedExit() {
+        exitedOnItsOwn = true
+        val code = runCatching { getProcessHandler()?.exitCode ?: getProcessHandler()?.process?.exitValue() }.getOrNull()
+        val exit = ServerExit.classify(code, stderr.recentClue())
+        val uptime = if (startedAt > 0) System.currentTimeMillis() - startedAt else 0L
+        runCatching { EmmyLuaServerRecovery.getInstance(project).onUnexpectedExit(exit, uptime, stderr.tail()) }
+            .onFailure { LOG.warn("处理 emmylua_ls 退出失败", it) }
     }
 
     /**

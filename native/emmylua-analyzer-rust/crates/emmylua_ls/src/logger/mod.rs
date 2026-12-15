@@ -56,6 +56,14 @@ pub fn init_logger(root: Option<&str>, cmd_args: &CmdArgs) {
     }
 
     let log_file_path = log_dir.join(format!("{}.log", filename));
+    // IntelliJ-EmmyLua: keep the previous run's log. The IDE restarts the
+    // server after it crashes or is killed, and truncating here would erase
+    // the only record of what it was doing at the time.
+    if log_file_path.exists() {
+        let previous = log_dir.join(format!("{}.prev.log", filename));
+        let _ = fs::remove_file(&previous);
+        let _ = fs::rename(&log_file_path, &previous);
+    }
 
     let log_file = match fs::OpenOptions::new()
         .create(true)

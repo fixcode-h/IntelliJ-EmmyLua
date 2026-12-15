@@ -83,6 +83,11 @@ class LuaSettingsConfigurable(private val project: Project) :
                     .comment("不勾只检查编辑器里打开的文件。大项目整遍检查要几十秒，期间占一半 CPU；改了会重启 emmylua_ls")
             }
             row {
+                checkBox("没有打开 Lua 文件时也保持 emmylua_ls 运行")
+                    .bindSelected(app::keepServerRunning)
+                    .comment("关掉 Lua 文件后不停服务器，再打开时马上有高亮和跳转（不用重新加载工作区）；代价是一直占着它的内存。不勾时最后一个 Lua 文件关掉 30 分钟后停")
+            }
+            row {
                 checkBox("格式化整个文件时主动对齐表字段的 =（旧版效果）")
                     .bindSelected(app::alignTableFields)
                     .comment(

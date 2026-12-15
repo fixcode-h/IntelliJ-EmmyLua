@@ -90,7 +90,15 @@ impl LspServer {
                     {
                         return Ok(true);
                     }
-                    if let Some(response) = self.processor.cancel_pending(&msg) {
+                    // IntelliJ-EmmyLua: `emmy.ping` says the server is alive and loading
+                    // instead of waiting in the queue until the workspace is loaded.
+                    let ping = match &msg {
+                        Message::Request(req) => crate::handlers::main_loop_ping(req, true),
+                        _ => None,
+                    };
+                    if let Some(response) = ping {
+                        self.connection.send(response.into())?;
+                    } else if let Some(response) = self.processor.cancel_pending(&msg) {
                         // IntelliJ-EmmyLua: a request cancelled while still queued is
                         // answered now instead of running after the workspace loads.
                         self.connection.send(response.into())?;
