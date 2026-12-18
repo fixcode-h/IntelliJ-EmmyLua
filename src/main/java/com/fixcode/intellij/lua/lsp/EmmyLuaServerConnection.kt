@@ -45,6 +45,8 @@ class EmmyLuaServerConnection(private val project: Project) : OSProcessStreamCon
         if (System.getenv(PURGE_ENV) == null) cmd.withEnvironment(PURGE_ENV, "0")
         // 默认只诊断打开的文件；设置里勾了「诊断整个工作区」才整遍诊断
         cmd.withEnvironment(WORKSPACE_DIAGNOSTICS_ENV, if (LuaSettings.instance.diagnoseWorkspace) "1" else "0")
+        // 排查用：IDE 带 -Demmylua.ls.logRequests=true 启动时，emmylua_ls 把每个请求的进出时间写进它的日志
+        if (System.getProperty("emmylua.ls.logRequests") == "true") cmd.withEnvironment("EMMYLUA_LOG_REQUESTS", "1")
         commandLine = cmd
         LOG.info("emmylua_ls 启动：${located.path}（${project.name}）")
         startedAt = System.currentTimeMillis()

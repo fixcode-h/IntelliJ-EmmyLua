@@ -39,6 +39,9 @@ impl ClientProxy {
 
     /// Send a Response to the client.
     pub fn send_response(&self, response: Response) {
+        if crate::server::log_requests_enabled() {
+            log::info!("lsp out: response {}", response.id);
+        }
         self.send_message(Message::Response(response));
     }
 

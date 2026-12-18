@@ -5,6 +5,7 @@ mod main_loop;
 mod message_processor;
 
 pub use connection::AsyncConnection;
+pub use message_processor::log_requests_enabled;
 pub use error::ExitError;
 
 use lsp_types::InitializeParams;

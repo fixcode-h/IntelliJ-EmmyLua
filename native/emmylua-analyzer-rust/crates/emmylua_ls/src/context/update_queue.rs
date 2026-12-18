@@ -87,6 +87,15 @@ pub fn spawn_update_queue(
                 other => other,
             };
             let snapshot = ServerContextSnapshot::new(inner.clone());
+            let started = std::time::Instant::now();
+            let kind = match &event {
+                UpdateEvent::DidOpen(_) => "didOpen",
+                UpdateEvent::DidChange(_) => "didChange",
+                UpdateEvent::DidClose(_) => "didClose",
+                UpdateEvent::DidChangeWatchedFiles(_) => "didChangeWatchedFiles",
+                UpdateEvent::DidRenameFiles(_) => "didRenameFiles",
+                UpdateEvent::Shutdown => "shutdown",
+            };
             match event {
                 UpdateEvent::DidOpen(params) => {
                     handlers::process_did_open_text_document(snapshot, params).await;
@@ -106,6 +115,9 @@ pub fn spawn_update_queue(
                 UpdateEvent::Shutdown => {
                     break;
                 }
+            }
+            if crate::server::log_requests_enabled() {
+                log::info!("update queue: {kind} done in {:?}", started.elapsed());
             }
         }
     });

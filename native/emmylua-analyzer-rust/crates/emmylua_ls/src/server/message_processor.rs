@@ -124,6 +124,7 @@ impl ServerMessageProcessor {
         connection: &mut AsyncConnection,
         server_context: &mut context::ServerContext,
     ) -> Result<bool, Box<dyn Error + Sync + Send>> {
+        log_message_in(&msg);
         match msg {
             Message::Request(req) => {
                 // IntelliJ-EmmyLua: `emmy.ping` is answered here, ahead of the handlers.
@@ -145,5 +146,29 @@ impl ServerMessageProcessor {
             }
         }
         Ok(false)
+    }
+}
+
+/// IntelliJ-EmmyLua: `EMMYLUA_LOG_REQUESTS=1` logs each request and document
+/// notification as it reaches the main loop (and each response as it leaves,
+/// see `ClientProxy::send_response`), so the gap between the editor asking
+/// and the server answering can be read off the log.
+pub fn log_requests_enabled() -> bool {
+    static ENABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        std::env::var("EMMYLUA_LOG_REQUESTS").is_ok_and(|value| value.trim() == "1")
+    });
+    *ENABLED
+}
+
+fn log_message_in(msg: &Message) {
+    if !log_requests_enabled() {
+        return;
+    }
+    match msg {
+        Message::Request(req) => log::info!("lsp in: request {} {}", req.id, req.method),
+        Message::Notification(notify) if notify.method.starts_with("textDocument/") => {
+            log::info!("lsp in: notification {}", notify.method)
+        }
+        _ => {}
     }
 }

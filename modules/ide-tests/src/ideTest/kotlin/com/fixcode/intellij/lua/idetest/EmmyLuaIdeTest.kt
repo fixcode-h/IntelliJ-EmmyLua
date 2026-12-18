@@ -134,6 +134,7 @@ class EmmyLuaIdeTest {
             TestCase(IdeProductProvider.IC, LocalProjectInfo(script))
                 .withVersion(System.getProperty("ide.test.version", "2025.2")),
         ).apply {
+            applyVMOptionsPatch { addSystemProperty("emmylua.ls.logRequests", true) }
             PluginConfigurator(this)
                 .installPluginFromPluginManager("com.redhat.devtools.lsp4ij", System.getProperty("lsp4ij.version", "0.30.1"))
                 .installPluginFromPath(Path.of(checkNotNull(System.getProperty("path.to.build.plugin")) { "path.to.build.plugin is not set" }))
@@ -157,7 +158,7 @@ class EmmyLuaIdeTest {
         val lsLogs = Path.of(System.getProperty("user.home"), ".local/share/emmylua_ls/logs")
         if (lsLogs.exists()) {
             lsLogs.walk().filter { it.isRegularFile() }.forEach { log ->
-                println("emmylua_ls log ${log.fileName}:\n" + log.readLines().filter { "INFO" in it || "WARN" in it || "ERROR" in it }.takeLast(80).joinToString("\n"))
+                println("emmylua_ls log ${log.fileName}:\n" + log.readLines().filter { "lsp in" in it || "lsp out" in it || "update queue" in it || "WARN" in it || "ERROR" in it }.takeLast(400).joinToString("\n"))
             }
         }
     }
@@ -306,6 +307,7 @@ class EmmyLuaIdeTest {
      */
     private fun Driver.highlightTimeline(project: Project, label: String, open: () -> Unit) {
         val start = System.nanoTime()
+        val openedAt = System.currentTimeMillis()
         open()
         var last = ""
         val lines = mutableListOf<String>()
@@ -326,7 +328,7 @@ class EmmyLuaIdeTest {
             }
             Thread.sleep(50)
         }
-        println("highlight timeline: $label\n" + lines.joinToString("\n"))
+        println("highlight timeline: $label (opened at ${java.time.Instant.ofEpochMilli(openedAt)})\n" + lines.joinToString("\n"))
     }
 
     private fun emmyluaLsProcesses(): List<ProcessHandle> = ProcessHandle.allProcesses()

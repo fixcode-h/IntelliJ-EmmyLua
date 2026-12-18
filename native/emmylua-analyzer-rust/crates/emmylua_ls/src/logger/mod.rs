@@ -83,7 +83,7 @@ pub fn init_logger(root: Option<&str>, cmd_args: &CmdArgs) {
         .format(|out, message, record| {
             out.finish(format_args!(
                 "[{} {} {}] {}",
-                Local::now().format("%Y-%m-%d %H:%M:%S %:z"),
+                Local::now().format("%Y-%m-%d %H:%M:%S%.3f %:z"),
                 record.level(),
                 record.target(),
                 message
@@ -109,7 +109,7 @@ fn init_stderr_logger(level: LevelFilter) {
         .format(|out, message, record| {
             out.finish(format_args!(
                 "[{} {} {}] {}",
-                Local::now().format("%Y-%m-%d %H:%M:%S %:z"),
+                Local::now().format("%Y-%m-%d %H:%M:%S%.3f %:z"),
                 record.level(),
                 record.target(),
                 message
