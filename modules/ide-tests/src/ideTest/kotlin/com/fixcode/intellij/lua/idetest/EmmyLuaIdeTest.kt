@@ -154,6 +154,7 @@ class EmmyLuaIdeTest {
             Thread.sleep(2000)
             highlightTimeline(ideProject, "reopen Gen/BigSystem.lua") { openEditor(file(ideProject, "Gen/BigSystem.lua"), ideProject) }
             highlightTimeline(ideProject, "open Gen/Mod7/F1500.lua") { openEditor(file(ideProject, "Gen/Mod7/F1500.lua"), ideProject) }
+            println("first open trace:\n" + utility(LuaHighlightProbeRef::class).firstOpenTrace())
         }
         val lsLogs = Path.of(System.getProperty("user.home"), ".local/share/emmylua_ls/logs")
         if (lsLogs.exists()) {
@@ -400,4 +401,5 @@ interface TextAttributesKeyRef {
 @Remote("com.fixcode.intellij.lua.lsp.LuaHighlightProbe", plugin = "com.fixcode.emmylua.enhanced")
 interface LuaHighlightProbeRef {
     fun summary(): String
+    fun firstOpenTrace(): String
 }

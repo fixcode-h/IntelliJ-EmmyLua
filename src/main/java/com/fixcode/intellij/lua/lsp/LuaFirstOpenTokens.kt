@@ -69,8 +69,8 @@ object LuaFirstOpenTokens {
     fun begin(project: Project, file: VirtualFile) {
         if (file.fileType != LuaFileType || project.isDisposed) return
         file.getUserData(STATE)?.let { if (elapsedMs(it) < REOPEN_MS) return }
-        if (LuaSelectionRangeHandler.runningServer(project) == null) return
-        if (FileDocumentManager.getInstance().isFileModified(file)) return
+        if (LuaSelectionRangeHandler.runningServer(project) == null) return trace("${file.name}: 打开时服务器没在运行，着色走 LSP4IJ")
+        if (FileDocumentManager.getInstance().isFileModified(file)) return trace("${file.name}: 打开时有未保存的改动，着色走 LSP4IJ")
         val state = State(System.nanoTime(), false)
         file.putUserData(STATE, state)
         trace("${file.name}: 第一遍着色由插件直连")
@@ -102,10 +102,21 @@ object LuaFirstOpenTokens {
         }, project.disposed)
     }
 
-    /** 排查用：IDE 带 `-Demmylua.ls.logRequests=true` 时记到 idea.log（WARN，自动化测试的输出里看得到）。 */
+    /** 排查用：IDE 带 `-Demmylua.ls.logRequests=true` 时留最近 200 条，自动化测试经 [LuaHighlightProbe] 取。 */
     fun trace(message: String) {
-        if (System.getProperty("emmylua.ls.logRequests") == "true") LOG.warn(message) else LOG.debug(message)
+        LOG.debug(message)
+        if (System.getProperty("emmylua.ls.logRequests") == "true") {
+            synchronized(traceLines) {
+                traceLines.add("${java.time.Instant.now()} $message")
+                if (traceLines.size > 200) traceLines.removeAt(0)
+            }
+        }
     }
+
+    private val traceLines = ArrayList<String>()
+
+    /** 排查用（见 [LuaHighlightProbe]）。 */
+    fun traceText(): String = synchronized(traceLines) { traceLines.joinToString("\n") }
 
     private fun elapsedMs(state: State): Long = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - state.startedNanos)
 }
@@ -135,6 +146,7 @@ class LuaFirstOpenHighlightVisitor : HighlightVisitor {
     override fun analyze(file: PsiFile, updateWholeFile: Boolean, holder: HighlightInfoHolder, action: Runnable): Boolean {
         val vf = file.virtualFile
         if (vf == null || !LuaFirstOpenTokens.isPending(vf)) {
+            if (vf != null) LuaFirstOpenTokens.trace("${vf.name}: 高亮（LSP4IJ 着色）")
             action.run()
             return true
         }

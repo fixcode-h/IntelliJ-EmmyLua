@@ -22,4 +22,8 @@ object LuaHighlightProbe {
         val other = keys.filterNot { it.startsWith("LUA_") }.groupingBy { it }.eachCount().toSortedMap()
         "${editor.virtualFile?.name} lua=$lua other=$other"
     }
+
+    /** 第一遍着色直连的经过（[LuaFirstOpenTokens.trace]）。 */
+    @JvmStatic
+    fun firstOpenTrace(): String = LuaFirstOpenTokens.traceText()
 }
