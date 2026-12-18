@@ -73,6 +73,7 @@ object LuaFirstOpenTokens {
         if (FileDocumentManager.getInstance().isFileModified(file)) return
         val state = State(System.nanoTime(), false)
         file.putUserData(STATE, state)
+        trace("${file.name}: 第一遍着色由插件直连")
         // 第一遍一直没跑完（没有编辑器、IDE 很忙）也要交还，否则 LSP4IJ 那边留着一份「没有着色」的结果
         AppExecutorUtil.getAppScheduledExecutorService().schedule({ handOver(project, file, state) }, EXPIRE_MS, TimeUnit.MILLISECONDS)
     }
@@ -96,8 +97,14 @@ object LuaFirstOpenTokens {
             // 让出期间 LSP4IJ 记下了「这个文件没有着色」，按文档版本缓存；丢掉它，下一遍才会真的去要
             runCatching { LSPFileSupport.getSupport(psi).semanticTokensSupport.cancel() }
                 .onFailure { LOG.warn("交还语义着色给 LSP4IJ 失败", it) }
+            trace("${file.name}: 着色交还 LSP4IJ，距打开 ${elapsedMs(state)}ms")
             DaemonCodeAnalyzer.getInstance(project).restart(psi)
         }, project.disposed)
+    }
+
+    /** 排查用：IDE 带 `-Demmylua.ls.logRequests=true` 时记到 idea.log（WARN，自动化测试的输出里看得到）。 */
+    fun trace(message: String) {
+        if (System.getProperty("emmylua.ls.logRequests") == "true") LOG.warn(message) else LOG.debug(message)
     }
 
     private fun elapsedMs(state: State): Long = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - state.startedNanos)
@@ -166,19 +173,28 @@ class LuaFirstOpenHighlightVisitor : HighlightVisitor {
     override fun clone(): HighlightVisitor = LuaFirstOpenHighlightVisitor()
 
     private fun fetch(file: PsiFile, vf: VirtualFile): Array<Token?>? {
-        val item = LuaSelectionRangeHandler.runningServer(file.project) ?: return null
-        val legend = item.serverCapabilities?.semanticTokensProvider?.legend ?: return null
-        val server = item.server ?: return null
+        val started = System.nanoTime()
+        fun skip(reason: String): Array<Token?>? {
+            LuaFirstOpenTokens.trace("${vf.name}: 第一遍着色交给 LSP4IJ（$reason）")
+            return null
+        }
+        val item = LuaSelectionRangeHandler.runningServer(file.project) ?: return skip("服务器没在运行")
+        val legend = item.clientFeatures.semanticTokensFeature.legend
+            ?: item.serverCapabilities?.semanticTokensProvider?.legend
+            ?: return skip("服务器没给着色图例")
+        val server = item.server ?: return skip("没有服务器连接")
         val documents = FileDocumentManager.getInstance()
-        val document = documents.getDocument(vf) ?: return null
+        val document = documents.getDocument(vf) ?: return skip("没有文档")
         // 索引里是磁盘上的内容：有没保存的改动时位置对不上，交给 LSP4IJ（它先把文档同步过去）
-        if (documents.isDocumentUnsaved(document)) return null
+        if (documents.isDocumentUnsaved(document)) return skip("有未保存的改动")
         val stamp = document.modificationStamp
         val params = SemanticTokensParams(TextDocumentIdentifier(item.serverWrapper.toUriString(vf)))
         val result = LuaSelectionRangeHandler.await(server.textDocumentService.semanticTokensFull(params), LuaFirstOpenTokens.REQUEST_TIMEOUT_MS)
-        val data = result?.data ?: return null
-        if (document.modificationStamp != stamp) return null
-        return decode(data, legend, document, file)
+        val data = result?.data ?: return skip("服务器没回着色")
+        if (document.modificationStamp != stamp) return skip("等的时候文档变了")
+        val tokens = decode(data, legend, document, file)
+        LuaFirstOpenTokens.trace("${vf.name}: 第一遍着色直连取到 ${data.size / 5} 个，用时 ${(System.nanoTime() - started) / 1_000_000}ms")
+        return tokens
     }
 
     /** 按起始位置放进数组，访问到哪个元素出哪段（和 LSP4IJ 的做法一样，颜色随元素一起落到编辑器上）。 */
