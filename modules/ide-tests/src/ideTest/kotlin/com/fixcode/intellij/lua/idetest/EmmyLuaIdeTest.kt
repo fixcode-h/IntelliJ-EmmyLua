@@ -75,6 +75,14 @@ class EmmyLuaIdeTest {
                 println("semantic highlight keys: $keys")
             }
 
+            // 只记录、不判定：打开文件后高亮怎么一步步出来（用户 2026-12-18：先有色、再变灰、再有色）
+            step("highlight timeline") {
+                highlightTimeline(ideProject, "open Common/Util.lua") { openEditor(file(ideProject, "Common/Util.lua"), ideProject) }
+                invokeAction("CloseAllEditors")
+                Thread.sleep(2000)
+                highlightTimeline(ideProject, "reopen UI/MainMenu.lua") { openEditor(file(ideProject, "UI/MainMenu.lua"), ideProject) }
+            }
+
             step("go to definition in the workspace") {
                 gotoDeclarationAt(ideProject, "UI/MainMenu.lua", "Util.Add(", "Util.".length)
                 expectEditor(ideProject, "Util.lua", "function Util.Add")
@@ -192,6 +200,35 @@ class EmmyLuaIdeTest {
             .mapNotNull { runCatching { it.getHighlighter()?.getTextAttributesKey()?.getExternalName() }.getOrNull() }
             .filter { it.startsWith("LUA_") }
             .toSet()
+    }
+
+    /**
+     * 执行 [open] 后每 50ms 取一次当前编辑器上的高亮，内容变了才打一行：
+     * 毫秒数、语义着色（LUA_ 开头的键）条数、其他高亮按键计数、编辑器里正在跑的高亮是否结束。
+     */
+    private fun Driver.highlightTimeline(project: Project, label: String, open: () -> Unit) {
+        val start = System.nanoTime()
+        open()
+        var last = ""
+        val lines = mutableListOf<String>()
+        while (System.nanoTime() - start < 8_000_000_000L) {
+            val sample = runCatching {
+                withContext(OnDispatcher.EDT, LockSemantics.READ_ACTION) {
+                    val editor = service<FileEditorManagerRef>(project).getSelectedTextEditor() ?: return@withContext "no editor"
+                    val keys = service<DaemonCodeAnalyzerRef>(project).getHighlights(editor.getDocument(), null, project)
+                        .map { runCatching { it.getHighlighter()?.getTextAttributesKey()?.getExternalName() }.getOrNull() ?: "-" }
+                    val lua = keys.count { it.startsWith("LUA_") }
+                    val other = keys.filterNot { it.startsWith("LUA_") }.groupingBy { it }.eachCount().toSortedMap()
+                    "${editor.getVirtualFile().getName()} lua=$lua other=$other"
+                }
+            }.getOrElse { "error ${it.javaClass.simpleName}" }
+            if (sample != last) {
+                lines += "  +${(System.nanoTime() - start) / 1_000_000}ms $sample"
+                last = sample
+            }
+            Thread.sleep(50)
+        }
+        println("highlight timeline: $label\n" + lines.joinToString("\n"))
     }
 
     private fun emmyluaLsProcesses(): List<ProcessHandle> = ProcessHandle.allProcesses()
