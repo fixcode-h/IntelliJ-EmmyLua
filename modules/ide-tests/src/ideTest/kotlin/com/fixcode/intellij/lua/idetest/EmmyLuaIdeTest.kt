@@ -158,7 +158,7 @@ class EmmyLuaIdeTest {
         val lsLogs = Path.of(System.getProperty("user.home"), ".local/share/emmylua_ls/logs")
         if (lsLogs.exists()) {
             lsLogs.walk().filter { it.isRegularFile() }.forEach { log ->
-                println("emmylua_ls log ${log.fileName}:\n" + log.readLines().filter { "lsp in" in it || "lsp out" in it || "update queue" in it || "WARN" in it || "ERROR" in it }.takeLast(400).joinToString("\n"))
+                println("emmylua_ls log ${log.fileName}:\n" + log.readLines().filter { ("lsp in" in it && "codeAction" !in it) || "lsp out" in it || "update queue" in it || "WARN" in it || "ERROR" in it }.joinToString("\n"))
             }
         }
     }
@@ -305,28 +305,26 @@ class EmmyLuaIdeTest {
      * 执行 [open] 后每 50ms 取一次当前编辑器上的高亮，内容变了才打一行：
      * 毫秒数、语义着色（LUA_ 开头的键）条数、其他高亮按键计数、编辑器里正在跑的高亮是否结束。
      */
+    /**
+     * 执行 [open] 后约每 30ms 取一次当前编辑器上的高亮（插件里的 LuaHighlightProbe，一次往返），内容变了才打一行：
+     * 取样开始时距打开的毫秒数、取样用时、语义着色（LUA_ 开头的键）条数、其他配色键计数。
+     */
     private fun Driver.highlightTimeline(project: Project, label: String, open: () -> Unit) {
+        val probe = utility(LuaHighlightProbeRef::class)
         val start = System.nanoTime()
         val openedAt = System.currentTimeMillis()
         open()
         var last = ""
         val lines = mutableListOf<String>()
         while (System.nanoTime() - start < 10_000_000_000L) {
-            val sample = runCatching {
-                withContext(OnDispatcher.EDT, LockSemantics.READ_ACTION) {
-                    val editor = service<FileEditorManagerRef>(project).getSelectedTextEditor() ?: return@withContext "no editor"
-                    val keys = service<DaemonCodeAnalyzerRef>(project).getHighlights(editor.getDocument(), null, project)
-                        .map { runCatching { it.getHighlighter()?.getTextAttributesKey()?.getExternalName() }.getOrNull() ?: "-" }
-                    val lua = keys.count { it.startsWith("LUA_") }
-                    val other = keys.filterNot { it.startsWith("LUA_") }.groupingBy { it }.eachCount().toSortedMap()
-                    "${editor.getVirtualFile().getName()} lua=$lua other=$other"
-                }
-            }.getOrElse { "error ${it.javaClass.simpleName}" }
+            val sampleStart = (System.nanoTime() - start) / 1_000_000
+            val sample = runCatching { probe.summary() }.getOrElse { "error ${it.javaClass.simpleName}: ${it.message}" }
+            val took = (System.nanoTime() - start) / 1_000_000 - sampleStart
             if (sample != last) {
-                lines += "  +${(System.nanoTime() - start) / 1_000_000}ms $sample"
+                lines += "  +${sampleStart}ms (${took}ms) $sample"
                 last = sample
             }
-            Thread.sleep(50)
+            Thread.sleep(30)
         }
         println("highlight timeline: $label (opened at ${java.time.Instant.ofEpochMilli(openedAt)})\n" + lines.joinToString("\n"))
     }
@@ -397,4 +395,9 @@ interface RangeHighlighterRef {
 @Remote("com.intellij.openapi.editor.colors.TextAttributesKey")
 interface TextAttributesKeyRef {
     fun getExternalName(): String
+}
+
+@Remote("com.fixcode.intellij.lua.lsp.LuaHighlightProbe", plugin = "com.fixcode.emmylua.enhanced")
+interface LuaHighlightProbeRef {
+    fun summary(): String
 }
