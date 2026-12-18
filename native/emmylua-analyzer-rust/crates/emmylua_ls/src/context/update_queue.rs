@@ -75,6 +75,7 @@ pub fn spawn_update_queue(
                                 if next_params.text_document.uri == params.text_document.uri =>
                             {
                                 params = next_params;
+                                inner.analysis.update_applied();
                             }
                             other => {
                                 held = Some(other);
@@ -116,6 +117,7 @@ pub fn spawn_update_queue(
                     break;
                 }
             }
+            inner.analysis.update_applied();
             if crate::server::log_requests_enabled() {
                 log::info!("update queue: {kind} done in {:?}", started.elapsed());
             }

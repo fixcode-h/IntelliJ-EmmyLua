@@ -46,8 +46,12 @@ impl ServerContextSnapshot {
         &self.inner.request_manager
     }
 
-    pub fn update_tx(&self) -> &tokio::sync::mpsc::UnboundedSender<UpdateEvent> {
-        &self.inner.update_tx
+    /// Put a document change on the update queue.
+    pub fn queue_update(&self, event: UpdateEvent) {
+        self.inner.analysis.update_queued();
+        if self.inner.update_tx.send(event).is_err() {
+            self.inner.analysis.update_applied();
+        }
     }
 }
 

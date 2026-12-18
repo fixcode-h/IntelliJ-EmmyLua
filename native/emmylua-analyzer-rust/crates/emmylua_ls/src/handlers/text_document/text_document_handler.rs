@@ -11,7 +11,7 @@ pub async fn on_did_open_text_document(
     context: ServerContextSnapshot,
     params: DidOpenTextDocumentParams,
 ) -> Option<()> {
-    let _ = context.update_tx().send(UpdateEvent::DidOpen(params));
+    context.queue_update(UpdateEvent::DidOpen(params));
     Some(())
 }
 
@@ -137,7 +137,7 @@ pub async fn on_did_change_text_document(
     params: DidChangeTextDocumentParams,
 ) -> Option<()> {
     // Only enqueue; don't block the notification loop. Worker processes serially to preserve order.
-    let _ = context.update_tx().send(UpdateEvent::DidChange(params));
+    context.queue_update(UpdateEvent::DidChange(params));
     Some(())
 }
 
@@ -205,7 +205,7 @@ pub async fn on_did_close_document(
     context: ServerContextSnapshot,
     params: DidCloseTextDocumentParams,
 ) -> Option<()> {
-    let _ = context.update_tx().send(UpdateEvent::DidClose(params));
+    context.queue_update(UpdateEvent::DidClose(params));
     Some(())
 }
 
