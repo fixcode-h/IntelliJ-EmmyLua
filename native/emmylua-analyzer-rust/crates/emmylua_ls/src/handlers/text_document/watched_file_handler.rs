@@ -8,9 +8,7 @@ pub async fn on_did_change_watched_files(
     context: ServerContextSnapshot,
     params: DidChangeWatchedFilesParams,
 ) -> Option<()> {
-    let _ = context
-        .update_tx()
-        .send(UpdateEvent::DidChangeWatchedFiles(params));
+    context.queue_update(UpdateEvent::DidChangeWatchedFiles(params));
     Some(())
 }
 

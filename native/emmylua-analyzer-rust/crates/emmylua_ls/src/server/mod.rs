@@ -6,6 +6,7 @@ mod message_processor;
 
 pub use connection::AsyncConnection;
 pub use error::ExitError;
+pub use message_processor::log_requests_enabled;
 
 use lsp_types::InitializeParams;
 use std::error::Error;

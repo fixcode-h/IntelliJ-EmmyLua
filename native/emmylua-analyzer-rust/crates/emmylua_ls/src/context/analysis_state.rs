@@ -23,6 +23,18 @@ pub struct AnalysisState {
     /// trees and use sites are kept when caches are released: switching back to
     /// a tab re-requests highlighting, and rebuilding them made it flash.
     open_files: std::sync::Mutex<std::collections::HashSet<lsp_types::Uri>>,
+    /// IntelliJ-EmmyLua: counts the writes to the analysis. A result computed
+    /// at one revision is still right while the revision stays the same.
+    revision: Arc<std::sync::atomic::AtomicU64>,
+    /// IntelliJ-EmmyLua: the last semantic tokens of each open document, with
+    /// the revision they were computed at (see `on_semantic_token_handler`).
+    semantic_tokens: std::sync::Mutex<
+        std::collections::HashMap<lsp_types::Uri, (u64, lsp_types::SemanticTokensResult)>,
+    >,
+    /// IntelliJ-EmmyLua: document changes received but not applied yet (see
+    /// `wait_for_queued_updates`).
+    queued_updates: std::sync::atomic::AtomicUsize,
+    updates_applied: tokio::sync::Notify,
 }
 
 impl AnalysisState {
@@ -39,6 +51,10 @@ impl AnalysisState {
             blocking_permits: Arc::new(Semaphore::new(Self::analysis_parallelism())),
             background_permits: Arc::new(Semaphore::new(Self::background_parallelism())),
             open_files: Default::default(),
+            revision: Default::default(),
+            semantic_tokens: Default::default(),
+            queued_updates: Default::default(),
+            updates_applied: tokio::sync::Notify::new(),
         }
     }
 
@@ -51,7 +67,84 @@ impl AnalysisState {
             open_files.insert(uri.clone());
         } else {
             open_files.remove(uri);
+            drop(open_files);
+            self.semantic_tokens
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(uri);
         }
+    }
+
+    /// A document change was put on the update queue.
+    pub fn update_queued(&self) {
+        self.queued_updates
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    }
+
+    /// A queued document change was applied (or merged into a newer one).
+    pub fn update_applied(&self) {
+        let left = self
+            .queued_updates
+            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        if left <= 1 {
+            self.updates_applied.notify_waiters();
+        }
+    }
+
+    /// Wait until the changes received before this call are applied. The
+    /// update queue applies them on its own task, so a request that follows a
+    /// `didChange` can otherwise be answered from the text before the change.
+    pub async fn wait_for_queued_updates(&self) {
+        loop {
+            let applied = self.updates_applied.notified();
+            tokio::pin!(applied);
+            applied.as_mut().enable();
+            if self
+                .queued_updates
+                .load(std::sync::atomic::Ordering::Acquire)
+                == 0
+            {
+                return;
+            }
+            applied.await;
+        }
+    }
+
+    /// The number of writes so far. Read it inside a query (under the read
+    /// lock) to get the revision the query's result belongs to.
+    pub fn revision(&self) -> u64 {
+        self.revision.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// The semantic tokens last computed for `uri`, if nothing was written since.
+    pub fn cached_semantic_tokens(
+        &self,
+        uri: &lsp_types::Uri,
+    ) -> Option<lsp_types::SemanticTokensResult> {
+        let revision = self.revision();
+        let cache = self
+            .semantic_tokens
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache
+            .get(uri)
+            .filter(|(computed_at, _)| *computed_at == revision)
+            .map(|(_, tokens)| tokens.clone())
+    }
+
+    /// Remember `tokens`, computed at `revision`; results of older revisions are dropped.
+    pub fn cache_semantic_tokens(
+        &self,
+        uri: lsp_types::Uri,
+        revision: u64,
+        tokens: lsp_types::SemanticTokensResult,
+    ) {
+        let mut cache = self
+            .semantic_tokens
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache.retain(|_, (computed_at, _)| *computed_at >= revision);
+        cache.insert(uri, (revision, tokens));
     }
 
     /// The open documents that `analysis` knows, for the `keep` argument of
@@ -191,11 +284,13 @@ impl AnalysisState {
     pub async fn update<R>(&self, f: impl FnOnce(&mut EmmyLuaAnalysis) -> R) -> R {
         let inner = self.inner.clone();
         let gate = self.gate.clone().write_owned().await;
+        let revision = self.revision.clone();
         let run = move || {
             let mut analysis = inner
                 .write()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             drop(gate);
+            revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
             f(&mut analysis)
         };
         if tokio::runtime::Handle::try_current()

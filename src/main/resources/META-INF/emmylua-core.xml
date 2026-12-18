@@ -98,6 +98,14 @@
                                       class="com.fixcode.intellij.lua.lsp.EmmyLuaSemanticTokensColors"/>
     </extensions>
 
+    <projectListeners>
+        <!-- 刚打开的文件先直接向 emmylua_ls 要一次语义着色垫底（见 lsp/LuaFirstOpenTokens.kt） -->
+        <listener class="com.fixcode.intellij.lua.lsp.LuaFirstOpenBeforeListener"
+                  topic="com.intellij.openapi.fileEditor.FileEditorManagerListener$Before"/>
+        <listener class="com.fixcode.intellij.lua.lsp.LuaFirstOpenListener"
+                  topic="com.intellij.openapi.fileEditor.FileEditorManagerListener"/>
+    </projectListeners>
+
     <applicationListeners>
         <!-- IDEA 回到前台时检查 emmylua_ls 是否还在、是否响应（见 lsp/EmmyLuaServerRecovery.kt） -->
         <listener class="com.fixcode.intellij.lua.lsp.EmmyLuaActivationListener"

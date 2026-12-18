@@ -21,9 +21,7 @@ pub async fn on_did_rename_files_handler(
     context: ServerContextSnapshot,
     params: RenameFilesParams,
 ) -> Option<()> {
-    let _ = context
-        .update_tx()
-        .send(UpdateEvent::DidRenameFiles(params));
+    context.queue_update(UpdateEvent::DidRenameFiles(params));
     Some(())
 }
 
