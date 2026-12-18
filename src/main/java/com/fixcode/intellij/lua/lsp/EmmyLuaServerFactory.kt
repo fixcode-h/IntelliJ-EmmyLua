@@ -32,7 +32,6 @@ class EmmyLuaServerFactory : LanguageServerFactory {
         .setSelectionRangeFeature(EmmyLuaSelectionRangeFeature())
         .setFoldingRangeFeature(EmmyLuaFoldingRangeFeature())
         .setProgressFeature(EmmyLuaProgressFeature())
-        .setSemanticTokensFeature(EmmyLuaSemanticTokensFeature())
 }
 
 object EmmyLuaServer {

@@ -36,8 +36,6 @@
 
         <!-- LSP4IJ 对自定义语言要显式绑定的几项（其余功能对任意语言自动生效） -->
         <!-- 折叠用 LSP4IJ 的，但去掉 emmylua_ls 给 require 行的 imports 折叠区（见 LuaFoldingBuilder.kt） -->
-        <!-- 刚打开的文件第一遍语义着色直接向 emmylua_ls 要，不等 LSP4IJ 在 didOpen 后固定的 500ms（见 lsp/LuaFirstOpenTokens.kt） -->
-        <highlightVisitor implementation="com.fixcode.intellij.lua.lsp.LuaFirstOpenHighlightVisitor"/>
         <lang.foldingBuilder language="Lua" order="first"
                              implementationClass="com.fixcode.intellij.lua.editor.LuaFoldingBuilder"/>
         <codeInsight.parameterInfo language="Lua" order="first"
@@ -101,6 +99,7 @@
     </extensions>
 
     <projectListeners>
+        <!-- 刚打开的文件先直接向 emmylua_ls 要一次语义着色垫底（见 lsp/LuaFirstOpenTokens.kt） -->
         <listener class="com.fixcode.intellij.lua.lsp.LuaFirstOpenBeforeListener"
                   topic="com.intellij.openapi.fileEditor.FileEditorManagerListener$Before"/>
         <listener class="com.fixcode.intellij.lua.lsp.LuaFirstOpenListener"
