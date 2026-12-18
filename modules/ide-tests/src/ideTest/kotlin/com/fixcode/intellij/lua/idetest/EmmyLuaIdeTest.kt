@@ -75,14 +75,6 @@ class EmmyLuaIdeTest {
                 println("semantic highlight keys: $keys")
             }
 
-            // 只记录、不判定：打开文件后高亮怎么一步步出来（用户 2026-12-18：先有色、再变灰、再有色）
-            step("highlight timeline") {
-                highlightTimeline(ideProject, "open Common/Util.lua") { openEditor(file(ideProject, "Common/Util.lua"), ideProject) }
-                invokeAction("CloseAllEditors")
-                Thread.sleep(2000)
-                highlightTimeline(ideProject, "reopen UI/MainMenu.lua") { openEditor(file(ideProject, "UI/MainMenu.lua"), ideProject) }
-            }
-
             step("go to definition in the workspace") {
                 gotoDeclarationAt(ideProject, "UI/MainMenu.lua", "Util.Add(", "Util.".length)
                 expectEditor(ideProject, "Util.lua", "function Util.Add")
@@ -126,6 +118,112 @@ class EmmyLuaIdeTest {
         val errors = pluginErrors(Path.of("out", "ide-tests").toAbsolutePath())
         assertTrue(errors.isEmpty(), "idea.log has errors from the plugin:\n" + errors.joinToString("\n"))
     }
+
+    /**
+     * 只记录、不判定：大一点的工作区（生成 3000 个 UnLua 风格的类文件）里打开、切换、重开文件时，
+     * 编辑器上的语义高亮怎么一步步出来（用户 2026-12-18：点开文件先有色、再变灰、再有色，出得慢）。
+     */
+    @Test
+    fun openFileHighlightTimeline() {
+        val project = copyFixture()
+        val script = project.resolve("Content/Script")
+        generateWorkspace(script.resolve("Gen"), 3000)
+        Files.writeString(script.resolve("Gen/BigSystem.lua"), bigSystemFile())
+        val context = Starter.newContext(
+            "emmylua-highlight-timeline",
+            TestCase(IdeProductProvider.IC, LocalProjectInfo(script))
+                .withVersion(System.getProperty("ide.test.version", "2025.2")),
+        ).apply {
+            PluginConfigurator(this)
+                .installPluginFromPluginManager("com.redhat.devtools.lsp4ij", System.getProperty("lsp4ij.version", "0.30.1"))
+                .installPluginFromPath(Path.of(checkNotNull(System.getProperty("path.to.build.plugin")) { "path.to.build.plugin is not set" }))
+        }
+
+        context.runIdeWithDriver().useDriverAndCloseIde {
+            waitForIndicators(5.minutes)
+            val ideProject = singleProject()
+            // 先等 emmylua_ls 能给着色（工作区加载完）
+            openEditor(file(ideProject, "UI/MainMenu.lua"), ideProject)
+            poll("first semantic highlighting", 3.minutes) { semanticKeys(ideProject).takeIf { it.isNotEmpty() } }
+            Thread.sleep(3000)
+            highlightTimeline(ideProject, "open Gen/BigSystem.lua") { openEditor(file(ideProject, "Gen/BigSystem.lua"), ideProject) }
+            highlightTimeline(ideProject, "open Gen/Mod3/F700.lua") { openEditor(file(ideProject, "Gen/Mod3/F700.lua"), ideProject) }
+            highlightTimeline(ideProject, "switch back to Gen/BigSystem.lua") { openEditor(file(ideProject, "Gen/BigSystem.lua"), ideProject) }
+            invokeAction("CloseAllEditors")
+            Thread.sleep(2000)
+            highlightTimeline(ideProject, "reopen Gen/BigSystem.lua") { openEditor(file(ideProject, "Gen/BigSystem.lua"), ideProject) }
+            highlightTimeline(ideProject, "open Gen/Mod7/F1500.lua") { openEditor(file(ideProject, "Gen/Mod7/F1500.lua"), ideProject) }
+        }
+        val lsLogs = Path.of(System.getProperty("user.home"), ".local/share/emmylua_ls/logs")
+        if (lsLogs.exists()) {
+            lsLogs.walk().filter { it.isRegularFile() }.forEach { log ->
+                println("emmylua_ls log ${log.fileName}:\n" + log.readLines().filter { "INFO" in it || "WARN" in it || "ERROR" in it }.takeLast(80).joinToString("\n"))
+            }
+        }
+    }
+
+    /** UnLua 风格的类文件：每个 25 个方法，互相 require、调用。 */
+    private fun generateWorkspace(root: Path, count: Int) {
+        val random = java.util.Random(1)
+        for (i in 0 until count) {
+            val dir = root.resolve("Mod${i / 200}")
+            Files.createDirectories(dir)
+            val deps = List(5) { random.nextInt(count) }
+            val text = buildString {
+                appendLine("---@class C$i")
+                appendLine("---@field value number")
+                appendLine("---@field name string")
+                appendLine("---@field child C${deps[0]}|nil")
+                appendLine("local C$i = UnLua.Class()")
+                deps.forEach { appendLine("local M$it = require(\"Gen.Mod${it / 200}.F$it\")") }
+                for (m in 0 until 25) {
+                    appendLine("---@param a number")
+                    appendLine("---@param b string")
+                    appendLine("---@return number")
+                    appendLine("function C$i:Method$m(a, b)")
+                    appendLine("    local x = self.value + a")
+                    appendLine("    if self.child then x = x + self.child:Method${m % 25}(a, b) end")
+                    appendLine("    local o = M${deps[m % 5]}.New()")
+                    appendLine("    for k, v in pairs(self) do x = x + #tostring(v) end")
+                    appendLine("    return o:Method${(m + 1) % 25}(x, b .. self.name)")
+                    appendLine("end")
+                }
+                appendLine("function C$i.New()")
+                appendLine("    local o = setmetatable({}, { __index = C$i })")
+                appendLine("    return o")
+                appendLine("end")
+                appendLine("return C$i")
+            }
+            Files.writeString(dir.resolve("F$i.lua"), text.replace("\n", "\r\n"))
+        }
+    }
+
+    /** 和用户截图相近的大文件：一个系统类，80 个方法，互相 self: 调用、回调里再调。 */
+    private fun bigSystemFile(): String = buildString {
+        appendLine("---@class BigSystem")
+        appendLine("local BigSystem = UnLua.Class()")
+        appendLine("local Util = require(\"Common.Util\")")
+        appendLine("local C1 = require(\"Gen.Mod0.F1\")")
+        for (m in 0 until 80) {
+            appendLine("--- method $m")
+            appendLine("---@param Duration number")
+            appendLine("function BigSystem:Step$m(Duration)")
+            appendLine("    self.Value$m = Util.Add(Duration, $m)")
+            appendLine("    if self.Value$m == nil then")
+            appendLine("        _G.print(string.format(\"[BigSystem] Step$m %s\", self.Value$m))")
+            appendLine("        self:Step${(m + 1) % 80}(Duration)")
+            appendLine("        return")
+            appendLine("    end")
+            appendLine("    self:GetMediator():Play(self.Value$m, function (Seconds)")
+            appendLine("        self:Step${(m + 2) % 80}(Seconds)")
+            appendLine("    end, function ()")
+            appendLine("        C1.New():Method${m % 25}(Duration, \"x\")")
+            appendLine("    end)")
+            appendLine("end")
+            appendLine("")
+        }
+        appendLine("return BigSystem")
+    }.replace("\n", "\r\n")
 
     private fun copyFixture(): Path {
         val fixture = Path.of(checkNotNull(System.getProperty("emmylua.fixture")) { "emmylua.fixture is not set" })
@@ -211,7 +309,7 @@ class EmmyLuaIdeTest {
         open()
         var last = ""
         val lines = mutableListOf<String>()
-        while (System.nanoTime() - start < 8_000_000_000L) {
+        while (System.nanoTime() - start < 10_000_000_000L) {
             val sample = runCatching {
                 withContext(OnDispatcher.EDT, LockSemantics.READ_ACTION) {
                     val editor = service<FileEditorManagerRef>(project).getSelectedTextEditor() ?: return@withContext "no editor"
