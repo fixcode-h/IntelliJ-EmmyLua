@@ -15,7 +15,7 @@ use lsp_types::request::{
 };
 
 use crate::{
-    context::ServerContext,
+    context::{CancelSource, RequestOutcome, ServerContext},
     handlers::{
         diagnostic::{on_pull_document_diagnostic, on_pull_workspace_diagnostic},
         document_type_format::on_type_formatting_handler,
@@ -56,6 +56,19 @@ use super::{
     workspace_symbol::on_workspace_symbol_handler,
 };
 
+/// IntelliJ-EmmyLua: document changes are applied by the update queue on its
+/// own task, so a request that follows a `didChange` could be answered from
+/// the text before the change. The editor keeps such an answer for the new
+/// text (LSP4IJ caches results by the file's modification stamp), so after a
+/// large change, a version-control revert, say, which takes the update a while,
+/// inlay hints stayed at the old text's positions until the next edit. Every
+/// request waits for the changes received before it, except `emmy.ping`-style
+/// commands that must answer at once and the workspace diagnostic, which is not
+/// about one text.
+fn waits_for_queued_updates(method: &str) -> bool {
+    method != ExecuteCommand::METHOD && method != WorkspaceDiagnosticRequest::METHOD
+}
+
 macro_rules! dispatch_request {
     ($request:expr, $context:expr, {
         $($req_type:ty => $handler:expr),* $(,)?
@@ -65,7 +78,16 @@ macro_rules! dispatch_request {
                 <$req_type>::METHOD => {
                     if let Ok((id, params)) = $request.extract::<<$req_type as LspRequest>::Params>(<$req_type>::METHOD) {
                         let snapshot = $context.snapshot();
-                        $context.task(id.clone(), |cancel_token| async move {
+                        let wait = waits_for_queued_updates(<$req_type>::METHOD);
+                        $context.task(id.clone(), move |cancel_token| async move {
+                            if wait {
+                                tokio::select! {
+                                    _ = snapshot.analysis().wait_for_queued_updates() => {}
+                                    _ = cancel_token.cancelled() => {
+                                        return RequestOutcome::Cancelled(CancelSource::Client);
+                                    }
+                                }
+                            }
                             $handler(snapshot, params, cancel_token).await
                         }).await;
                         return Ok(());
@@ -131,4 +153,21 @@ pub async fn on_request_handler(
     });
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn document_requests_wait_for_queued_changes() {
+        assert!(waits_for_queued_updates(InlayHintRequest::METHOD));
+        assert!(waits_for_queued_updates(HoverRequest::METHOD));
+        assert!(waits_for_queued_updates(Completion::METHOD));
+        // emmy.ping must answer while an update runs.
+        assert!(!waits_for_queued_updates(ExecuteCommand::METHOD));
+        assert!(!waits_for_queued_updates(
+            WorkspaceDiagnosticRequest::METHOD
+        ));
+    }
 }
