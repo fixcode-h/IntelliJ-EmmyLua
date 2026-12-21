@@ -351,4 +351,22 @@ mod tests {
         assert_eq!(read.await.unwrap(), Some(1));
         assert_eq!(write.await.unwrap(), 2);
     }
+
+    #[tokio::test]
+    async fn requests_wait_for_changes_received_before_them() {
+        let state = Arc::new(AnalysisState::new());
+        state.update_queued();
+        let waiting_state = state.clone();
+        let waiting = tokio::spawn(async move { waiting_state.wait_for_queued_updates().await });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(
+            !waiting.is_finished(),
+            "a request must not run before the queued change"
+        );
+        state.update_applied();
+        tokio::time::timeout(std::time::Duration::from_secs(5), waiting)
+            .await
+            .expect("the request runs once the change is applied")
+            .unwrap();
+    }
 }
