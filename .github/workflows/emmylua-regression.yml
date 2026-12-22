@@ -45,7 +45,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/regression
-          key: regression-corpora-${{ hashFiles('tools/regression/corpora.json', 'tools/regression/gen_ue_workspace.py') }}
+          key: regression-corpora-${{ hashFiles('tools/regression/corpora.json', 'tools/regression/gen_*_workspace.py') }}
       - name: Diagnostics and performance against the baseline
         run: |
           python3 tools/regression/run.py \
