@@ -50,9 +50,11 @@ import org.junit.jupiter.api.Test
  * 4. 折叠、扩选：折叠区和「扩展选区」的函数范围来自 emmylua_ls；
  * 5. 跳转：`Util.Add` 跳到 Common/Util.lua；`self:RemoveFromParent()` 跳到 UnLua 声明（库目录自动探测）；
  * 6. 格式化：整个文件格式化后表字段的 `=` 对齐（插件接管的 luafmt）；
- * 7. 掉线恢复：杀掉 emmylua_ls，几秒内插件自己拉起新进程，跳转、Agent 查代码照样能用；
- * 8. 改设置那样的重启：换成新进程，跳转、折叠照样能用；
- * 9. idea.log 里没有本插件的报错。
+ * 7. 改模块文件名：弹出「要不要改 require」，点「修改」后别的文件里的 require 跟着改；
+ * 8. 类型层次、调用层次：窗口打开时向 emmylua_ls 要到子类、调用者；
+ * 9. 掉线恢复：杀掉 emmylua_ls，几秒内插件自己拉起新进程，跳转、Agent 查代码照样能用；
+ * 10. 改设置那样的重启：换成新进程，跳转、折叠照样能用；
+ * 11. idea.log 里没有本插件的报错。
  */
 class EmmyLuaIdeTest {
 
@@ -65,8 +67,9 @@ class EmmyLuaIdeTest {
             TestCase(IdeProductProvider.IC, LocalProjectInfo(script))
                 .withVersion(System.getProperty("ide.test.version", "2025.2")),
         ).apply {
+            applyVMOptionsPatch { addSystemProperty("emmylua.ls.logRequests", true) }
             PluginConfigurator(this)
-                .installPluginFromPluginManager("com.redhat.devtools.lsp4ij", System.getProperty("lsp4ij.version", "0.30.1"))
+                .installPluginFromPluginManager("com.redhat.devtools.lsp4ij", checkNotNull(System.getProperty("lsp4ij.version")))
                 .installPluginFromPath(Path.of(checkNotNull(System.getProperty("path.to.build.plugin")) { "path.to.build.plugin is not set" }))
         }
 
@@ -118,6 +121,17 @@ class EmmyLuaIdeTest {
                 val columns = text.lines().filter { "=" in it && it.trimStart().first().isLetter() && !it.startsWith("local") }
                     .map { it.indexOf('=') }
                 assertTrue(columns.size == 2 && columns.distinct().size == 1, "table fields not aligned:\n$text")
+            }
+
+            step("renaming a module offers to update the requires of it") {
+                openEditor(file(ideProject, "UI/MainMenu.lua"), ideProject)
+                renameModule(ideProject, "Common/Util.lua", "Helper.lua", "require(\"Common.Helper\")")
+                renameModule(ideProject, "Common/Helper.lua", "Util.lua", "require(\"Common.Util\")")
+            }
+
+            step("type and call hierarchy come from emmylua_ls") {
+                showHierarchy(ideProject, "TypeHierarchy", "UI_MainMenu", "typeHierarchy/subtypes")
+                showHierarchy(ideProject, "CallHierarchy", "M:Construct", "callHierarchy/incomingCalls")
             }
 
             step("emmylua_ls is restarted after it dies") {
@@ -177,7 +191,7 @@ class EmmyLuaIdeTest {
         ).apply {
             applyVMOptionsPatch { addSystemProperty("emmylua.ls.logRequests", true) }
             PluginConfigurator(this)
-                .installPluginFromPluginManager("com.redhat.devtools.lsp4ij", System.getProperty("lsp4ij.version", "0.30.1"))
+                .installPluginFromPluginManager("com.redhat.devtools.lsp4ij", checkNotNull(System.getProperty("lsp4ij.version")))
                 .installPluginFromPath(Path.of(checkNotNull(System.getProperty("path.to.build.plugin")) { "path.to.build.plugin is not set" }))
         }
 
@@ -197,11 +211,8 @@ class EmmyLuaIdeTest {
             highlightTimeline(ideProject, "open Gen/Mod7/F1500.lua") { openEditor(file(ideProject, "Gen/Mod7/F1500.lua"), ideProject) }
             println("first open trace:\n" + utility(LuaHighlightProbeRef::class).firstOpenTrace())
         }
-        val lsLogs = Path.of(System.getProperty("user.home"), ".local/share/emmylua_ls/logs")
-        if (lsLogs.exists()) {
-            lsLogs.walk().filter { it.isRegularFile() }.forEach { log ->
-                println("emmylua_ls log ${log.fileName}:\n" + log.readLines().filter { ("lsp in" in it && "codeAction" !in it) || "lsp out" in it || "update queue" in it || "WARN" in it || "ERROR" in it }.joinToString("\n"))
-            }
+        emmyluaLsLogs().forEach { log ->
+            println("emmylua_ls log ${log.fileName}:\n" + log.readLines().filter { ("lsp in" in it && "codeAction" !in it) || "lsp out" in it || "update queue" in it || "WARN" in it || "ERROR" in it }.joinToString("\n"))
         }
     }
 
@@ -320,6 +331,32 @@ class EmmyLuaIdeTest {
         invokeAction("GotoDeclaration")
     }
 
+    /** 改文件名，在弹出的通知里点「修改」，等到当前编辑器里出现 [expected]。 */
+    private fun Driver.renameModule(project: Project, relativePath: String, newName: String, expected: String) {
+        val module = cast(file(project, relativePath), VirtualFileRef::class)
+        withContext(OnDispatcher.EDT, LockSemantics.WRITE_ACTION) { module.rename(null, newName) }
+        poll("the offer to update require after renaming $relativePath", 1.minutes) {
+            val offer = utility(ActionCenterRef::class).getNotifications(project)
+                .firstOrNull { !it.isExpired() && "require" in it.getContent() } ?: return@poll null
+            withContext(OnDispatcher.EDT) { utility(NotificationActionsRef::class).fire(offer, offer.getActions().first()) }
+            true
+        }
+        poll("'$expected' after renaming $relativePath to $newName", 1.minutes) { if (expected in editorText(project)) true else null }
+    }
+
+    /** 光标放在 UI/MainMenu.lua 的 [anchor] 末尾，打开层次窗口，等 emmylua_ls 收到 [request]（窗口的树要用它）。 */
+    private fun Driver.showHierarchy(project: Project, action: String, anchor: String, request: String) {
+        openEditor(file(project, "UI/MainMenu.lua"), project)
+        withContext(OnDispatcher.EDT, LockSemantics.READ_ACTION) {
+            val editor = checkNotNull(service<FileEditorManagerRef>(project).getSelectedTextEditor())
+            editor.getCaretModel().moveToOffset(editor.getDocument().getText().indexOf(anchor) + anchor.length)
+        }
+        invokeAction(action)
+        poll("$request after $action", 1.minutes) {
+            if (emmyluaLsLogs().any { log -> log.readLines().any { "lsp in" in it && request in it } }) true else null
+        }
+    }
+
     /** 当前编辑器里各折叠区盖住的文字。 */
     private fun Driver.foldedText(project: Project): List<String> = withContext(OnDispatcher.EDT, LockSemantics.READ_ACTION) {
         val editor = service<FileEditorManagerRef>(project).getSelectedTextEditor() ?: return@withContext emptyList()
@@ -423,6 +460,11 @@ class EmmyLuaIdeTest {
         .filter { p -> p.info().command().map { Path.of(it).fileName.toString().startsWith("emmylua_ls") }.orElse(false) }
         .toList()
 
+    private fun emmyluaLsLogs(): List<Path> {
+        val dir = Path.of(System.getProperty("user.home"), ".local/share/emmylua_ls/logs")
+        return if (dir.exists()) dir.walk().filter { it.isRegularFile() }.toList() else emptyList()
+    }
+
     /** idea.log 里本插件（包名、emmylua_ls 通知以外的 ERROR）的报错。 */
     private fun pluginErrors(logsDir: Path): List<String> {
         if (!logsDir.exists()) return emptyList()
@@ -482,7 +524,29 @@ interface CaretModelRef {
 @Remote("com.intellij.openapi.vfs.VirtualFile")
 interface VirtualFileRef {
     fun getName(): String
+    fun rename(requestor: Any?, newName: String)
 }
+
+@Remote("com.intellij.notification.ActionCenter")
+interface ActionCenterRef {
+    fun getNotifications(project: Project?): List<NotificationRef>
+}
+
+@Remote("com.intellij.notification.Notification")
+interface NotificationRef {
+    fun getContent(): String
+    fun getActions(): List<AnActionRef>
+    fun isExpired(): Boolean
+}
+
+/** [NotificationRef] 的静态方法：像点通知里的按钮那样执行它的动作。 */
+@Remote("com.intellij.notification.Notification")
+interface NotificationActionsRef {
+    fun fire(notification: NotificationRef, action: AnActionRef)
+}
+
+@Remote("com.intellij.openapi.actionSystem.AnAction")
+interface AnActionRef
 
 @Remote(
     serviceInterface = "com.intellij.codeInsight.daemon.DaemonCodeAnalyzer",

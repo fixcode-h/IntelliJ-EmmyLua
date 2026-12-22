@@ -38,7 +38,7 @@ IDE 进程                                         emmylua_ls 进程（Rust）
 
 我们基于 IC 2025.2 编译、出一个包（2026-11-16 起去掉了 2025.1，不设上限），平台 API 用不了；LSP4IJ 功能也更全。等 2025.3 合并版普及后再评估是否换平台 API（接口层收在 `lsp/` 包里，换起来只动这一层）。
 
-版本：LSP4IJ 0.21.0（since 242），emmylua_ls 自己维护（基于上游主干 da8bf4c，比 0.25.1 新，见第 6 节和 `FORK.md`；下文写「0.25.1」的行为都是当时量的）。两个版本号都写在 `gradle.properties`，升级只改这里。
+版本：LSP4IJ 0.30.1（2026-12-22 从 0.21.0 升上来，和用户实际装的、真 IDE 测试用的一致），emmylua_ls 自己维护（基于上游主干 da8bf4c，比 0.25.1 新，见第 6 节和 `FORK.md`；下文写「0.25.1」的行为都是当时量的）。两个版本号都写在 `gradle.properties`，升级只改这里。
 
 ### 2.2 语法层：留词法、丢解析器
 
@@ -73,6 +73,7 @@ IDE 里只保留不需要语义的东西，全部基于一个**手写的 Kotlin 
 | 参数提示（Ctrl+P） | ParameterInfoHandler | LSP `signatureHelp` |
 | 参数名 / 类型内联提示 | ParameterHintsProvider | LSP `inlayHint` |
 | 调用层次 | CallHierarchyProvider | LSP `callHierarchy` |
+| 类型层次 | — | LSP `typeHierarchy`（emmylua_ls 里我们自己加的） |
 | 继承关系行标记（覆盖 / 被覆盖） | LineMarkerProvider | LSP `codeLens`（emmylua_ls 给出「n 个引用 / 实现」） |
 | 文档链接（`require("a.b")` 可点击） | reference | LSP `documentLink` + `definition` |
 | 标准库声明 | 插件带的 `std/` | emmylua_ls 内置（按 `runtime.version`，带中文翻译） |
