@@ -360,4 +360,54 @@ mod tests {
         assert!(lines.contains(&4));
         Ok(())
     }
+
+    /// `self.Open` is looked at in a file whose class inherits it, or that names a `self`.
+    #[gtest]
+    fn test_member_references_on_self_of_other_classes() -> Result<()> {
+        let mut ws = ProviderVirtualWorkspace::new();
+        ws.def_file(
+            "child.lua",
+            "---@class Child : Base\nlocal M = {}\nfunction M:Run()\n    self:Open()\nend\n",
+        );
+        ws.def_file(
+            "own.lua",
+            "---@class Own : Base\nlocal M = {}\nfunction M:Open()\n    self:Open()\nend\n",
+        );
+        ws.def_file(
+            "two.lua",
+            "---@class Two : Base\nlocal A = {}\nfunction A:Run()\n    self:Open()\nend\n---@class Three\nlocal B = {}\nfunction B:Open()\n    self:Open()\nend\n",
+        );
+        ws.def_file(
+            "param.lua",
+            "---@class Param\nlocal M = {}\nfunction M:Open() end\n---@param self Base\nlocal function run(self)\n    self:Open()\nend\n",
+        );
+        ws.def_file(
+            "callback.lua",
+            "---@class Callback\nlocal M = {}\nfunction M:Open() end\n---@param run fun(self: Base)\nlocal function load(run) end\nfunction M:Load()\n    self:Open()\n    load(function(self) self:Open() end)\nend\n",
+        );
+        let file_id = ws.def_file(
+            "base.lua",
+            "---@class Base\nlocal M = {}\nfunction M:Open() end\nreturn M\n",
+        );
+        let found =
+            references(&ws.analysis, file_id, lsp_types::Position::new(2, 12), true).unwrap();
+        let mut found: Vec<(String, u32)> = found
+            .into_iter()
+            .map(|location| {
+                let uri = location.uri.as_str();
+                let file = uri[uri.rfind('/').unwrap() + 1..].to_string();
+                (file, location.range.start.line)
+            })
+            .collect();
+        found.sort();
+        let expected = [
+            ("base.lua", 2),
+            ("callback.lua", 7),
+            ("child.lua", 3),
+            ("param.lua", 5),
+            ("two.lua", 3),
+        ];
+        assert_eq!(found, expected.map(|(file, line)| (file.to_string(), line)));
+        Ok(())
+    }
 }

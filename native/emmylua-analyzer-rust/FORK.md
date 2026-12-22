@@ -91,6 +91,11 @@ cd native/emmylua-analyzer-rust && cargo test -p emmylua_ls -p emmylua_code_anal
 | 查找重新解析出来的语法树超过 2 MB 源码时，10 秒后释放一次（`release_rebuilt_trees_later`；诊断整个工作区时由诊断自己释放） | 原来查一次引用就多占几百 MB，不再还 |
 | 查引用、重命名成员：同一字段的所有声明（`@field`、`T.x =`、各文件里的 `self.x =`）算一个（`declarations_of_member`）；除了引用索引按名字认得的，再按类型解析文本里用到这个名字的地方（`member_uses_in`）；`require("ui/uimanager")` 这种写法按模块解析；`self.x = Mgr:get()` 不再当成 `Mgr` 的别名。重命名改全工程（库文件不动），别的表的同名字段不动 | 引用索引只认 `self`、类名这类接收者，`---@param w Window` 的 `w:show()` 查不到；重命名成员只改声明所在的文件，还会顺手改掉同名的别的字段。koreader 的 `UIManager:show` 重命名 4 → 1085 处 |
 | `textDocument/documentSymbol` 重写：只看语法树、不推类型，表的字段、函数里的函数按层级放；方法名带冒号（`M:Show`）、种类是 Method，`detail` 是参数表或初值；`M.x = …` 也列；函数里的普通局部变量、数据表的 `[1] = …` 行不列 | 上游主干给的是一整层平铺的：冒号方法写成 `M.Show`、没有参数、局部函数列两遍、每个局部变量都推一次类型。插件的 `lua_code`（Agent 找代码）第一次要问遍所有文件，9000 个文件 6.9 → 约 4 秒，还把函数里的局部变量当成文件的声明 |
+| 类型层次（`textDocument/prepareTypeHierarchy`、`typeHierarchy/supertypes`、`typeHierarchy/subtypes`，`handlers/type_hierarchy`）：光标在类名、变量、方法名或方法体里都认得是哪个类；子类用 `search_files_with(&["@class", 类名])` 找。能力 `typeHierarchyProvider` 直接写进 JSON（`lsp_types` 没有这个字段） | 上游没有，IDE 的「类型层次」菜单点开是空的。1.9 万个文件里列 3949 个子类 85 毫秒 |
+| 调用层次重写（`handlers/call_hierarchy`）：加 `outgoingCalls`（它调用了谁）；`incomingCalls` 按调用它的函数合并、不含定义自己；函数写成 `M.f = function`、`local f = function`、表字段都认得名字 | 上游只有「谁调用了它」，同一个函数调几次就列几行，还把定义那一行算进去，匿名函数写法找不到外层函数 |
+| 代码透镜的「N usages」和查引用用同一份结果（`usage_ranges`）；为了快，`self.name` 所在文件里的类自己都有这个成员时不再解析（`self_has_its_own`） | 只用引用索引时比查引用少：koreader 的 `UIManager:show` 实际有 1083 处。UE 样例首屏约 40 毫秒 |
+| 文件改名后更新 `require` 重写（`did_rename_files`）：按模块路径的段匹配，保留引号、`/` 或 `.` 写法和工作区以下的前缀；改目录名展开成里面的文件；只看工作区里的 Lua 文件 | 上游按结尾匹配，会误改尾名相同的别的模块、把引号和斜杠写法换掉，改目录名不生效，还把非 Lua 文件加进索引 |
+| 和客户端的收发自己写（`server/transport.rs`，不用 `lsp_server::Connection`）：回包在处理请求的线程上直接写成 JSON 文本，写线程只管发 | `lsp_server` 先建一棵 `serde_json::Value` 树，再到写线程上转成文本、释放。查 12.8 万处引用时这棵树约 300 MB，跨线程释放后大多不还给系统：用完空闲 861 → 541 MB，峰值 1180 → 858 MB |
 | 按模板字符串补全类名（`` `T` ``）不再逐个比对去重 | 类有几万个时是平方级 |
 | 回归把关加 `stress` 语料（`tools/regression/gen_stress_workspace.py`，12 种极端写法），`regression_bench` 多量一份和 emmylua 无关的固定计算（`calibrate_ms`），时间按它折算 | 上面这些平方级在正常项目里看不出来；GitHub 的机器快慢能差近一倍，慢机器会误报 |
 

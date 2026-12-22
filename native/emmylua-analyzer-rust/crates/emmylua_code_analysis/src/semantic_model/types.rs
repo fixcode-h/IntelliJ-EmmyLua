@@ -1722,43 +1722,11 @@ impl<'db> SemanticModel<'db> {
         {
             return cached.clone();
         }
-        let mut types = Vec::new();
-        for def in self.type_defs_of(id).iter() {
-            if def.kind != TypeDefKind::Class {
-                continue;
-            }
-            let Some(tree) = self.syntax_tree_of(def.file_id) else {
-                continue;
-            };
-            let root = tree.get_red_root();
-            // 具名形参在各自声明中转成位置模板, 避免合并后混用泛型名称.
-            let generic_bindings = def
-                .generic_params
-                .iter()
-                .enumerate()
-                .map(|(index, param)| {
-                    (
-                        param.name.to_string(),
-                        LuaType::TplRef(Rc::new(GenericTpl::new(
-                            GenericTplId::Type(index as u32),
-                            param.name.clone(),
-                            None,
-                            None,
-                            false,
-                            None,
-                        ))),
-                    )
-                })
-                .collect::<HashMap<_, _>>();
-            types.extend(def.base_types.iter().filter_map(|syntax| {
-                let doc_type = LuaDocType::cast(syntax.to_node_from_root(&root)?)?;
-                let mut ty = project_base_type(self, def, doc_type);
-                if !generic_bindings.is_empty() {
-                    ty = substitute_named_refs(&ty, &generic_bindings);
-                }
-                (!matches!(ty, LuaType::Unknown)).then_some(ty)
-            }));
-        }
+        let types: Vec<LuaType> = self
+            .type_defs_of(id)
+            .iter()
+            .flat_map(|def| self.base_types_in(def))
+            .collect();
         self.cache
             .borrow_mut()
             .type_defs
@@ -1768,9 +1736,60 @@ impl<'db> SemanticModel<'db> {
         types
     }
 
+    /// The parent types that one definition names; a class can be defined in several places.
+    fn base_types_in(&self, def: &TypeDef) -> Vec<LuaType> {
+        if def.kind != TypeDefKind::Class || def.base_types.is_empty() {
+            return Vec::new();
+        }
+        let Some(tree) = self.syntax_tree_of(def.file_id) else {
+            return Vec::new();
+        };
+        let root = tree.get_red_root();
+        // 具名形参在各自声明中转成位置模板, 避免合并后混用泛型名称.
+        let generic_bindings = def
+            .generic_params
+            .iter()
+            .enumerate()
+            .map(|(index, param)| {
+                (
+                    param.name.to_string(),
+                    LuaType::TplRef(Rc::new(GenericTpl::new(
+                        GenericTplId::Type(index as u32),
+                        param.name.clone(),
+                        None,
+                        None,
+                        false,
+                        None,
+                    ))),
+                )
+            })
+            .collect::<HashMap<_, _>>();
+        def.base_types
+            .iter()
+            .filter_map(|syntax| {
+                let doc_type = LuaDocType::cast(syntax.to_node_from_root(&root)?)?;
+                let mut ty = project_base_type(self, def, doc_type);
+                if !generic_bindings.is_empty() {
+                    ty = substitute_named_refs(&ty, &generic_bindings);
+                }
+                (!matches!(ty, LuaType::Unknown)).then_some(ty)
+            })
+            .collect()
+    }
+
     /// 查询类型的直接父类型中的具名声明, 按声明身份去重.
     pub fn base_type_defs(&self, id: &LuaTypeDeclId) -> Vec<TypeDef> {
-        let mut pending = self.base_types(id);
+        self.named_type_defs(self.base_types(id))
+    }
+
+    /// `base_type_defs` for what one definition names.
+    pub fn base_type_defs_in(&self, def: &TypeDef) -> Vec<TypeDef> {
+        self.named_type_defs(self.base_types_in(def))
+    }
+
+    /// The definitions of the types named in `types`, unions and intersections included.
+    pub fn named_type_defs(&self, types: Vec<LuaType>) -> Vec<TypeDef> {
+        let mut pending = types;
         pending.reverse();
         let mut defs = Vec::new();
         let mut seen = HashSet::new();

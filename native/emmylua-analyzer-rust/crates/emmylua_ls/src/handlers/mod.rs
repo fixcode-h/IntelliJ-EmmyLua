@@ -32,6 +32,7 @@ mod response_handler;
 mod semantic_token;
 mod signature_helper;
 mod text_document;
+mod type_hierarchy;
 mod workspace;
 mod workspace_symbol;
 

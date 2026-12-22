@@ -32,8 +32,10 @@ pub async fn run_ls(cmd_args: CmdArgs) -> Result<(), Box<dyn Error + Sync + Send
 
     let (id, params) = connection.initialize_start().await?;
     let initialization_params: InitializeParams = serde_json::from_value(params).unwrap();
-    let server_capabilities =
+    let mut server_capabilities =
         serde_json::to_value(server_capabilities(&initialization_params.capabilities))?;
+    // lsp_types has the requests but no field for the capability.
+    server_capabilities["typeHierarchyProvider"] = true.into();
     let initialize_data = serde_json::json!({
         "capabilities": server_capabilities,
         "serverInfo": {

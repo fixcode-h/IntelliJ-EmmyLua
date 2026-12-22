@@ -7,13 +7,15 @@
 //! - type references: `resolve_type_def` per doc name type + `type_defs_in_scope` definition sites;
 //! - label references: same-file pure syntax (same-named goto/label in the same closure).
 
-use emmylua_code_analysis::{FileId, SemanticDatabase, SemanticId, SemanticModel, TypeDef};
+use emmylua_code_analysis::{
+    DeclKind, FileId, SemanticDatabase, SemanticId, SemanticModel, TypeDef,
+};
 use emmylua_parser::{
     LuaAstNode, LuaAstToken, LuaCallExpr, LuaDocNameType, LuaExpr, LuaGotoStat, LuaIndexExpr,
     LuaLabelStat, LuaLiteralToken, LuaSyntaxKind, LuaSyntaxToken,
 };
 use hashbrown::HashSet;
-use rowan::TextRange;
+use rowan::{TextRange, TextSize};
 
 /// All reference positions for a declaration (Decl), cross-file, plus the declaration name.
 pub fn decl_reference_ranges(
@@ -56,6 +58,26 @@ pub fn member_reference_ranges(
     unique(out)
 }
 
+/// Where a declaration or member is used, cross-file, without the places that define it.
+pub fn usage_ranges(db: &SemanticDatabase, id: &SemanticId) -> Vec<(FileId, TextRange)> {
+    let SemanticId::Member(key) = id else {
+        return decl_reference_ranges(db, id, false);
+    };
+    let definitions: HashSet<_> = SemanticModel::new(db, key.file_id)
+        .declarations_of_member(id)
+        .iter()
+        .flat_map(|declaration| {
+            let own = declaration.file_id().zip(declaration.member_key_range());
+            db.member_definition_ranges(declaration)
+                .into_iter()
+                .chain(own)
+        })
+        .collect();
+    let mut out = member_reference_ranges(db, id, false);
+    out.retain(|range| !definitions.contains(range));
+    out
+}
+
 /// The name of a field, unless it is a number or an expression.
 pub fn member_name<'db>(model: &SemanticModel<'db>, member: &SemanticId) -> Option<&'db str> {
     let facts = model.file_facts_of(member.file_id()?)?;
@@ -63,14 +85,18 @@ pub fn member_name<'db>(model: &SemanticModel<'db>, member: &SemanticId) -> Opti
 }
 
 /// Where the model's file reads or writes one of `declarations`, all fields called `name`.
-/// `function T:name()` is left out unless something else in the file uses the name.
+/// Left out is what `indexed_member_ranges` has anyway, when that saves parsing the file: in a
+/// UE project every other file has a `function M:Construct()` and binds its own `self.OnClick`.
 pub fn member_uses_in(
     model: &SemanticModel<'_>,
     name: &str,
     declarations: &[SemanticId],
 ) -> Vec<TextRange> {
-    let document = model.document_current();
-    if !document.is_some_and(|document| uses_field(document.get_text(), name)) {
+    let may_use = model.document_current().is_some_and(|document| {
+        let uses = FieldUses::in_text(document.get_text(), name);
+        uses.on_others || !self_has_its_own(model, name, &uses.on_self)
+    });
+    if !may_use {
         return Vec::new();
     }
     let Some(chunk) = model.chunk() else {
@@ -89,23 +115,81 @@ pub fn member_uses_in(
         .collect()
 }
 
-/// Whether `text` may use a field called `name`, seen without parsing it: a file that only
-/// defines `function T:name()` does not. In a UE project every other file has a `Construct`.
-fn uses_field(text: &str, name: &str) -> bool {
-    text.match_indices(name).any(|(at, _)| {
+/// How a text may use fields of one name, seen without parsing it. Definitions
+/// (`function T:name()`) are no uses.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct FieldUses {
+    /// Where `self.name` and `self:name()` have the name.
+    on_self: Vec<TextSize>,
+    on_others: bool,
+}
+
+impl FieldUses {
+    fn in_text(text: &str, name: &str) -> FieldUses {
         let is_part_of_name = |c: char| c == '_' || c.is_alphanumeric();
-        if text[at + name.len()..].starts_with(is_part_of_name) {
-            return false;
+        let mut uses = FieldUses::default();
+        for (at, _) in text.match_indices(name) {
+            if text[at + name.len()..].starts_with(is_part_of_name) {
+                continue;
+            }
+            let before = &text[..at];
+            let line = &before[before.rfind('\n').map_or(0, |end| end + 1)..];
+            let is_definition = line
+                .trim_start()
+                .strip_prefix("function ")
+                .is_some_and(|line| !line.contains('('));
+            if is_definition {
+                continue;
+            }
+            let before = before.trim_end();
+            let receiver = before
+                .strip_suffix(['.', ':'])
+                .and_then(|receiver| receiver.strip_suffix("self"));
+            if receiver.is_some_and(|receiver| !receiver.ends_with(is_part_of_name)) {
+                uses.on_self.extend(TextSize::try_from(at));
+            } else if before.ends_with(['.', ':', '"', '\'', '[']) {
+                uses.on_others = true;
+                break;
+            }
         }
-        let before = &text[..at];
-        let is_key = before.trim_end().ends_with(['.', ':', '"', '\'', '[']);
-        let line = &before[before.rfind('\n').map_or(0, |end| end + 1)..];
-        let is_definition = line
-            .trim_start()
-            .strip_prefix("function ")
-            .is_some_and(|line| !line.contains('('));
-        is_key && !is_definition
-    })
+        uses
+    }
+}
+
+/// Whether each `self.name` at `positions` is a field of the class whose method it is in.
+fn self_has_its_own(model: &SemanticModel<'_>, name: &str, positions: &[TextSize]) -> bool {
+    if positions.is_empty() {
+        return true;
+    }
+    let Some(facts) = model.file_facts() else {
+        return false;
+    };
+    // `function M.open(self)`, `load(function(self) … end)`: that `self` can be anything.
+    let mut named_selves = facts
+        .decls
+        .iter()
+        .filter(|decl| decl.name == "self" && !decl.is_implicit_self);
+    let is_other_self = named_selves.any(|decl| match (&decl.kind, decl.owner_syntax) {
+        (DeclKind::Param, Some(function)) => {
+            let range = function.get_range();
+            positions.iter().any(|at| range.contains(*at))
+        }
+        _ => true,
+    });
+    if is_other_self {
+        return false;
+    }
+    let owners: HashSet<_> = facts
+        .members
+        .iter()
+        .filter(|member| member.key.name() == Some(name))
+        .map(|member| &member.owner)
+        .collect();
+    facts
+        .members
+        .iter()
+        .filter(|member| member.is_method)
+        .all(|method| owners.contains(&method.owner))
 }
 
 /// The reference positions of a member that the reference index has: definition sites, and use
@@ -541,7 +625,7 @@ pub(crate) fn unique(mut ranges: Vec<(FileId, TextRange)>) -> Vec<(FileId, TextR
 
 #[cfg(test)]
 mod tests {
-    use super::uses_field;
+    use super::FieldUses;
 
     #[test]
     fn a_definition_alone_is_no_use() {
@@ -552,16 +636,25 @@ mod tests {
             "M:Constructor()",
             "local Construct = 1",
         ] {
-            assert!(!uses_field(text, "Construct"), "{text}");
+            let uses = FieldUses::in_text(text, "Construct");
+            assert_eq!(uses, FieldUses::default(), "{text}");
         }
-        for text in [
-            "self:Construct()",
-            "function M:Construct() M.Super.Construct(self) end",
-            "function M:Construct()\n self.\n  Construct = 1 end",
-            "t['Construct']()",
-            "t[ [[Construct]] ]()",
+        for (text, on_self, on_others) in [
+            ("self:Construct()", true, false),
+            ("self.\n  Construct = 1", true, false),
+            ("self:Construct() bag:Construct()", true, true),
+            ("myself:Construct()", false, true),
+            (
+                "function M:Construct() M.Super.Construct(self) end",
+                false,
+                true,
+            ),
+            ("t['Construct']()", false, true),
+            ("t[ [[Construct]] ]()", false, true),
         ] {
-            assert!(uses_field(text, "Construct"), "{text}");
+            let uses = FieldUses::in_text(text, "Construct");
+            let found = (!uses.on_self.is_empty(), uses.on_others);
+            assert_eq!(found, (on_self, on_others), "{text}");
         }
     }
 }
