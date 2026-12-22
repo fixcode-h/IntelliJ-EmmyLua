@@ -170,4 +170,5 @@ LSP 没有标准的 ping。在 emmylua_ls 加一个 `workspace/executeCommand` �
 - 问题 9（进度估计）：核对过，`measured()` 只在收到加载完成时有值，崩溃中断的加载不会记，不用改。
 - 问题 11（内存窗口）：服务器没运行时已显示「没有取到数据：emmylua_ls 没在运行……」，不用改。
 - 问题 12（孤儿进程）：实测关掉 stdin 后 emmylua_ls 1.7 秒内退出（退出码 0），不用改。
-- 没做：问题 7（`LanguageServerManager.stop` 不返回 future，等旧进程得绕开 LSP4IJ，收益小）；问题 6（升级编译用的 LSP4IJ）和问题 8（空闲整理内存）按第 5 节先量再定。
+- 问题 7（2026-12-22 做了）：重启只调 LSP4IJ 的 `start`（对起过的服务器就是重启，不再先 `stop` 把它禁用一下），新进程启动前最多等旧进程 3 秒退出（`EmmyLuaClient.awaitOldProcess`）。
+- 没做：问题 6（升级编译用的 LSP4IJ）和问题 8（空闲整理内存）按第 5 节先量再定。

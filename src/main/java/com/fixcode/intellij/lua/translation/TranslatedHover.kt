@@ -1,11 +1,10 @@
 package com.fixcode.intellij.lua.translation
 
 import com.fixcode.intellij.lua.lang.LuaLanguage
-import com.fixcode.intellij.lua.lsp.EmmyLuaServer
+import com.fixcode.intellij.lua.lsp.EmmyLuaClient
 import com.intellij.model.Pointer
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.progress.ProcessCanceledException
-import com.intellij.openapi.progress.util.ProgressIndicatorUtils
 import com.intellij.platform.backend.documentation.DocumentationContent
 import com.intellij.platform.backend.documentation.DocumentationResult
 import com.intellij.platform.backend.documentation.DocumentationTarget
@@ -13,7 +12,6 @@ import com.intellij.platform.backend.documentation.DocumentationTargetProvider
 import com.intellij.psi.PsiFile
 import com.redhat.devtools.lsp4ij.LSPIJUtils
 import com.redhat.devtools.lsp4ij.LanguageServerItem
-import com.redhat.devtools.lsp4ij.LanguageServiceAccessor
 import com.redhat.devtools.lsp4ij.client.ExecuteLSPFeatureStatus
 import com.redhat.devtools.lsp4ij.client.features.LSPHoverFeature
 import com.redhat.devtools.lsp4ij.client.indexing.ProjectIndexingManager
@@ -143,24 +141,22 @@ class TranslatedHoverTargetProvider : DocumentationTargetProvider {
         if (ProjectIndexingManager.canExecuteLSPFeature(file) != ExecuteLSPFeatureStatus.NOW) return emptyList()
         val vfile = LSPIJUtils.getFile(file) ?: return emptyList()
         val document = LSPIJUtils.getDocument(vfile) ?: return emptyList()
-        val servers = ProgressIndicatorUtils.awaitWithCheckCanceled(
-            LanguageServiceAccessor.getInstance(project).getLanguageServers(
-                file,
-                { it.serverDefinition.id == EmmyLuaServer.ID },
-                { it.serverDefinition.id == EmmyLuaServer.ID && it.hoverFeature.isHoverSupported(file) },
-            )
-        ) ?: return emptyList()
+        val client = EmmyLuaClient.getInstance(project)
+        val server = EmmyLuaClient.await(client.connect(file), HOVER_TIMEOUT_MS) ?: return emptyList()
+        if (!server.clientFeatures.hoverFeature.isHoverSupported(file)) return emptyList()
         val params = HoverParams(TextDocumentIdentifier(LSPIJUtils.toUriAsString(file)), LSPIJUtils.toPosition(offset, document))
-        val targets = ArrayList<DocumentationTarget>()
-        for (server in servers) {
-            val hover = ProgressIndicatorUtils.awaitWithCheckCanceled(server.server.textDocumentService.hover(params)) ?: continue
-            val contents = LSPDocumentationHelper.getValidMarkupContents(hover)
-            if (contents.isEmpty()) continue
-            val presentation = hover.range?.let { r ->
-                LSPIJUtils.toTextRange(r, document)?.takeIf { it.endOffset <= document.textLength }?.let { document.getText(it) }
-            }.orEmpty()
-            targets += TranslatedDocumentationTarget(contents, presentation, file, server)
-        }
-        return targets
+        val hover = client.send { it.server.textDocumentService.hover(params) }
+            ?.let { EmmyLuaClient.await(it, HOVER_TIMEOUT_MS) } ?: return emptyList()
+        val contents = LSPDocumentationHelper.getValidMarkupContents(hover)
+        if (contents.isEmpty()) return emptyList()
+        val presentation = hover.range?.let { r ->
+            LSPIJUtils.toTextRange(r, document)?.takeIf { it.endOffset <= document.textLength }?.let { document.getText(it) }
+        }.orEmpty()
+        return listOf(TranslatedDocumentationTarget(contents, presentation, file, server))
+    }
+
+    private companion object {
+        /** 加载工作区时服务器回得慢，多等一会儿；鼠标移开时 IDE 会取消，服务器停了马上结束。 */
+        const val HOVER_TIMEOUT_MS = 30_000L
     }
 }

@@ -1,6 +1,6 @@
 package com.fixcode.intellij.lua.project
 
-import com.fixcode.intellij.lua.lsp.EmmyLuaServer
+import com.fixcode.intellij.lua.lsp.EmmyLuaClient
 import com.fixcode.intellij.lua.lsp.EmmyLuaWorkspaceConfig
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.components.Service
@@ -56,7 +56,7 @@ class UnrealDeclWatcher(private val project: Project) : Disposable {
         if (now == last) return
         LOG.info("UE 声明目录变了，重启 emmylua_ls：$last → $now")
         last = now
-        EmmyLuaServer.restart(project)
+        EmmyLuaClient.getInstance(project).restart()
     }
 
     /**

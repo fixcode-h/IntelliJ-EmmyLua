@@ -1,6 +1,6 @@
 package com.fixcode.intellij.lua.lang
 
-import com.fixcode.intellij.lua.lsp.EmmyLuaServer
+import com.fixcode.intellij.lua.lsp.EmmyLuaClient
 import com.fixcode.intellij.lua.highlighting.LuaColorSettingsPage
 import com.fixcode.intellij.lua.highlighting.LuaHighlightingData
 import com.intellij.codeInsight.generation.actions.CommentByLineCommentAction
@@ -36,7 +36,7 @@ class LuaPluginWiringTest : BasePlatformTestCase() {
 
     fun testEmmyLuaRegisteredWithLsp4ij() {
         val registry = LanguageServersRegistry.getInstance()
-        assertNotNull(registry.getServerDefinition(EmmyLuaServer.ID))
+        assertNotNull(registry.getServerDefinition(EmmyLuaClient.SERVER_ID))
         val file = myFixture.configureByText("b.lua", "")
         assertTrue(registry.isFileSupported(file))
     }

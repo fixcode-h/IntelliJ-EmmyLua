@@ -8,7 +8,7 @@ import com.redhat.devtools.lsp4ij.features.semanticTokens.SemanticTokensColorsPr
 /**
  * emmylua_ls 语义 token → 旧版的 Lua 配色键，颜色和旧版（PSI 版）对得上。
  *
- * 按 emmylua_ls 0.25 实际发的 token 定（`readonly` 表示没被重新赋值，不是常量；`static` 表示全局；
+ * 按 emmylua_ls 实际发的 token 定（`readonly` 表示没被重新赋值，不是常量；`static` 表示全局；
  * 代码里的 `class` 是「值是一个类的变量」，注解里的类型引用发 `type`）：
  * - 关键字、运算符、括号、注释、字符串、数字返回 null，留给词法高亮：旧版把关键字分控制流 / 逻辑 / goto，
  *   语义 token 分不出来，盖上去反而把颜色抹平。

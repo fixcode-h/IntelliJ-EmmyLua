@@ -51,12 +51,15 @@ class EmmyLuaServerConnection(private val project: Project) : OSProcessStreamCon
         LOG.info("emmylua_ls 启动：${located.path}（${project.name}）")
         startedAt = System.currentTimeMillis()
         EmmyLuaServerRecovery.getInstance(project).serverStarting()
+        val client = EmmyLuaClient.getInstance(project)
+        client.awaitOldProcess()
         super.start()
+        getProcessHandler()?.process?.let(client::processStarted)
     }
 
     override fun stop() {
         if (!exitedOnItsOwn) LOG.info("emmylua_ls 停止：由 IDE 停止（${project.name}）")
-        EmmyLuaServerEvents.serverStopped(project)
+        EmmyLuaServerEvents.getInstance(project).serverStopped()
         super.stop()
     }
 

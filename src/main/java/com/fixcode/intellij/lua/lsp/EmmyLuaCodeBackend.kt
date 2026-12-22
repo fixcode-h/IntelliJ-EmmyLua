@@ -8,7 +8,6 @@ import com.fixcode.intellij.lua.debugger.mcp.code.LuaFile
 import com.fixcode.intellij.lua.debugger.mcp.code.ServerState
 import com.fixcode.intellij.lua.debugger.mcp.code.WorkspaceSymbolHit
 import com.fixcode.intellij.lua.debugger.mcp.json.ToolException
-import com.fixcode.intellij.lua.project.LuaProjectSettings
 import com.fixcode.intellij.lua.project.UnrealIntelliSenseRoots
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
@@ -25,9 +24,6 @@ import com.intellij.psi.search.FilenameIndex
 import com.intellij.psi.search.GlobalSearchScope
 import com.redhat.devtools.lsp4ij.LSPIJUtils
 import com.redhat.devtools.lsp4ij.LanguageServerItem
-import com.redhat.devtools.lsp4ij.LanguageServerManager
-import com.redhat.devtools.lsp4ij.LanguageServersRegistry
-import com.redhat.devtools.lsp4ij.ServerStatus
 import org.eclipse.lsp4j.DefinitionParams
 import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.DocumentDiagnosticParams
@@ -54,30 +50,24 @@ import java.util.concurrent.CompletableFuture
 class EmmyLuaCodeBackend(private val project: Project) : LuaCodeBackend {
     override val projectName: String get() = project.name
 
+    private val client = EmmyLuaClient.getInstance(project)
+
     override fun serverState(): ServerState {
         if (project.isDisposed) return ServerState.Unavailable("项目已关闭。")
-        val manager = LanguageServerManager.getInstance(project)
-        val status = runCatching { manager.getServerStatus(EmmyLuaServer.ID) }.getOrNull()
-        if (status == ServerStatus.started) return ServerState.Ready
+        if (client.current != null) return ServerState.Ready
         if (EmmyLuaServerLocator.locate() == null) {
             return ServerState.Unavailable(
                 "找不到 emmylua_ls：请用户在「设置 → 语言和框架 → EmmyLua」里填写 emmylua_ls 的路径或把它加进 PATH；在那之前用 grep 找 Lua 代码。"
             )
         }
         // 被 LSP4IJ 禁用（多次启动失败）时 start 不起作用，别让 Agent 白等
-        val enabled = runCatching {
-            LanguageServersRegistry.getInstance().getServerDefinition(EmmyLuaServer.ID)?.isEnabled(project)
-        }.getOrNull()
-        if (enabled == false) {
+        if (!client.isEnabled()) {
             return ServerState.Unavailable(
                 "emmylua_ls 被 LSP4IJ 禁用了（多次启动失败）：请用户在 IDE 的「语言服务器」窗口里重新启用 EmmyLua，或点 IDE 通知里的「重新启用」；在那之前用 grep 找 Lua 代码。"
             )
         }
-        when (status) {
-            ServerStatus.starting, ServerStatus.installing, ServerStatus.checking_installed, ServerStatus.installed -> {}
-            // 还没启动过（LSP4IJ 只在打开 Lua 文件时启动）或已停止：顺手拉起来，Agent 几秒后重试即可
-            else -> runCatching { manager.start(EmmyLuaServer.ID) }
-        }
+        // 还没启动过（LSP4IJ 只在打开 Lua 文件时启动）或已停止：顺手拉起来
+        client.start()
         return ServerState.Starting
     }
 
@@ -170,7 +160,7 @@ class EmmyLuaCodeBackend(private val project: Project) : LuaCodeBackend {
 
     override fun documentSymbols(file: LuaFile): CompletableFuture<List<DocSymbol>?> = withServer { item ->
         val uri = uriOf(item, file) ?: return@withServer CompletableFuture.completedFuture(null)
-        item.server.textDocumentService.documentSymbol(DocumentSymbolParams(TextDocumentIdentifier(uri))).thenApply { list ->
+        item.server.textDocumentService.documentSymbol(DocumentSymbolParams(TextDocumentIdentifier(uri))).reply { list ->
             list?.mapNotNull { e ->
                 when {
                     e == null -> null
@@ -184,7 +174,7 @@ class EmmyLuaCodeBackend(private val project: Project) : LuaCodeBackend {
     // 服务器可能按旧格式回 SymbolInformation（LSP4J 把它的字段标了废弃，但协议里没有别的类型可换），只能照读
     @Suppress("DEPRECATION")
     override fun workspaceSymbols(query: String): CompletableFuture<List<WorkspaceSymbolHit>> = withServer { item ->
-        item.server.workspaceService.symbol(WorkspaceSymbolParams(query)).thenApply { either ->
+        item.server.workspaceService.symbol(WorkspaceSymbolParams(query)).reply { either ->
             when {
                 either == null -> emptyList()
                 either.isLeft -> either.left.orEmpty().mapNotNull { s ->
@@ -210,7 +200,7 @@ class EmmyLuaCodeBackend(private val project: Project) : LuaCodeBackend {
         withServer { item ->
             val uri = uriOf(item, file) ?: return@withServer CompletableFuture.completedFuture(emptyList())
             val params = ReferenceParams(TextDocumentIdentifier(uri), Position(line, col), ReferenceContext(includeDeclaration))
-            item.server.textDocumentService.references(params).thenApply { list ->
+            item.server.textDocumentService.references(params).reply { list ->
                 list.orEmpty().mapNotNull { loc: Location? ->
                     val l = loc ?: return@mapNotNull null
                     val path = pathOf(l.uri) ?: return@mapNotNull null
@@ -221,7 +211,7 @@ class EmmyLuaCodeBackend(private val project: Project) : LuaCodeBackend {
 
     override fun definition(file: LuaFile, line: Int, col: Int): CompletableFuture<List<CodeLocation>> = withServer { item ->
         val uri = uriOf(item, file) ?: return@withServer CompletableFuture.completedFuture(emptyList())
-        item.server.textDocumentService.definition(DefinitionParams(TextDocumentIdentifier(uri), Position(line, col))).thenApply { either ->
+        item.server.textDocumentService.definition(DefinitionParams(TextDocumentIdentifier(uri), Position(line, col))).reply { either ->
             when {
                 either == null -> emptyList()
                 either.isLeft -> either.left.orEmpty().mapNotNull { l: Location? ->
@@ -241,8 +231,8 @@ class EmmyLuaCodeBackend(private val project: Project) : LuaCodeBackend {
 
     override fun hover(file: LuaFile, line: Int, col: Int): CompletableFuture<String?> = withServer { item ->
         val uri = uriOf(item, file) ?: return@withServer CompletableFuture.completedFuture(null)
-        item.server.textDocumentService.hover(HoverParams(TextDocumentIdentifier(uri), Position(line, col))).thenApply { hover ->
-            val contents = hover?.contents ?: return@thenApply null
+        item.server.textDocumentService.hover(HoverParams(TextDocumentIdentifier(uri), Position(line, col))).reply { hover ->
+            val contents = hover?.contents ?: return@reply null
             val text = if (contents.isRight) {
                 contents.right?.value
             } else {
@@ -255,8 +245,8 @@ class EmmyLuaCodeBackend(private val project: Project) : LuaCodeBackend {
     /** 拉取式诊断：emmylua_ls 对没打开的文件也按工作区索引给结果；回「没变」（unchanged）时没有条目可给，当作还没结果。 */
     override fun diagnostics(file: LuaFile): CompletableFuture<List<CodeDiagnostic>?> = withServer { item ->
         val uri = uriOf(item, file) ?: return@withServer CompletableFuture.completedFuture(null)
-        item.server.textDocumentService.diagnostic(DocumentDiagnosticParams(TextDocumentIdentifier(uri))).thenApply { report ->
-            if (report == null || !report.isRelatedFullDocumentDiagnosticReport) return@thenApply null
+        item.server.textDocumentService.diagnostic(DocumentDiagnosticParams(TextDocumentIdentifier(uri))).reply { report ->
+            if (report == null || !report.isRelatedFullDocumentDiagnosticReport) return@reply null
             report.relatedFullDocumentDiagnosticReport.items.orEmpty().mapNotNull { d: Diagnostic? ->
                 val x = d ?: return@mapNotNull null
                 val r = x.range ?: return@mapNotNull null
@@ -289,25 +279,18 @@ class EmmyLuaCodeBackend(private val project: Project) : LuaCodeBackend {
         }
     }
 
-    @Volatile
-    private var server: LanguageServerItem? = null
+    /** [LuaCodeTools] 先看过 [serverState]，到这里一般都在运行；这期间停了就给「没有运行」。 */
+    private fun <T> withServer(block: (LanguageServerItem) -> CompletableFuture<T>): CompletableFuture<T> =
+        client.send(block) ?: CompletableFuture.failedFuture(
+            ToolException("engine_unavailable", "emmylua_ls 刚停下（可能在重启）：几秒后重试；一直这样就请用户在 IDE 的「语言服务器」视图里启动它，在那之前用 grep。")
+        )
 
-    /** 取已经启动的 emmylua_ls；缓存起来，search 一次要发几千个请求。 */
-    private fun <T> withServer(block: (LanguageServerItem) -> CompletableFuture<T>): CompletableFuture<T> {
-        val cached = server
-        if (cached != null && runCatching { cached.serverWrapper.serverStatus }.getOrNull() == ServerStatus.started) {
-            return block(cached)
-        }
-        return LanguageServerManager.getInstance(project).getLanguageServer(EmmyLuaServer.ID).thenCompose { item ->
-            if (item == null) {
-                CompletableFuture.failedFuture(
-                    ToolException("engine_unavailable", "emmylua_ls 没有运行（可能被停用了）：请用户在 IDE 的「语言服务器」视图里启动它；在那之前用 grep。")
-                )
-            } else {
-                server = item
-                block(item)
-            }
-        }
+    /** 换结果的形状；返回的 future 取消时连着取消原来的请求，服务器才会停下不算（LSP4J 发 $/cancelRequest）。 */
+    private fun <A, B> CompletableFuture<A>.reply(convert: (A) -> B): CompletableFuture<B> {
+        val request = this
+        val reply = thenApply(convert)
+        reply.whenComplete { _, _ -> if (reply.isCancelled) request.cancel(true) }
+        return reply
     }
 
     private fun uriOf(item: LanguageServerItem, file: LuaFile): String? {
@@ -348,26 +331,13 @@ class EmmyLuaCodeBackend(private val project: Project) : LuaCodeBackend {
     private var libCache: Pair<Long, List<Path>>? = null
 
     /**
-     * 库目录：设置里的额外库 + UE 声明目录（和 [EmmyLuaWorkspaceConfig.libraries] 同源，但不去掉项目里面的：
-     * UELink 生成的声明在项目的 Intermediate 下，也算库，search 不逐个扫）。要找 .uproject，缓存 30 秒。
+     * 库目录，含项目里面的（UELink 生成的声明在项目的 Intermediate 下，也算库，search 不逐个扫）。
+     * 要找 .uproject，缓存 30 秒。
      */
     private fun libraryRoots(): List<Path> {
         val now = System.currentTimeMillis()
         libCache?.let { (at, roots) -> if (now - at < 30_000) return roots }
-        val roots = runCatching {
-            val root = EmmyLuaWorkspaceConfig.projectRoot(project)
-            val settings = LuaProjectSettings.getInstance(project)
-            val out = LinkedHashSet<Path>()
-            for (raw in settings.additionalSourcesRoot) {
-                val text = raw.trim()
-                if (text.isEmpty()) continue
-                val p = runCatching { Path.of(text) }.getOrNull() ?: continue
-                val abs = (if (p.isAbsolute || root == null) p else root.resolve(p)).normalize()
-                if (Files.isDirectory(abs)) out.add(abs)
-            }
-            if (settings.detectUnrealProject) out.addAll(EmmyLuaWorkspaceConfig.unrealLibraries(project))
-            out.toList()
-        }.getOrDefault(emptyList())
+        val roots = runCatching { EmmyLuaWorkspaceConfig.allLibraries(project) }.getOrDefault(emptyList())
         libCache = now to roots
         return roots
     }

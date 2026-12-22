@@ -22,15 +22,12 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.IdeFrame
 import com.intellij.psi.PsiManager
 import com.intellij.util.concurrency.AppExecutorUtil
-import com.redhat.devtools.lsp4ij.LanguageServerManager
-import com.redhat.devtools.lsp4ij.LanguageServersRegistry
 import com.redhat.devtools.lsp4ij.ServerStatus
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import org.eclipse.lsp4j.ExecuteCommandParams
-import org.eclipse.lsp4j.services.LanguageServer
 
 /**
  * emmylua_ls 掉线后的恢复（设计见 docs/design/lsp-lifecycle.md 第 3 节）。
@@ -46,6 +43,8 @@ import org.eclipse.lsp4j.services.LanguageServer
  */
 @Service(Service.Level.PROJECT)
 class EmmyLuaServerRecovery(private val project: Project) {
+    private val client = EmmyLuaClient.getInstance(project)
+    private val events = EmmyLuaServerEvents.getInstance(project)
     private val guard = CrashLoopGuard()
 
     /** 崩溃太频繁，不再自动重启，等用户点「重启」。 */
@@ -78,8 +77,7 @@ class EmmyLuaServerRecovery(private val project: Project) {
         if (project.isDisposed) return
         if (!guard.recordExit()) {
             gaveUp = true
-            EmmyLuaServerEvents.notify(
-                project,
+            events.notify(
                 LuaBundle.message("lsp.crash.title"),
                 LuaBundle.message("lsp.crash.gaveUp", guard.recentExits(), describe(exit)),
                 NotificationType.ERROR,
@@ -89,8 +87,7 @@ class EmmyLuaServerRecovery(private val project: Project) {
             return
         }
         if (exit.kind.crash) {
-            EmmyLuaServerEvents.notify(
-                project,
+            events.notify(
                 LuaBundle.message("lsp.crash.title"),
                 if (exit.file != null) LuaBundle.message("lsp.crash.file", exit.describe(), exit.file)
                 else LuaBundle.message("lsp.crash", exit.describe()),
@@ -132,12 +129,11 @@ class EmmyLuaServerRecovery(private val project: Project) {
     private fun check() {
         if (project.isDisposed) return
         if (!LuaSettings.instance.keepServerRunning && openLuaFiles().isEmpty()) return
-        if (!isEnabled()) {
+        if (!client.isEnabled()) {
             if (!disabledReported) {
                 disabledReported = true
                 LOG.warn("emmylua_ls 被 LSP4IJ 禁用了（${project.name}）")
-                EmmyLuaServerEvents.notify(
-                    project,
+                events.notify(
                     LuaBundle.message("lsp.disabled.title"),
                     LuaBundle.message("lsp.disabled"),
                     NotificationType.WARNING,
@@ -146,7 +142,7 @@ class EmmyLuaServerRecovery(private val project: Project) {
             }
             return
         }
-        when (status()) {
+        when (client.status()) {
             ServerStatus.started -> probe()
             ServerStatus.stopped, ServerStatus.none, null -> if (!gaveUp) recover("回到 IDE 时发现它没在运行")
             else -> {} // 正在启动、正在停止
@@ -154,40 +150,30 @@ class EmmyLuaServerRecovery(private val project: Project) {
     }
 
     private fun recover(reason: String) {
-        if (project.isDisposed || gaveUp || !isEnabled()) return
+        if (project.isDisposed || gaveUp || !client.isEnabled()) return
         if (!LuaSettings.instance.keepServerRunning && openLuaFiles().isEmpty()) {
             LOG.info("emmylua_ls 没在运行，也没有打开的 Lua 文件，等打开时再启动（${project.name}）")
             return
         }
-        when (status()) {
-            // 期间编辑器的请求已经让 LSP4IJ 自己拉起来了：再 start 会把正在启动的重启一遍
-            ServerStatus.starting, ServerStatus.started -> {}
-            else -> {
-                LOG.info("重新启动 emmylua_ls：$reason（${project.name}）")
-                runCatching { LanguageServerManager.getInstance(project).start(EmmyLuaServer.ID) }
-                    .onFailure { LOG.warn("重新启动 emmylua_ls 失败", it) }
-            }
-        }
+        // 期间编辑器的请求可能已经让 LSP4IJ 自己拉起来了，那就不动
+        if (client.start()) LOG.info("重新启动 emmylua_ls：$reason（${project.name}）")
         rehighlightOpenFiles()
     }
 
     /** 两层 `emmy.ping`：先问主循环（加载中也秒回），再问分析（要拿分析读锁）。 */
     private fun probe() {
-        val item = runCatching {
-            LanguageServerManager.getInstance(project).getLanguageServer(EmmyLuaServer.ID).get(2, TimeUnit.SECONDS)
-        }.getOrNull() ?: return
-        when (ping(item.server, analysis = false, MAIN_PING_SECONDS)) {
+        when (ping(analysis = false, MAIN_PING_SECONDS)) {
             Ping.TIMEOUT -> {
                 // 旧版 emmylua_ls（设置里指定的）没有主循环里的 ping，加载、诊断时会排队
-                if (!EmmyLuaServerEvents.hasRunningProgress(project)) suspect(LuaBundle.message("lsp.unresponsive.main", MAIN_PING_SECONDS))
+                if (!events.hasRunningProgress()) suspect(LuaBundle.message("lsp.unresponsive.main", MAIN_PING_SECONDS))
                 return
             }
             Ping.OK -> {}
             Ping.LOADING, Ping.FAILED -> return
         }
-        if (EmmyLuaServerEvents.hasRunningProgress(project)) return
-        when (ping(item.server, analysis = true, ANALYSIS_PING_SECONDS)) {
-            Ping.TIMEOUT -> if (!EmmyLuaServerEvents.hasRunningProgress(project)) {
+        if (events.hasRunningProgress()) return
+        when (ping(analysis = true, ANALYSIS_PING_SECONDS)) {
+            Ping.TIMEOUT -> if (!events.hasRunningProgress()) {
                 suspect(LuaBundle.message("lsp.unresponsive.analysis", ANALYSIS_PING_SECONDS))
             }
             Ping.OK -> hangReported = false
@@ -197,16 +183,16 @@ class EmmyLuaServerRecovery(private val project: Project) {
 
     private enum class Ping { OK, LOADING, TIMEOUT, FAILED }
 
-    private fun ping(server: LanguageServer, analysis: Boolean, seconds: Long): Ping {
+    private fun ping(analysis: Boolean, seconds: Long): Ping {
         val args: List<Any> = if (analysis) listOf(JsonObject().apply { addProperty("analysis", true) }) else emptyList()
-        val future = server.workspaceService.executeCommand(ExecuteCommandParams(PING_COMMAND, args))
+        val future = client.send { it.server.workspaceService.executeCommand(ExecuteCommandParams(PING_COMMAND, args)) } ?: return Ping.FAILED
         return try {
             if (flag(future.get(seconds, TimeUnit.SECONDS), "loading")) Ping.LOADING else Ping.OK
         } catch (e: TimeoutException) {
             future.cancel(true)
             Ping.TIMEOUT
         } catch (e: Exception) {
-            // 连接正在关、服务器回了错误：都说明它在回话，不算卡住
+            // 服务器停了、回了错误：都不是卡住
             Ping.FAILED
         }
     }
@@ -215,8 +201,7 @@ class EmmyLuaServerRecovery(private val project: Project) {
         if (hangReported) return
         hangReported = true
         LOG.warn("emmylua_ls 疑似卡住（${project.name}）：$detail")
-        EmmyLuaServerEvents.notify(
-            project,
+        events.notify(
             LuaBundle.message("lsp.unresponsive.title"),
             LuaBundle.message("lsp.unresponsive", detail),
             NotificationType.WARNING,
@@ -240,30 +225,18 @@ class EmmyLuaServerRecovery(private val project: Project) {
         if (project.isDisposed) emptyList()
         else FileEditorManager.getInstance(project).openFiles.filter { it.fileType == LuaFileType }
 
-    private fun status(): ServerStatus? =
-        runCatching { LanguageServerManager.getInstance(project).getServerStatus(EmmyLuaServer.ID) }.getOrNull()
-
-    private fun isEnabled(): Boolean = runCatching {
-        LanguageServersRegistry.getInstance().getServerDefinition(EmmyLuaServer.ID)?.isEnabled(project)
-    }.getOrNull() != false
-
     private fun describe(exit: ServerExit): String =
         exit.file?.let { "${exit.describe()}，在分析 $it" } ?: exit.describe()
 
     private fun restartAction() = NotificationAction.createSimpleExpiring(LuaBundle.message("lsp.action.restart")) {
-        resetCrashCount()
-        EmmyLuaServer.restart(project)
+        client.restart()
         rehighlightOpenFiles()
     }
 
     private fun enableAction() = NotificationAction.createSimpleExpiring(LuaBundle.message("lsp.action.enable")) {
         resetCrashCount()
         disabledReported = false
-        runCatching {
-            LanguageServersRegistry.getInstance().getServerDefinition(EmmyLuaServer.ID)?.setEnabled(true, project)
-            LanguageServerManager.getInstance(project)
-                .start(EmmyLuaServer.ID, LanguageServerManager.StartOptions().setWillEnable(true))
-        }.onFailure { LOG.warn("重新启用 emmylua_ls 失败", it) }
+        client.enable()
         rehighlightOpenFiles()
     }
 

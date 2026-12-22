@@ -1,4 +1,4 @@
-<idea-plugin xmlns:xi="http://www.w3.org/2001/XInclude">
+<idea-plugin xmlns:xi="http://www.w3.org/2001/XInclude" require-restart="true">
     <id>com.fixcode.emmylua.enhanced</id>
     <name>EmmyLua Enhanced</name>
     <vendor email="hi1778750163@gmail.com" url="https://github.com/fixcode-h/IntelliJ-EmmyLua">fixcode</vendor>
@@ -37,7 +37,7 @@
             coroutine stacks, editable variables, debug console.</li>
         <li>Sampling Lua profiler with flame graph export.</li>
         <li>One-key hot reload of Lua into a running Unreal Editor or game through UELink.</li>
-        <li>MCP tools on the IDE's built-in MCP server (2025.2+): AI agents such as Claude Code, Cursor and Codex can set
+        <li>Built-in MCP server (one click writes the project configuration): AI agents such as Claude Code, Cursor and Codex can set
             breakpoints, step, inspect stacks and variables, and search Lua code.</li>
     </ul>
 

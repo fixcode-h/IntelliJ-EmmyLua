@@ -1,11 +1,11 @@
 name: Verify Plugin
 
 on:
-  # main 不再单独跑：出包（auto-release.yml）认 dev 上同一份代码的结果，dev→main 的 PR 也不跑
+  # main 不再单独跑：出包（auto-release.yml）认同一份代码在 dev 上的结果，没有就手动触发
   push:
     branches: [dev]
+  # 进 main 的 PR 也跑：单元测试、插件兼容校验在合并前就要看到，不能等出包时才发现
   pull_request:
-    branches-ignore: [main]
   # 出包时找不到 dev 上同一份代码的结果（直接推到 main 的提交），由 wait-for-checks.sh 手动触发
   workflow_dispatch:
 

@@ -26,9 +26,6 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiManager
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.redhat.devtools.lsp4ij.LSPIJUtils
-import com.redhat.devtools.lsp4ij.LanguageServerItem
-import com.redhat.devtools.lsp4ij.LanguageServerManager
-import com.redhat.devtools.lsp4ij.ServerStatus
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.SemanticTokensLegend
 import org.eclipse.lsp4j.SemanticTokensParams
@@ -103,13 +100,13 @@ class LuaFirstOpenTokens(private val project: Project) : Disposable {
             trace("${file.name}: 没有直连着色（$reason）")
             clear(file, reason)
         }
-        val item = runningServer() ?: return skip("服务器没在运行")
+        val client = EmmyLuaClient.getInstance(project)
+        val item = client.current ?: return skip("服务器没在运行")
         val legend = item.clientFeatures.semanticTokensFeature.legend
             ?: item.serverCapabilities?.semanticTokensProvider?.legend
             ?: return skip("服务器没给着色图例")
-        val server = item.server ?: return skip("没有服务器连接")
         val params = SemanticTokensParams(TextDocumentIdentifier(item.serverWrapper.toUriString(file)))
-        val future = server.textDocumentService.semanticTokensFull(params)
+        val future = client.send { it.server.textDocumentService.semanticTokensFull(params) } ?: return skip("服务器没在运行")
         val data = try {
             future.get(REQUEST_TIMEOUT_MS, TimeUnit.MILLISECONDS)?.data
         } catch (e: Exception) {
@@ -146,14 +143,6 @@ class LuaFirstOpenTokens(private val project: Project) : Disposable {
             highlighters.forEach { if (it.isValid) markup.removeHighlighter(it) }
             trace("${file.name}: 撤掉直连着色（$reason），距打开 ${elapsedMs(state)}ms")
         }, project.disposed)
-    }
-
-    /** 已经起来的服务器；`getLanguageServer` 是异步的，稍等一下它的结果。 */
-    private fun runningServer(): LanguageServerItem? {
-        val item = runCatching {
-            LanguageServerManager.getInstance(project).getLanguageServer(EmmyLuaServer.ID).get(SERVER_WAIT_MS, TimeUnit.MILLISECONDS)
-        }.getOrNull() ?: return null
-        return item.takeIf { runCatching { it.serverWrapper.serverStatus }.getOrNull() == ServerStatus.started }
     }
 
     private fun decode(
@@ -198,8 +187,6 @@ class LuaFirstOpenTokens(private val project: Project) : Disposable {
 
         /** 直接要着色最多等这么久。 */
         private const val REQUEST_TIMEOUT_MS = 1500L
-
-        private const val SERVER_WAIT_MS = 300L
 
         /** 这之后跑完的高亮 pass 已经带着 LSP4IJ 的着色（它在 didOpen 后等 500ms）。 */
         private const val HAND_OVER_AFTER_MS = 1500L

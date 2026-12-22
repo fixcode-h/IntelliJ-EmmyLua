@@ -52,7 +52,7 @@ class LuaLibraryRoots(private val project: Project) {
 
     /**
      * 重新算一遍；有变化时通知平台刷新「外部库」。库目录变了的地方（UE 声明目录出现 / 换了、设置改了）
-     * 都会重启 emmylua_ls，所以由 [com.fixcode.intellij.lua.lsp.EmmyLuaServer.restart] 顺带调用。
+     * 都会重启 emmylua_ls，所以由 [com.fixcode.intellij.lua.lsp.EmmyLuaClient.restart] 顺带调用。
      */
     fun refresh() {
         if (project.isDisposed) return

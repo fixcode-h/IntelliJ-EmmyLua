@@ -2,14 +2,17 @@ package com.fixcode.intellij.lua.lsp
 
 import com.fixcode.intellij.lua.LuaBundle
 import com.intellij.notification.NotificationGroupManager
-import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.notification.NotificationType
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.components.Service
+import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.project.Project
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.PublishDiagnosticsParams
 
@@ -17,40 +20,35 @@ import org.eclipse.lsp4j.PublishDiagnosticsParams
  * emmylua_ls 进程级别的事件：进度条的收尾和给用户的通知。
  *
  * emmylua_ls 崩了（栈溢出、panic 后退出）时不会再发 `$/progress` 的 end，LSP4IJ 的进度条就停在崩溃时的百分比，
- * 一直挂在「后台任务」里。这里记下各项目正在跑的进度条，服务器停止时全部取消。
+ * 一直挂在「后台任务」里。这里记下正在跑的进度条，服务器停止时全部取消。
  * 崩溃的通知和自动重启在 [EmmyLuaServerRecovery]。
  */
-internal object EmmyLuaServerEvents {
-    private val LOG = logger<EmmyLuaServerEvents>()
-    const val GROUP_ID = "EmmyLua Language Server"
-
-    private val indicators = ConcurrentHashMap<Project, MutableSet<ProgressIndicator>>()
+@Service(Service.Level.PROJECT)
+internal class EmmyLuaServerEvents(private val project: Project) {
+    private val indicators = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<ProgressIndicator, Boolean>()))
 
     /** 诊断工作区完成的通知每次服务器启动只发一次：之后编辑触发的重新诊断不再打扰。 */
-    private val diagnoseNotified = ConcurrentHashMap.newKeySet<Project>()
+    private val diagnoseNotified = AtomicBoolean()
 
-    /** 各项目里有错误或警告的文件：uri → [错误数, 警告数]。 */
-    private val problems = ConcurrentHashMap<Project, ConcurrentHashMap<String, ProblemCount>>()
+    /** 有错误或警告的文件：uri → [错误数, 警告数]。 */
+    private val problems = ConcurrentHashMap<String, ProblemCount>()
 
-    fun diagnosticsPublished(project: Project, params: PublishDiagnosticsParams) {
+    fun diagnosticsPublished(params: PublishDiagnosticsParams) {
         val count = ProblemCount.of(params.diagnostics.map { it.severity })
-        val files = problems.computeIfAbsent(project) { ConcurrentHashMap() }
-        if (count.isEmpty) files.remove(params.uri) else files[params.uri] = count
+        if (count.isEmpty) problems.remove(params.uri) else problems[params.uri] = count
     }
 
-    fun progressStarted(project: Project, indicator: ProgressIndicator) {
-        indicators.computeIfAbsent(project) { Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap())) }
-            .add(indicator)
+    fun progressStarted(indicator: ProgressIndicator) {
+        indicators.add(indicator)
     }
 
     /** 服务器进程停了（包括崩溃后 LSP4IJ 收尾）：还在跑的进度条都结束掉。 */
-    fun serverStopped(project: Project) {
-        diagnoseNotified.remove(project)
-        problems.remove(project)
-        val running = indicators.remove(project) ?: return
-        val list = synchronized(running) { running.toList() }
+    fun serverStopped() {
+        diagnoseNotified.set(false)
+        problems.clear()
+        val running = synchronized(indicators) { indicators.toList().also { indicators.clear() } }
         var cancelled = 0
-        for (indicator in list) {
+        for (indicator in running) {
             if (indicator.isRunning && !indicator.isCanceled) {
                 runCatching { indicator.cancel() }
                 cancelled++
@@ -60,32 +58,35 @@ internal object EmmyLuaServerEvents {
     }
 
     /** 有还在跑的进度条（加载工作区、诊断工作区）：这时服务器回得慢是正常的，不算没响应。 */
-    fun hasRunningProgress(project: Project): Boolean {
-        val running = indicators[project] ?: return false
-        return synchronized(running) { running.any { it.isRunning && !it.isCanceled } }
-    }
+    fun hasRunningProgress(): Boolean = synchronized(indicators) { indicators.any { it.isRunning && !it.isCanceled } }
 
     /** 诊断工作区跑完：没有错误和警告就不打扰（用户 2026-12-09），有才说一声有多少、在哪看。 */
-    fun diagnoseFinished(project: Project) {
-        if (project.isDisposed || !diagnoseNotified.add(project)) return
-        val files = problems[project]?.values?.toList().orEmpty()
+    fun diagnoseFinished() {
+        if (project.isDisposed || !diagnoseNotified.compareAndSet(false, true)) return
+        val files = problems.values.toList()
         val total = files.fold(ProblemCount(0, 0)) { sum, count -> sum + count }
         if (total.isEmpty) return
         notify(
-            project,
             LuaBundle.message("lsp.progress.diagnose.title"),
             LuaBundle.message("lsp.diagnose.problems", files.size, total.errors, total.warnings),
             if (total.errors > 0) NotificationType.WARNING else NotificationType.INFORMATION,
         )
     }
 
-    fun notify(project: Project, title: String, content: String, type: NotificationType, vararg actions: AnAction) {
+    fun notify(title: String, content: String, type: NotificationType, vararg actions: AnAction) {
         runCatching {
             NotificationGroupManager.getInstance().getNotificationGroup(GROUP_ID)
                 .createNotification(title, content, type)
                 .apply { actions.forEach { addAction(it) } }
                 .notify(project)
         }.onFailure { LOG.warn("EmmyLua 通知失败", it) }
+    }
+
+    companion object {
+        private val LOG = logger<EmmyLuaServerEvents>()
+        const val GROUP_ID = "EmmyLua Language Server"
+
+        fun getInstance(project: Project): EmmyLuaServerEvents = project.service()
     }
 }
 
