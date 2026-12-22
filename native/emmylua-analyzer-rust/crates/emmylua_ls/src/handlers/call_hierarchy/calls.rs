@@ -25,38 +25,33 @@ pub(crate) fn incoming_calls(
     item: &CallHierarchyItem,
 ) -> Option<Vec<CallHierarchyIncomingCall>> {
     let id = id_of(item)?;
-    let mut files: Vec<(FileId, Vec<TextRange>)> = Vec::new();
-    for (file_id, range) in usage_ranges(db, &id) {
-        match files.iter_mut().find(|(file, _)| *file == file_id) {
-            Some((_, ranges)) => ranges.push(range),
-            None => files.push((file_id, vec![range])),
-        }
-    }
-    files.sort_by_key(|(file_id, _)| *file_id);
+    let mut uses = usage_ranges(db, &id);
+    uses.sort_by_key(|(file_id, range)| (*file_id, range.start()));
+    let files: Vec<_> = uses.chunk_by(|(a, _), (b, _)| a == b).collect();
     let calls = files
         .into_par_iter()
-        .flat_map_iter(|(file_id, ranges)| callers_in(db, file_id, ranges).unwrap_or_default())
+        .flat_map_iter(|uses| callers_in(db, uses).unwrap_or_default())
         .collect();
     Some(calls)
 }
 
+/// The callers in one file, whose uses are in the order of the text.
 fn callers_in(
     db: &SemanticDatabase,
-    file_id: FileId,
-    mut ranges: Vec<TextRange>,
+    uses: &[(FileId, TextRange)],
 ) -> Option<Vec<CallHierarchyIncomingCall>> {
+    let file_id = uses.first()?.0;
     let model = SemanticModel::new(db, file_id);
     let document = db.document(file_id)?;
     let chunk = model.chunk()?;
-    ranges.sort_by_key(|range| range.start());
     let mut callers: Vec<(Option<SemanticId>, Vec<lsp_types::Range>)> = Vec::new();
-    for range in ranges {
+    for &(_, range) in uses {
         let token = chunk.syntax().token_at_offset(range.start()).right_biased();
         let Some((token, shown)) = token.zip(document.to_lsp_range(range)) else {
             continue;
         };
         let caller = enclosing_function(&model, &token).map(|function| function.id);
-        match callers.iter_mut().find(|(known, _)| *known == caller) {
+        match callers.iter_mut().rev().find(|(known, _)| *known == caller) {
             Some((_, ranges)) => ranges.push(shown),
             None => callers.push((caller, vec![shown])),
         }
