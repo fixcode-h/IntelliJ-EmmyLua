@@ -100,6 +100,7 @@ impl ServerContext {
 
         let client = self.inner.client.clone();
         let cancellations = self.cancellations.clone();
+        let analysis = self.inner.analysis.clone();
 
         tokio::spawn(async move {
             // Catch panics so every request still gets a response.
@@ -125,6 +126,8 @@ impl ServerContext {
 
             let mut cancellations = cancellations.lock().await;
             cancellations.remove(&req_id);
+            drop(cancellations);
+            analysis.release_rebuilt_trees_later();
         });
     }
 

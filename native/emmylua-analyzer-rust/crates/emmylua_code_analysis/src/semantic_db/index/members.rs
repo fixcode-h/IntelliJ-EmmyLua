@@ -7,6 +7,7 @@
 //! (`query::members_of_owner`).
 
 use hashbrown::{HashMap, HashSet};
+use rayon::prelude::*;
 use rowan::TextRange;
 use smol_str::SmolStr;
 use std::hash::Hash;
@@ -398,20 +399,28 @@ impl WorkspaceMemberIndex {
     }
 }
 
+/// How many files' members are held at a time, besides the index, while it is built.
+const FILES_AT_ONCE: usize = 2048;
+
 /// Member index scoped to a single workspace.
 pub(crate) fn build_workspace_member_index(
     db: &SemanticDatabase,
     ws_id: WorkspaceId,
 ) -> WorkspaceMemberIndex {
     let mut index = WorkspaceMemberIndex::default();
-    for file_id in db.vfs().file_ids() {
-        if let Some(surface) = db.file_surface(file_id)
-            && file_matches_workspace_id(db, file_id, ws_id)
-        {
-            index.add_members(file_id, FileMembers::new(surface), false);
+    // Sorted out file by file on all cores, then put together in file order.
+    for file_ids in db.vfs().file_ids().chunks(FILES_AT_ONCE) {
+        let members: Vec<(FileId, FileMembers)> = file_ids
+            .par_iter()
+            .filter(|&&file_id| file_matches_workspace_id(db, file_id, ws_id))
+            .filter_map(|&file_id| Some((file_id, FileMembers::new(db.file_surface(file_id)?))))
+            .collect();
+        for (file_id, members) in members {
+            index.add_members(file_id, members, false);
         }
     }
-    index.buckets_mut().for_each(OwnerMembers::finish);
+    let mut buckets: Vec<&mut OwnerMembers> = index.buckets_mut().collect();
+    buckets.par_iter_mut().for_each(|bucket| bucket.finish());
     index
 }
 

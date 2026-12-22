@@ -502,24 +502,58 @@ impl SemanticDatabase {
             .unwrap_or(true)
     }
 
-    /// Run `f` for every workspace file on scoped worker threads.
+    /// What `search` finds in each file, in file order; the files are searched on all cores.
     ///
-    /// Each worker creates its own `SemanticModel` view over the shared read-only
-    /// `SemanticDatabase`; `f` must be `Sync` because it is invoked concurrently.
-    pub fn parallel_for_each_file<F>(&self, f: F)
-    where
-        F: Fn(FileId, &SemanticModel<'_>) + Sync,
-    {
-        let file_ids: Vec<FileId> = self.file_ids().to_vec();
-        std::thread::scope(|scope| {
-            for file_id in file_ids {
-                let f = &f;
-                scope.spawn(move || {
-                    let model = SemanticModel::new(self, file_id);
-                    f(file_id, &model);
-                });
+    /// A search that needs syntax trees parses the released ones again and leaves them
+    /// behind (see `rebuilt_tree_bytes`): narrow it with `search_files_with` where possible.
+    pub fn search_files<T: Send>(
+        &self,
+        search: impl Fn(&SemanticModel<'_>) -> Vec<T> + Sync,
+    ) -> Vec<T> {
+        self.search_each(&self.file_ids(), search)
+    }
+
+    /// `search_files` for the files of the main workspace.
+    pub fn search_main_files<T: Send>(
+        &self,
+        search: impl Fn(&SemanticModel<'_>) -> Vec<T> + Sync,
+    ) -> Vec<T> {
+        self.search_each(&self.main_workspace_file_ids(), search)
+    }
+
+    /// `search_files` for the files whose text contains all of `words`.
+    pub fn search_files_with<T: Send>(
+        &self,
+        words: &[&str],
+        search: impl Fn(&SemanticModel<'_>) -> Vec<T> + Sync,
+    ) -> Vec<T> {
+        self.search_files(|model| {
+            let text = self.get_file_text(model.file_id());
+            if text.is_some_and(|text| words.iter().all(|word| text.contains(word))) {
+                search(model)
+            } else {
+                Vec::new()
             }
-        });
+        })
+    }
+
+    fn search_each<T: Send>(
+        &self,
+        file_ids: &[FileId],
+        search: impl Fn(&SemanticModel<'_>) -> Vec<T> + Sync,
+    ) -> Vec<T> {
+        file_ids
+            .par_iter()
+            .flat_map_iter(|&file_id| {
+                crate::crash_context::enter_db_file(self, file_id);
+                search(&SemanticModel::new(self, file_id))
+            })
+            .collect()
+    }
+
+    /// Source size of the files whose released syntax tree was parsed again and is still there.
+    pub fn rebuilt_tree_bytes(&self) -> usize {
+        self.vfs.rebuilt_tree_bytes()
     }
 
     /// Register the built-in std workspace root.
@@ -755,11 +789,15 @@ impl SemanticDatabase {
             .collect();
 
         let mut inserts: Vec<(FileId, Option<PathBuf>, Option<Uri>, String)> = Vec::new();
-        for (path, text) in files
-            .into_iter()
+        let files: Vec<(PathBuf, Option<Uri>, Option<String>)> = files
+            .into_par_iter()
             .filter(|(path, _)| !open_paths.contains(path))
-        {
-            let uri = file_path_to_uri(&path);
+            .map(|(path, text)| {
+                let uri = file_path_to_uri(&path);
+                (path, uri, text)
+            })
+            .collect();
+        for (path, uri, text) in files {
             let file_id = path_to_id
                 .get(&path)
                 .copied()

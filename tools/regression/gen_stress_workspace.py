@@ -93,6 +93,16 @@ def reassigned_local(n):
     return out + ["return a"]
 
 
+def reassigned_field(n):
+    """同一个字段在几千个方法里反复赋值、清空、再读：读一次要看它所有的赋值。"""
+    out = ["---@class R", "local R = {}", "function R:init() self.t = nil; self.v = nil end",
+           "local function NewTimer(id) return { id = id, Stop = function() end } end"]
+    for i in range(n):
+        out += [f"function R:m{i}()", "  if self.t then self.t:Stop() end", f"  self.t = NewTimer({i})",
+                f"  self.v = {{ k{i} = {i} }}", "  self.t = nil", f"  return self.v.k{i}", "end"]
+    return out + ["return R"]
+
+
 def method_chain(n):
     out = ["local B = {}", "function B:s(a) return self end", "local b = B"]
     out += [f"  :s({i})" for i in range(n)]
@@ -110,6 +120,7 @@ FILES = {
     "member_guards.lua": lambda: member_guards(2000),
     "global_constants.lua": lambda: global_constants(5000),
     "reassigned_local.lua": lambda: reassigned_local(2000),
+    "reassigned_field.lua": lambda: reassigned_field(600),
     "method_chain.lua": lambda: method_chain(1000),
 }
 

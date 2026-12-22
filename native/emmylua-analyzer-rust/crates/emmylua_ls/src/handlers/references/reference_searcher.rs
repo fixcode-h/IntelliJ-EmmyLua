@@ -6,9 +6,13 @@
 
 use std::collections::HashSet;
 
-use emmylua_code_analysis::{FileId, SemanticDatabase, SemanticId, SemanticModel, TypeDef};
+use emmylua_code_analysis::{
+    Decl, DeclKind, FileId, LuaMemberKey, Member, ModuleExport, SemanticDatabase, SemanticId,
+    SemanticModel, TypeDef,
+};
 use emmylua_parser::{
-    LuaAstNode, LuaAstToken, LuaCallExpr, LuaIndexExpr, LuaLiteralToken, LuaSyntaxToken,
+    LuaAstNode, LuaAstToken, LuaCallExpr, LuaExpr, LuaIndexExpr, LuaLiteralToken, LuaSyntaxId,
+    LuaSyntaxKind, LuaSyntaxNode, LuaSyntaxToken,
 };
 use lsp_types::Location;
 
@@ -76,24 +80,13 @@ fn require_index_member(
     model: &SemanticModel<'_>,
     index_expr: &LuaIndexExpr,
 ) -> Option<SemanticId> {
-    let prefix = index_expr.get_prefix_expr()?;
-    let call = match prefix {
-        emmylua_parser::LuaExpr::CallExpr(call) => call,
-        _ => return None,
+    let LuaExpr::CallExpr(call) = index_expr.get_prefix_expr()? else {
+        return None;
     };
     if !call.is_require() {
         return None;
     }
-    let arg = call.get_args_list()?.get_args().next()?;
-    let literal = arg
-        .syntax()
-        .descendants_with_tokens()
-        .filter_map(|it| it.into_token())
-        .find_map(LuaLiteralToken::cast)?;
-    let module_name = match literal {
-        LuaLiteralToken::String(string) => string.get_value(),
-        _ => return None,
-    };
+    let module_name = required_module_name(&call)?;
     let key = index_expr.get_index_key()?.get_path_part();
     let module_file = model.module_file_of(&module_name)?;
     let facts = model.file_facts_of(module_file)?;
@@ -104,60 +97,51 @@ fn require_index_member(
         .map(|member| member.id())
 }
 
-/// Reference ranges for require module path strings (the legacy reference index also counted the
-/// `"mod"` in `require("mod").field` as a member alias reference).
-fn require_module_literal_ranges(
+/// `require("mod").member` with nothing in between: the member's use site (`resolve_member` does
+/// not yet give alias identities for require-module exported members) and the module path string.
+fn require_member_ranges(
     db: &SemanticDatabase,
     member: &SemanticId,
 ) -> Vec<(FileId, rowan::TextRange)> {
-    let mut out = Vec::new();
-    for file_id in db.file_ids() {
-        let model = SemanticModel::new(db, file_id);
+    db.search_files_with(&member_words(member, db), |model| {
         let Some(chunk) = model.chunk() else {
-            continue;
+            return Vec::new();
         };
-        for index_expr in chunk.descendants::<LuaIndexExpr>() {
-            if require_index_member(&model, &index_expr).as_ref() != Some(member) {
-                continue;
-            }
-            let Some(prefix) = index_expr.get_prefix_expr() else {
-                continue;
-            };
-            let emmylua_parser::LuaExpr::CallExpr(call) = prefix else {
-                continue;
-            };
-            let Some(arg) = call.get_args_list().and_then(|list| list.get_args().next()) else {
-                continue;
-            };
-            push_unique(&mut out, (file_id, arg.get_range()));
-        }
-    }
-    out
+        chunk
+            .descendants::<LuaIndexExpr>()
+            .filter(|index_expr| require_index_member(model, index_expr).as_ref() == Some(member))
+            .flat_map(|index_expr| {
+                let key = index_expr.get_index_key().and_then(|key| key.get_range());
+                [key, require_argument_range(&index_expr)]
+            })
+            .flatten()
+            .map(|range| (model.file_id(), range))
+            .collect()
+    })
 }
 
-/// Member reference ranges + `require("mod").member` usage sites (`resolve_member` does not yet give
-/// alias identities for require-module exported members; here they are filled in by module file + member key).
-fn member_reference_ranges_with_require(
-    db: &SemanticDatabase,
-    member: &SemanticId,
-    include_declaration: bool,
-) -> Vec<(FileId, rowan::TextRange)> {
-    let mut out = member_reference_ranges(db, member, include_declaration);
-    for file_id in db.file_ids() {
-        let model = SemanticModel::new(db, file_id);
-        let Some(chunk) = model.chunk() else {
-            continue;
-        };
-        for index_expr in chunk.descendants::<LuaIndexExpr>() {
-            if require_index_member(&model, &index_expr).as_ref() == Some(member)
-                && let Some(key) = index_expr.get_index_key()
-                && let Some(range) = key.get_range()
-            {
-                push_unique(&mut out, (file_id, range));
-            }
-        }
-    }
-    out
+/// `"mod"` in `require("mod").member`.
+fn require_argument_range(index_expr: &LuaIndexExpr) -> Option<rowan::TextRange> {
+    let LuaExpr::CallExpr(call) = index_expr.get_prefix_expr()? else {
+        return None;
+    };
+    let argument = call.get_args_list()?.get_args().next()?;
+    Some(argument.get_range())
+}
+
+/// What a file has to contain to name a member.
+fn member_words<'a>(member: &SemanticId, db: &'a SemanticDatabase) -> Vec<&'a str> {
+    let SemanticId::Member(key) = member else {
+        return Vec::new();
+    };
+    SemanticModel::new(db, key.file_id)
+        .file_facts()
+        .and_then(|facts| match &facts.member_by_id(member)?.key {
+            LuaMemberKey::Name(name) => Some(name.as_str()),
+            _ => None,
+        })
+        .into_iter()
+        .collect()
 }
 
 /// Declaration references + module export alias chains:
@@ -173,26 +157,20 @@ fn decl_reference_ranges_with_aliases(
     let mut visited_decls: HashSet<SemanticId> = HashSet::new();
     let mut member_work = alias_members_of_decl(db, decl);
     let mut decl_work = Vec::new();
-    let mut module_alias_work = module_alias_decls_of_decl(db, decl);
-
-    while !member_work.is_empty() || !decl_work.is_empty() || !module_alias_work.is_empty() {
-        for (module_decl, literal_ranges) in module_alias_work.drain(..) {
-            if visited_decls.insert(module_decl.clone()) {
-                out.extend(decl_reference_ranges(db, &module_decl, include_declaration));
-            }
-            out.extend(literal_ranges);
-            member_work.extend(alias_members_of_decl(db, &module_decl));
+    for module_decl in module_alias_decls_of_decl(db, decl) {
+        if visited_decls.insert(module_decl.clone()) {
+            out.extend(decl_reference_ranges(db, &module_decl, include_declaration));
         }
+        member_work.extend(alias_members_of_decl(db, &module_decl));
+    }
+
+    while !member_work.is_empty() || !decl_work.is_empty() {
         for member in member_work.drain(..) {
             if !visited_members.insert(member.clone()) {
                 continue;
             }
-            out.extend(member_reference_ranges_with_require(
-                db,
-                &member,
-                include_declaration,
-            ));
-            out.extend(require_module_literal_ranges(db, &member));
+            out.extend(member_reference_ranges(db, &member, include_declaration));
+            out.extend(require_member_ranges(db, &member));
             decl_work.extend(decls_aliased_to_member(db, &member));
         }
         for alias_decl in decl_work.drain(..) {
@@ -211,65 +189,69 @@ fn decl_reference_ranges_with_aliases(
     out
 }
 
-/// `return init` module export: other files alias the declaration to the target via `local f = require("mod")`.
-fn module_alias_decls_of_decl(
-    db: &SemanticDatabase,
-    decl: &SemanticId,
-) -> Vec<(SemanticId, Vec<(FileId, rowan::TextRange)>)> {
+/// The declarations that `return init` is another name for: `local f = require("mod")` in other
+/// files, `mod` being the file that returns `decl`.
+fn module_alias_decls_of_decl(db: &SemanticDatabase, decl: &SemanticId) -> Vec<SemanticId> {
+    let exports_decl = |model: &SemanticModel<'_>| {
+        let export = model.file_facts().map(|facts| &facts.module_export);
+        matches!(export, Some(ModuleExport::Decl { decl: exported, .. }) if exported == decl)
+    };
+    let module_files = files_seeing_decl(db, decl, |model| {
+        exports_decl(model)
+            .then(|| model.file_id())
+            .into_iter()
+            .collect()
+    });
     let mut out = Vec::new();
-    let mut module_files = Vec::new();
-    for file_id in db.file_ids() {
-        let model = SemanticModel::new(db, file_id);
-        let Some(facts) = model.file_facts_of(file_id) else {
-            continue;
-        };
-        if matches!(
-            &facts.module_export,
-            emmylua_code_analysis::ModuleExport::Decl {
-                decl: exported,
-                ..
-            } if exported == decl
-        ) {
-            module_files.push(file_id);
-        }
-    }
-
     for module_file in module_files {
         let Some(module_name) = db.module_name_of(module_file) else {
             continue;
         };
-        for file_id in db.file_ids() {
-            let model = SemanticModel::new(db, file_id);
-            let Some(decls) = model.decls() else {
-                continue;
+        let last_part = module_name.rsplit('.').next().unwrap_or_default();
+        out.extend(db.search_files_with(&[last_part], |model| {
+            let requires_module = |decl: &&Decl| {
+                let call = decl
+                    .value_expr_syntax
+                    .filter(|value| value.get_kind() == LuaSyntaxKind::RequireCallExpr)
+                    .and_then(|value| node_at(model, value))
+                    .and_then(LuaCallExpr::cast);
+                call.and_then(|call| required_module_name(&call))
+                    .is_some_and(|name| {
+                        name == module_name || model.module_file_of(&name) == Some(module_file)
+                    })
             };
-            for alias_decl in decls.iter() {
-                let Some(value_syntax) = alias_decl.value_expr_syntax else {
-                    continue;
-                };
-                let Some(require_name) = require_module_name_at(&model, value_syntax) else {
-                    continue;
-                };
-                if require_name == module_name {
-                    out.push((alias_decl.id(), Vec::new()));
-                }
-            }
-        }
+            let decls = model.decls().into_iter().flatten();
+            decls.filter(requires_module).map(Decl::id).collect()
+        }));
     }
     out
 }
 
-fn require_module_name_at(
-    model: &SemanticModel<'_>,
-    call_syntax: emmylua_parser::LuaSyntaxId,
-) -> Option<String> {
-    let chunk = model.chunk()?;
-    let call = chunk
-        .descendants::<LuaCallExpr>()
-        .find(|call| call.get_syntax_id() == call_syntax)?;
-    if !call.is_require() {
-        return None;
+/// Runs `search` on the files that can name `decl`: its own, and for a global the ones that
+/// contain its name.
+fn files_seeing_decl<T: Send>(
+    db: &SemanticDatabase,
+    decl: &SemanticId,
+    search: impl Fn(&SemanticModel<'_>) -> Vec<T> + Sync,
+) -> Vec<T> {
+    let SemanticId::Decl(key) = decl else {
+        return Vec::new();
+    };
+    let global = SemanticModel::new(db, key.file_id)
+        .file_facts()
+        .and_then(|facts| facts.decl_by_id(decl))
+        .filter(|decl| matches!(decl.kind, DeclKind::Global));
+    match global {
+        Some(global) => db.search_files_with(&[&global.name], search),
+        None => search(&SemanticModel::new(db, key.file_id)),
     }
+}
+
+fn node_at(model: &SemanticModel<'_>, syntax: LuaSyntaxId) -> Option<LuaSyntaxNode> {
+    syntax.to_node_from_root(&model.syntax_tree()?.get_red_root())
+}
+
+fn required_module_name(call: &LuaCallExpr) -> Option<String> {
     let arg = call.get_args_list()?.get_args().next()?;
     let literal = arg
         .syntax()
@@ -284,62 +266,43 @@ fn require_module_name_at(
 
 /// Which member aliases reference a declaration (the `flush` member in `export.flush = flush`).
 fn alias_members_of_decl(db: &SemanticDatabase, decl: &SemanticId) -> Vec<SemanticId> {
-    let mut out = Vec::new();
-    for file_id in db.file_ids() {
-        let model = SemanticModel::new(db, file_id);
-        let Some(members) = model.members() else {
-            continue;
+    files_seeing_decl(db, decl, |model| {
+        let is_alias = |member: &&Member| {
+            member.value_syntax.is_some_and(|value| {
+                value.get_kind() == LuaSyntaxKind::NameExpr
+                    && model.resolve_name(value.get_range().start()).as_ref() == Some(decl)
+            })
         };
-        for member in members.iter() {
-            let Some(value_syntax) = member.value_syntax else {
-                continue;
-            };
-            let resolved = model.resolve_name(value_syntax.get_range().start());
-            if resolved == Some(decl.clone()) {
-                out.push(member.id());
-            }
-        }
-    }
-    out
+        let members = model.members().into_iter().flatten();
+        members.filter(is_alias).map(Member::id).collect()
+    })
 }
 
 /// Which declarations are initialized from a member alias (the `f` in `local f = require("mod").flush`).
 fn decls_aliased_to_member(db: &SemanticDatabase, member: &SemanticId) -> Vec<SemanticId> {
-    let mut out = Vec::new();
-    for file_id in db.file_ids() {
-        let model = SemanticModel::new(db, file_id);
-        let Some(decls) = model.decls() else {
-            continue;
-        };
-        let Some(chunk) = model.chunk() else {
-            continue;
-        };
-        for decl in decls.iter() {
-            let Some(value_syntax) = decl.value_expr_syntax else {
-                continue;
+    let words = member_words(member, db);
+    db.search_files_with(&words, |model| {
+        let is_alias = |decl: &&Decl| {
+            let index_expr = decl
+                .value_expr_syntax
+                .filter(|value| LuaIndexExpr::can_cast(value.get_kind()))
+                .and_then(|value| LuaIndexExpr::cast(node_at(model, value)?));
+            let Some(index_expr) = index_expr else {
+                return false;
             };
-            for index_expr in chunk.descendants::<LuaIndexExpr>() {
-                if index_expr.get_syntax_id() != value_syntax {
-                    continue;
-                }
-                let resolved = model
-                    .resolve_member(&index_expr)
-                    .and_then(|resolved| resolved.member_id)
-                    .or_else(|| require_index_member(&model, &index_expr));
-                if resolved.as_ref() == Some(member) {
-                    out.push(decl.id());
-                }
-                break;
+            let key = index_expr.get_index_key().map(|key| key.get_path_part());
+            if words.iter().any(|name| key.as_deref() != Some(name)) {
+                return false;
             }
-        }
-    }
-    out
-}
-
-fn push_unique(out: &mut Vec<(FileId, rowan::TextRange)>, item: (FileId, rowan::TextRange)) {
-    if !out.contains(&item) {
-        out.push(item);
-    }
+            let resolved = model
+                .resolve_member(&index_expr)
+                .and_then(|resolved| resolved.member_id)
+                .or_else(|| require_index_member(model, &index_expr));
+            resolved.as_ref() == Some(member)
+        };
+        let decls = model.decls().into_iter().flatten();
+        decls.filter(is_alias).map(Decl::id).collect()
+    })
 }
 
 fn location_of(

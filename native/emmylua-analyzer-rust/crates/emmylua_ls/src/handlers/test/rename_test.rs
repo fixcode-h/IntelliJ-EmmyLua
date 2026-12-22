@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod tests {
+    use crate::handlers::rename::rename;
     use crate::handlers::test_lib::{ProviderVirtualWorkspace, check};
     use googletest::prelude::*;
     use lsp_types::{Position, Range, TextEdit};
@@ -306,5 +307,89 @@ mod tests {
             )]
         ));
         Ok(())
+    }
+
+    /// The lines that a rename changes, as they read afterwards.
+    fn renamed(ws: &ProviderVirtualWorkspace, edit: lsp_types::WorkspaceEdit) -> Vec<String> {
+        let mut lines = Vec::new();
+        for (uri, mut edits) in edit.changes.unwrap_or_default() {
+            let file_id = ws.analysis.get_file_id(&uri).unwrap();
+            let text = ws.analysis.db.get_file_text(file_id).unwrap();
+            let mut text: Vec<String> = text.lines().map(str::to_string).collect();
+            edits.sort_by_key(|edit| std::cmp::Reverse(edit.range.start));
+            let mut changed: Vec<usize> = Vec::new();
+            for edit in edits {
+                let (start, end) = (edit.range.start, edit.range.end);
+                let line = &mut text[start.line as usize];
+                line.replace_range(
+                    start.character as usize..end.character as usize,
+                    &edit.new_text,
+                );
+                changed.push(start.line as usize);
+            }
+            changed.dedup();
+            lines.extend(changed.iter().map(|&line| text[line].trim().to_string()));
+        }
+        lines.sort();
+        lines
+    }
+
+    #[gtest]
+    fn test_rename_member_in_all_files() -> Result<()> {
+        let mut ws = ProviderVirtualWorkspace::new();
+        let (class, position) = check!(ProviderVirtualWorkspace::handle_file_content(
+            r#"
+            ---@class Window
+            ---@field title string
+            local Window = {}
+            function Window:sh<??>ow() self.title = "a" end
+            local other = { show = 1 }
+            print(other.show)
+            return Window
+            "#,
+        ));
+        let file_id = ws.def_file("window.lua", &class);
+        ws.def_file(
+            "user.lua",
+            r#"
+            local Window = require("window")
+            Window:show()
+            ---@type Window
+            local w
+            w["show"](w)
+            w.title = "b"
+            "#,
+        );
+        ws.def_file(
+            "more.lua",
+            r#"
+            ---@class Window
+            local Window = require("window")
+            function Window:close() self:show() self.title = nil end
+            "#,
+        );
+        let edit = rename(&ws.analysis, file_id, position, "open".to_string()).or_fail()?;
+        verify_eq!(
+            renamed(&ws, edit),
+            vec![
+                "Window:open()",
+                r#"function Window:close() self:open() self.title = nil end"#,
+                r#"function Window:open() self.title = "a" end"#,
+                r#"w["open"](w)"#,
+            ]
+        )?;
+
+        // From any declaration of the field: here the assignment in the method.
+        let position = Position::new(4, 42);
+        let edit = rename(&ws.analysis, file_id, position, "caption".to_string()).or_fail()?;
+        verify_eq!(
+            renamed(&ws, edit),
+            vec![
+                "---@field caption string",
+                r#"function Window:close() self:show() self.caption = nil end"#,
+                r#"function Window:show() self.caption = "a" end"#,
+                r#"w.caption = "b""#,
+            ]
+        )
     }
 }

@@ -540,13 +540,13 @@ dependencies = [
  "googletest",
  "log",
  "mimalloc-safe",
+ "rayon",
  "rowan",
  "serde",
  "serde_json",
  "sha2",
  "tokio",
  "tokio-util",
- "walkdir",
 ]
 
 [[package]]
@@ -582,7 +582,6 @@ dependencies = [
  "thin-vec",
  "tokio-util",
  "url",
- "walkdir",
  "wax",
 ]
 

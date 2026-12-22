@@ -757,12 +757,11 @@ fn add_str_tpl_ref_completion(
             let trimmed = full_name
                 .trim_start_matches(prefix)
                 .trim_end_matches(suffix);
-            if !names.contains(&trimmed.to_string()) {
-                names.push(trimmed.to_string());
-            }
+            names.push(trimmed.to_string());
         }
     }
     names.sort();
+    names.dedup();
     for name in names {
         add_string_completion(builder, &name);
     }

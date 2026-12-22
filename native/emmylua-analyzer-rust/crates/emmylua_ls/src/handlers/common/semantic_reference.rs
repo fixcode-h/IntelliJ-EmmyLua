@@ -12,6 +12,7 @@ use emmylua_parser::{
     LuaAstNode, LuaAstToken, LuaCallExpr, LuaDocNameType, LuaExpr, LuaGotoStat, LuaIndexExpr,
     LuaLabelStat, LuaLiteralToken, LuaSyntaxKind, LuaSyntaxToken,
 };
+use hashbrown::HashSet;
 use rowan::TextRange;
 
 /// All reference positions for a declaration (Decl), cross-file, plus the declaration name.
@@ -20,44 +21,115 @@ pub fn decl_reference_ranges(
     decl: &SemanticId,
     include_declaration: bool,
 ) -> Vec<(FileId, TextRange)> {
-    let mut out = Vec::new();
-    for range in db.reference_ranges(decl) {
-        push_unique(&mut out, range);
-    }
+    let mut out = db.reference_ranges(decl);
     if include_declaration && let SemanticId::Decl(key) = decl {
-        push_unique(&mut out, (key.file_id, key.name_range));
+        out.push((key.file_id, key.name_range));
     }
-    out
+    unique(out)
 }
 
-/// All reference positions for a member (Member), cross-file: definition sites (sharded reference index) + index use sites.
+/// All reference positions of the field that `member` declares, cross-file: its declarations
+/// (with `include_declaration`) and its use sites, whether the receiver is known by name
+/// (`self`, `T`) or only by its type (`---@param window Window`).
 pub fn member_reference_ranges(
     db: &SemanticDatabase,
     member: &SemanticId,
     include_declaration: bool,
 ) -> Vec<(FileId, TextRange)> {
-    let mut out = Vec::new();
+    let SemanticId::Member(key) = member else {
+        return Vec::new();
+    };
+    let model = SemanticModel::new(db, key.file_id);
+    let declarations = model.declarations_of_member(member);
+    let mut out: Vec<(FileId, TextRange)> = declarations
+        .iter()
+        .flat_map(|declaration| indexed_member_ranges(db, declaration, include_declaration))
+        .collect();
+    if let Some(name) = member_name(&model, member) {
+        out.extend(db.search_files_with(&[name], |model| {
+            member_uses_in(model, name, &declarations)
+                .into_iter()
+                .map(|range| (model.file_id(), range))
+                .collect()
+        }));
+    }
+    unique(out)
+}
+
+/// The name of a field, unless it is a number or an expression.
+pub fn member_name<'db>(model: &SemanticModel<'db>, member: &SemanticId) -> Option<&'db str> {
+    let facts = model.file_facts_of(member.file_id()?)?;
+    facts.member_by_id(member)?.key.name()
+}
+
+/// Where the model's file reads or writes one of `declarations`, all fields called `name`.
+/// `function T:name()` is left out unless something else in the file uses the name.
+pub fn member_uses_in(
+    model: &SemanticModel<'_>,
+    name: &str,
+    declarations: &[SemanticId],
+) -> Vec<TextRange> {
+    let document = model.document_current();
+    if !document.is_some_and(|document| uses_field(document.get_text(), name)) {
+        return Vec::new();
+    }
+    let Some(chunk) = model.chunk() else {
+        return Vec::new();
+    };
+    chunk
+        .descendants::<LuaIndexExpr>()
+        .filter_map(|index_expr| {
+            let key = index_expr.get_index_key()?;
+            if key.get_path_part() != name {
+                return None;
+            }
+            let member = model.resolve_member(&index_expr)?.member_id?;
+            declarations.contains(&member).then(|| key.get_range())?
+        })
+        .collect()
+}
+
+/// Whether `text` may use a field called `name`, seen without parsing it: a file that only
+/// defines `function T:name()` does not. In a UE project every other file has a `Construct`.
+fn uses_field(text: &str, name: &str) -> bool {
+    text.match_indices(name).any(|(at, _)| {
+        let is_part_of_name = |c: char| c == '_' || c.is_alphanumeric();
+        if text[at + name.len()..].starts_with(is_part_of_name) {
+            return false;
+        }
+        let before = &text[..at];
+        let is_key = before.trim_end().ends_with(['.', ':', '"', '\'', '[']);
+        let line = &before[before.rfind('\n').map_or(0, |end| end + 1)..];
+        let is_definition = line
+            .trim_start()
+            .strip_prefix("function ")
+            .is_some_and(|line| !line.contains('('));
+        is_key && !is_definition
+    })
+}
+
+/// The reference positions of a member that the reference index has: definition sites, and use
+/// sites whose receiver is known by name.
+pub fn indexed_member_ranges(
+    db: &SemanticDatabase,
+    member: &SemanticId,
+    include_declaration: bool,
+) -> Vec<(FileId, TextRange)> {
     // Use sites.
-    for range in db.reference_ranges(member) {
-        push_unique(&mut out, range);
-    }
+    let mut out = db.reference_ranges(member);
     // Definition sites: the sharded reference index already contains all member key declaration sites.
-    for range in db.member_definition_ranges(member) {
-        push_unique(&mut out, range);
-    }
+    out.extend(db.member_definition_ranges(member));
     // `---@[constructor("init")]` meta-class functions: after `local A = meta("Name")` creates a class,
     // `A()` is equivalent to `A:init()`, so the call prefix is also counted as a reference to the `init` member.
-    for range in constructor_call_ranges(db, member) {
-        push_unique(&mut out, range);
-    }
+    out.extend(constructor_call_ranges(db, member));
     // Declaration site (the target member own key; already covered by sharded definition sites, kept defensively).
     if include_declaration
         && let SemanticId::Member(key) = member
         && let Some(key_range) = member.member_key_range()
     {
-        push_unique(&mut out, (key.file_id, key_range));
+        out.push((key.file_id, key_range));
     }
-    out
+    unique(out)
 }
 
 /// `---@[constructor("init")]` class call sites: when a member is its type constructor,
@@ -66,26 +138,25 @@ fn constructor_call_ranges(db: &SemanticDatabase, member: &SemanticId) -> Vec<(F
     let Some((def, runtime_owner)) = member_constructor(db, member) else {
         return Vec::new();
     };
-    let mut out = Vec::new();
-    for file_id in db.file_ids() {
-        let model = SemanticModel::new(db, file_id);
+    db.search_files(|model| {
         let Some(chunk) = model.chunk() else {
-            continue;
+            return Vec::new();
         };
-        for call in chunk.descendants::<LuaCallExpr>() {
-            let Some(LuaExpr::NameExpr(name_expr)) = call.get_prefix_expr() else {
-                continue;
-            };
-            let resolved = model.resolve_name(name_expr.get_position());
-            if resolved.as_ref() == Some(&def.id)
-                || runtime_owner.is_some() && resolved == runtime_owner
-                || call_prefix_type_is_def(&model, name_expr.get_syntax_id(), &def)
-            {
-                push_unique(&mut out, (file_id, name_expr.get_range()));
-            }
-        }
-    }
-    out
+        chunk
+            .descendants::<LuaCallExpr>()
+            .filter_map(|call| match call.get_prefix_expr() {
+                Some(LuaExpr::NameExpr(name_expr)) => Some(name_expr),
+                _ => None,
+            })
+            .filter(|name_expr| {
+                let resolved = model.resolve_name(name_expr.get_position());
+                resolved.as_ref() == Some(&def.id)
+                    || runtime_owner.is_some() && resolved == runtime_owner
+                    || call_prefix_type_is_def(model, name_expr.get_syntax_id(), &def)
+            })
+            .map(|name_expr| (model.file_id(), name_expr.get_range()))
+            .collect()
+    })
 }
 
 /// Member → its owning type + runtime value identity (only when the member is a constructor).
@@ -218,48 +289,40 @@ fn call_prefix_type_is_def(
     model.type_of_expr(prefix_syntax) == model.type_def_ref(def)
 }
 
-/// Member key text rename ranges (for rename): **all** member definition sites with the same key text + index key sites (cross-file).
-/// Key matching = `LuaMemberKey::to_path()` text equality (`Name("x")` ↔ `T.x`; `Integer(1)` ↔ `t[1]`).
-pub fn member_key_rename_ranges(
+/// What renaming a member changes: every declaration of the field (see
+/// `declarations_of_member`) and its use sites, in all files of the workspace. Fields of other
+/// tables that happen to have the same name stay as they are.
+pub fn member_rename_ranges(
     db: &SemanticDatabase,
     member: &SemanticId,
     new_name: &str,
 ) -> Vec<(FileId, TextRange, String)> {
-    let mut out = Vec::new();
     let SemanticId::Member(key) = member else {
-        return out;
+        return Vec::new();
     };
-    let Some(key_text) = member_key_text_of(db, member) else {
-        return out;
+    let text_at = |(file_id, range): (FileId, TextRange)| {
+        let text = db.get_file_text(file_id)?;
+        text.get(usize::from(range.start())..usize::from(range.end()))
     };
-    // Member rename is currently restricted to the declaring file (mirroring old origin-owner semantics), so only that file is scanned.
-    let file_id = key.file_id;
-    let model = SemanticModel::new(db, file_id);
-    // Member definition sites (including `@field`, table fields, assignments, method names).
-    if let Some(members) = model.members() {
-        for m in members.iter() {
-            if m.key.to_path() == key_text
-                && let Some(key_range) = m.id().member_key_range()
-            {
-                push_unique_text(&mut out, (file_id, key_range, new_name.to_string()));
-            }
-        }
-    }
-    // Index key sites (`T.x` / `t[1]` / `obj:m()`).
-    let Some(chunk) = model.chunk() else {
-        return out;
+    let Some(old_name) = text_at((key.file_id, key.key_range)).map(unquoted) else {
+        return Vec::new();
     };
-    for index_expr in chunk.descendants::<LuaIndexExpr>() {
-        let Some(key) = index_expr.get_index_key() else {
-            continue;
-        };
-        if key.get_path_part() == key_text
-            && let Some(range) = key.get_range()
-        {
-            push_unique_text(&mut out, (file_id, range, new_name.to_string()));
-        }
-    }
-    out
+    let new_name = unquoted(new_name);
+    member_reference_ranges(db, member, true)
+        .into_iter()
+        // Libraries are not the user's to change.
+        .filter(|(file_id, _)| *file_id == key.file_id || db.is_main_file(*file_id))
+        .filter_map(|(file_id, range)| {
+            // `A()` counts as a use of A's constructor, without naming it.
+            let text = text_at((file_id, range)).filter(|text| unquoted(text) == old_name)?;
+            Some((file_id, range, text.replacen(old_name, new_name, 1)))
+        })
+        .collect()
+}
+
+/// The key in `["key"]`, without its quotes.
+fn unquoted(key: &str) -> &str {
+    key.trim_matches(['"', '\''])
 }
 
 /// All reference positions for a type definition (TypeDef), cross-file, plus definition sites.
@@ -273,25 +336,29 @@ pub fn type_def_reference_ranges(
     // Definition sites: all definitions with the same scope and full name (including `@class` names).
     if include_declaration && let model = SemanticModel::new(db, def.file_id) {
         for d in model.type_defs_in_scope(scope, &def.full_name).iter() {
-            push_unique(&mut out, (d.file_id, d.name_range));
+            out.push((d.file_id, d.name_range));
         }
     }
-    // Use sites: doc name types in each file that resolve to this same type definition.
-    for file_id in db.file_ids() {
-        let model = SemanticModel::new(db, file_id);
-        let Some(chunk) = model.chunk() else {
-            continue;
-        };
-        for name_type in chunk.descendants::<LuaDocNameType>() {
-            let Some(name) = name_type.get_name_text() else {
-                continue;
-            };
-            if matches_type_def(&model, def, &name) {
-                push_unique(&mut out, (file_id, name_type.get_range()));
-            }
-        }
-    }
-    out
+    out.extend(db.search_files_with(&[&def.name], |model| {
+        type_def_uses_in(model, def)
+            .into_iter()
+            .map(|(range, _)| (model.file_id(), range))
+            .collect()
+    }));
+    unique(out)
+}
+
+/// Use sites of a type definition in the model's file: the doc name types that resolve to it,
+/// with the name as written (`Abc`, `Luakit.Abc`).
+pub fn type_def_uses_in(model: &SemanticModel<'_>, def: &TypeDef) -> Vec<(TextRange, String)> {
+    let Some(chunk) = model.chunk() else {
+        return Vec::new();
+    };
+    chunk
+        .descendants::<LuaDocNameType>()
+        .filter_map(|name_type| Some((name_type.get_range(), name_type.get_name_text()?)))
+        .filter(|(_, name)| name.ends_with(def.name.as_str()) && matches_type_def(model, def, name))
+        .collect()
 }
 
 /// Type rename ranges: definition sites + use sites; use sites replace the old name segment with the new name.
@@ -305,29 +372,21 @@ pub fn type_def_rename_ranges(
     // Definition sites: name token of `@class Foo` → new name.
     let model = SemanticModel::new(db, def.file_id);
     for d in model.type_defs_in_scope(scope, &def.full_name).iter() {
-        push_unique_text(&mut out, (d.file_id, d.name_range, new_name.to_string()));
+        out.push((d.file_id, d.name_range, new_name.to_string()));
     }
 
     // Use sites: replace the display name (`Test.Abc` → `Abc`; full-name tail `Luakit.Test.Abc` → `Luakit.Abc`).
-    for file_id in db.file_ids() {
-        let model = SemanticModel::new(db, file_id);
-        let Some(chunk) = model.chunk() else {
-            continue;
-        };
-        for name_type in chunk.descendants::<LuaDocNameType>() {
-            let Some(name) = name_type.get_name_text() else {
-                continue;
-            };
-            if matches_type_def(&model, def, &name) {
-                let new_text = if name.ends_with(def.name.as_str()) {
-                    format!("{}{}", &name[..name.len() - def.name.len()], new_name)
-                } else {
-                    replace_last_segment(&name, new_name)
-                };
-                push_unique_text(&mut out, (file_id, name_type.get_range(), new_text));
-            }
-        }
-    }
+    out.extend(db.search_files_with(&[&def.name], |model| {
+        type_def_uses_in(model, def)
+            .into_iter()
+            .map(|(range, name)| {
+                let new_text = format!("{}{new_name}", &name[..name.len() - def.name.len()]);
+                (model.file_id(), range, new_text)
+            })
+            .collect()
+    }));
+    let mut seen = HashSet::new();
+    out.retain(|(file_id, range, _)| seen.insert((*file_id, *range)));
     out
 }
 
@@ -473,31 +532,36 @@ fn matches_type_def(model: &SemanticModel<'_>, def: &TypeDef, name: &str) -> boo
         || name.ends_with(&format!(".{}", def.name))
 }
 
-fn member_key_text_of(db: &SemanticDatabase, member: &SemanticId) -> Option<String> {
-    let SemanticId::Member(key) = member else {
-        return None;
-    };
-    let model = SemanticModel::new(db, key.file_id);
-    let member = model.file_facts()?.member_by_id(member)?;
-    Some(member.key.to_path())
+/// The ranges without repetitions, in the order they were found.
+pub(crate) fn unique(mut ranges: Vec<(FileId, TextRange)>) -> Vec<(FileId, TextRange)> {
+    let mut seen = HashSet::with_capacity(ranges.len());
+    ranges.retain(|range| seen.insert(*range));
+    ranges
 }
 
-fn replace_last_segment(name: &str, new_name: &str) -> String {
-    match name.rfind('.') {
-        Some(dot) => format!("{}.{}", &name[..dot], new_name),
-        None => new_name.to_string(),
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::uses_field;
 
-fn push_unique(out: &mut Vec<(FileId, TextRange)>, item: (FileId, TextRange)) {
-    if !out.contains(&item) {
-        out.push(item);
-    }
-}
-
-fn push_unique_text(out: &mut Vec<(FileId, TextRange, String)>, item: (FileId, TextRange, String)) {
-    let key = (item.0, item.1);
-    if !out.iter().any(|(f, r, _)| (*f, *r) == key) {
-        out.push(item);
+    #[test]
+    fn a_definition_alone_is_no_use() {
+        for text in [
+            "function M:Construct()\nend",
+            "  function a.b.Construct(self) end",
+            "---@field Construct fun()",
+            "M:Constructor()",
+            "local Construct = 1",
+        ] {
+            assert!(!uses_field(text, "Construct"), "{text}");
+        }
+        for text in [
+            "self:Construct()",
+            "function M:Construct() M.Super.Construct(self) end",
+            "function M:Construct()\n self.\n  Construct = 1 end",
+            "t['Construct']()",
+            "t[ [[Construct]] ]()",
+        ] {
+            assert!(uses_field(text, "Construct"), "{text}");
+        }
     }
 }

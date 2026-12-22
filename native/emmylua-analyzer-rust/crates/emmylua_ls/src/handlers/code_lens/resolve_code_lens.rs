@@ -3,7 +3,7 @@ use lsp_types::{CodeLens, Command, Location, Range, Uri};
 
 use crate::{
     context::ClientId,
-    handlers::common::{decl_reference_ranges, member_reference_ranges},
+    handlers::common::{decl_reference_ranges, indexed_member_ranges},
 };
 
 use super::build_code_lens::CodeLensData;
@@ -25,7 +25,7 @@ pub fn resolve_code_lens(
         CodeLensData::Member(data) => {
             let semantic_id = data.to_semantic_id()?;
             let file_id = emmylua_code_analysis::FileId::new(data.file_id);
-            let results = member_reference_ranges(db, &semantic_id, true)
+            let results = indexed_member_ranges(db, &semantic_id, true)
                 .into_iter()
                 .filter_map(|(fid, range)| location_of(db, fid, range))
                 .collect::<Vec<_>>();

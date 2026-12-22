@@ -7,8 +7,8 @@ use super::facts::FileFacts;
 use super::query::aggregate_member_bucket;
 use super::query::file_workspace_id_for_path;
 use super::query::{
-    FileReferences, ModuleEntry, WorkspaceIndexCache, build_deprecated_file, build_file_facts,
-    build_file_references, build_global_type_aggregate, build_member_aggregates,
+    FileReferences, ModuleEntry, ReferenceIndex, WorkspaceIndexCache, build_deprecated_file,
+    build_file_facts, build_file_references, build_global_type_aggregate, build_member_aggregates,
     build_module_entry, build_workspace_decl_index, build_workspace_deprecated_index,
     build_workspace_member_index, build_workspace_module_index, build_workspace_type_index,
     changed_keys, file_workspace_id,
@@ -397,54 +397,71 @@ pub(crate) fn rebuild_all_module_entries(db: &mut SemanticDatabase) {
 /// Rebuild only the per-workspace module indexes.
 pub(crate) fn rebuild_module_indexes(db: &mut SemanticDatabase) {
     let ws_ids = db.all_workspace_ids();
-    let modules = ws_ids
-        .iter()
-        .map(|&ws_id| (ws_id, build_workspace_module_index(db, ws_id)))
-        .collect::<HashMap<_, _>>();
+    let modules = per_workspace(ws_ids, |ws_id| build_workspace_module_index(db, ws_id));
     db.workspace_index.modules = modules;
 }
 
+/// Builds the workspace indexes, each on a core of its own; the module index was built before.
 fn rebuild_workspace_indexes(db: &mut SemanticDatabase) {
-    let ws_ids = db.all_workspace_ids();
-    let workspace_types = ws_ids
-        .iter()
-        .map(|&ws_id| (ws_id, build_workspace_type_index(db, ws_id)))
-        .collect::<HashMap<_, _>>();
-    let workspace_members = ws_ids
-        .iter()
-        .map(|&ws_id| (ws_id, build_workspace_member_index(db, ws_id)))
-        .collect::<HashMap<_, _>>();
-    let (owner_members, owner_members_named) = build_member_aggregates(ws_ids, &workspace_members);
-    let workspace_decls = ws_ids
-        .iter()
-        .map(|&ws_id| (ws_id, build_workspace_decl_index(db, ws_id)))
-        .collect::<HashMap<_, _>>();
-    let workspace_modules = ws_ids
-        .iter()
-        .map(|&ws_id| (ws_id, build_workspace_module_index(db, ws_id)))
-        .collect::<HashMap<_, _>>();
-    let workspace_deprecated = ws_ids
-        .iter()
-        .map(|&ws_id| (ws_id, build_workspace_deprecated_index(db, ws_id)))
-        .collect::<HashMap<_, _>>();
-    let global_types = build_global_type_aggregate(ws_ids, &workspace_types);
+    let shared: &SemanticDatabase = db;
+    let ws_ids = shared.all_workspace_ids();
+    let (
+        (types, global_types),
+        ((members, owner_members, owner_members_named), (decls, deprecated)),
+    ) = rayon::join(
+        || {
+            let types = per_workspace(ws_ids, |ws_id| build_workspace_type_index(shared, ws_id));
+            let global_types = build_global_type_aggregate(ws_ids, &types);
+            (types, global_types)
+        },
+        || {
+            rayon::join(
+                || {
+                    let members =
+                        per_workspace(ws_ids, |ws_id| build_workspace_member_index(shared, ws_id));
+                    let (all, named) = build_member_aggregates(ws_ids, &members);
+                    (members, all, named)
+                },
+                || {
+                    rayon::join(
+                        || per_workspace(ws_ids, |ws_id| build_workspace_decl_index(shared, ws_id)),
+                        || {
+                            per_workspace(ws_ids, |ws_id| {
+                                build_workspace_deprecated_index(shared, ws_id)
+                            })
+                        },
+                    )
+                },
+            )
+        },
+    );
+    let modules = std::mem::take(&mut db.workspace_index.modules);
     db.workspace_index = WorkspaceIndexCache {
-        types: workspace_types,
+        types,
         global_types,
-        members: workspace_members,
+        members,
         owner_members,
         owner_members_named,
-        decls: workspace_decls,
-        modules: workspace_modules,
-        deprecated: workspace_deprecated,
+        decls,
+        modules,
+        deprecated,
     };
 }
 
+fn per_workspace<T>(
+    ws_ids: &[WorkspaceId],
+    mut build: impl FnMut(WorkspaceId) -> T,
+) -> HashMap<WorkspaceId, T> {
+    ws_ids.iter().map(|&ws_id| (ws_id, build(ws_id))).collect()
+}
+
 fn rebuild_reference_index(db: &mut SemanticDatabase) {
-    db.reference_index = Default::default();
-    for (file_id, cache) in &db.files {
-        db.reference_index.add_file(*file_id, &cache.references);
-    }
+    let files: Vec<(FileId, &FileReferences)> = db
+        .files
+        .iter()
+        .map(|(file_id, cache)| (*file_id, &cache.references))
+        .collect();
+    db.reference_index = ReferenceIndex::build(&files);
 }
 
 /// P7: refresh only files whose canonical dependency keys intersect

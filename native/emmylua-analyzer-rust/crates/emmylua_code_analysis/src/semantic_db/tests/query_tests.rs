@@ -2454,19 +2454,23 @@ fn test_relative_fixture_paths_are_rejected_by_uri_and_workspace_lookup() {
 }
 
 #[test]
-fn test_parallel_for_each_file_runs_on_shared_snapshots() {
+fn test_search_files_keeps_file_order() {
     let mut db = setup();
-    set_test_file(&mut db, 1, "a.lua", "local a = 1");
-    set_test_file(&mut db, 2, "b.lua", "local b = 2");
-
-    let visited = std::sync::atomic::AtomicUsize::new(0);
-    db.parallel_for_each_file(|_file_id, model| {
-        // Touch semantic-backed per-file facts from worker-owned database clones.
-        let _ = model.file_facts();
-        visited.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    });
-
-    assert_eq!(visited.load(std::sync::atomic::Ordering::Relaxed), 2);
+    for index in 1..=40 {
+        let word = if index % 2 == 0 { "even" } else { "odd" };
+        let source = format!("local {word}{index} = {index}");
+        set_test_file(&mut db, index, &format!("{index}.lua"), &source);
+    }
+    let names = |model: &SemanticModel<'_>| {
+        let decls = model.decls().unwrap_or_default();
+        decls.iter().map(|decl| decl.name.to_string()).collect()
+    };
+    let all: Vec<String> = db.search_files(names);
+    assert_eq!(all.len(), 40);
+    assert_eq!(all[..3], ["odd1", "even2", "odd3"]);
+    let even = db.search_files_with(&["local", "even"], names);
+    assert_eq!(even.len(), 20);
+    assert_eq!(even[..3], ["even2", "even4", "even6"]);
 }
 
 fn access<'a>(facts: &'a FileFacts, source: &str, expression: &str) -> &'a MemberUse {

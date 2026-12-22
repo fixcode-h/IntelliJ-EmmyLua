@@ -1,8 +1,11 @@
-use std::{collections::HashMap, path::Path, str::FromStr};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    str::FromStr,
+};
 
 use emmylua_code_analysis::{
-    EmmyLuaAnalysis, SemanticDatabase, SemanticModel, file_path_to_uri, read_file_with_encoding,
-    uri_to_file_path,
+    EmmyLuaAnalysis, SemanticDatabase, file_path_to_uri, read_file_with_encoding, uri_to_file_path,
 };
 use emmylua_parser::{LuaAstNode, LuaAstToken, LuaCallExpr, LuaLiteralToken};
 use lsp_types::{
@@ -221,32 +224,40 @@ fn try_modify_require_path(
     analysis: &EmmyLuaAnalysis,
     renames: &[RenameInfo],
 ) -> Option<HashMap<Uri, Vec<TextEdit>>> {
+    let db = &analysis.db;
+    let old_names: HashSet<&str> = renames
+        .iter()
+        .filter_map(|rename| rename.old_module_path.rsplit('.').next())
+        .collect();
+    let edits = db.search_files(|model| {
+        let text = db.get_file_text(model.file_id()).unwrap_or_default();
+        if !old_names.iter().any(|name| text.contains(name)) {
+            return Vec::new();
+        }
+        let Some(chunk) = model.chunk() else {
+            return Vec::new();
+        };
+        chunk
+            .descendants::<LuaCallExpr>()
+            .filter(LuaCallExpr::is_require)
+            .filter_map(|call_expr| convert(analysis, model.file_id(), call_expr, renames))
+            .collect()
+    });
     #[allow(clippy::mutable_key_type)]
     let mut changes: HashMap<Uri, Vec<TextEdit>> = HashMap::new();
-    let db = &analysis.db;
-    for file_id in db.file_ids() {
-        let model = SemanticModel::new(db, file_id);
-        let Some(chunk) = model.chunk() else {
-            continue;
-        };
-        for call_expr in chunk.descendants::<LuaCallExpr>() {
-            if call_expr.is_require() {
-                try_convert(analysis, &db, file_id, call_expr, renames, &mut changes);
-            }
-        }
+    for (uri, edit) in edits {
+        changes.entry(uri).or_default().push(edit);
     }
     Some(changes)
 }
 
-#[allow(clippy::mutable_key_type)]
-fn try_convert(
+/// The edit for a `require` of a renamed module.
+fn convert(
     analysis: &EmmyLuaAnalysis,
-    db: &SemanticDatabase,
     file_id: emmylua_code_analysis::FileId,
     call_expr: LuaCallExpr,
     renames: &[RenameInfo],
-    changes: &mut HashMap<Uri, Vec<TextEdit>>,
-) -> Option<()> {
+) -> Option<(Uri, TextEdit)> {
     let args_list = call_expr.get_args_list()?;
     let arg_expr = args_list.get_args().next()?;
     // String literal argument → module name.
@@ -274,7 +285,7 @@ fn try_convert(
         };
 
         if is_matched {
-            let document = db.document(file_id)?;
+            let document = analysis.db.document(file_id)?;
             let range = arg_expr.syntax().text_range();
             let lsp_range = document.to_lsp_range(range)?;
             let current_uri = document.get_uri()?;
@@ -284,14 +295,13 @@ fn try_convert(
                 _ => rename.new_module_path.replace(".", separator),
             };
 
-            changes.entry(current_uri).or_default().push(TextEdit {
+            let edit = TextEdit {
                 range: lsp_range,
                 new_text: format!("'{}'", full_module_path),
-            });
-
-            return Some(());
+            };
+            return Some((current_uri, edit));
         }
     }
 
-    Some(())
+    None
 }

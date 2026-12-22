@@ -215,6 +215,42 @@ mod tests {
     }
 
     #[gtest]
+    fn test_module_return_required_by_path_with_slashes() -> Result<()> {
+        let mut ws = ProviderVirtualWorkspace::new();
+        let (manager, position) = check!(ProviderVirtualWorkspace::handle_file_content(
+            r#"
+                local Man<??>ager = {}
+                function Manager:get() return 1 end
+                return Manager
+            "#,
+        ));
+        let file_id = ws.def_file("ui/manager.lua", &manager);
+        // `first` holds what a method returned, not the manager itself.
+        ws.def_file(
+            "user.lua",
+            r#"
+                local Other = require("ui/manager")
+                local t = { first = Other:get() }
+                print(t.first)
+            "#,
+        );
+
+        let result = references(&ws.analysis, file_id, position, true)
+            .ok_or("failed to get references")
+            .or_fail()?;
+
+        let mut found = result
+            .iter()
+            .map(|at| (at.uri.as_str().ends_with("user.lua"), at.range.start.line))
+            .collect::<Vec<_>>();
+        found.sort();
+        verify_eq!(
+            found,
+            vec![(false, 1), (false, 2), (false, 3), (true, 1), (true, 2)]
+        )
+    }
+
+    #[gtest]
     fn test_constructor_attribute_references_class_call() -> Result<()> {
         let mut ws = ProviderVirtualWorkspace::new_with_init_std_lib();
         check!(ws.check_references(

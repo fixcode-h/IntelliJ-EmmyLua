@@ -395,16 +395,49 @@ impl Default for ReferenceIndex {
     }
 }
 
-impl ReferenceIndex {
-    pub(crate) fn add_file(&mut self, file_id: FileId, references: &FileReferences) {
+impl FilesByKey<UseTarget> {
+    fn add_users(&mut self, file_id: FileId, references: &FileReferences) {
         for (target, _) in &references.targets {
             if target.file_id != file_id {
-                self.users.insert(*target, file_id);
+                self.insert(*target, file_id);
             }
         }
+    }
+}
+
+impl FilesByKey<DependencyHash> {
+    fn add_dependencies(&mut self, file_id: FileId, references: &FileReferences) {
         for key in &references.dependencies {
-            self.dependents.insert(*key, file_id);
+            self.insert(*key, file_id);
         }
+    }
+}
+
+impl ReferenceIndex {
+    /// The index of these files, its two halves side by side.
+    pub(crate) fn build(files: &[(FileId, &FileReferences)]) -> Self {
+        let (users, dependents) = rayon::join(
+            || {
+                let mut users = FilesByKey(HashMap::new());
+                for (file_id, references) in files {
+                    users.add_users(*file_id, references);
+                }
+                users
+            },
+            || {
+                let mut dependents = FilesByKey(HashMap::new());
+                for (file_id, references) in files {
+                    dependents.add_dependencies(*file_id, references);
+                }
+                dependents
+            },
+        );
+        Self { users, dependents }
+    }
+
+    pub(crate) fn add_file(&mut self, file_id: FileId, references: &FileReferences) {
+        self.users.add_users(file_id, references);
+        self.dependents.add_dependencies(file_id, references);
     }
 
     /// Removes what `add_file` added for `references`.

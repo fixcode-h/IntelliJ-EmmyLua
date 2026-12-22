@@ -195,6 +195,20 @@ impl<'db> SemanticModel<'db> {
     pub fn main_workspace_file_ids(&self) -> Vec<FileId> {
         self.db().main_workspace_file_ids()
     }
+    /// See `SemanticDatabase::search_files`.
+    pub fn search_files<T: Send>(
+        &self,
+        search: impl Fn(&SemanticModel<'_>) -> Vec<T> + Sync,
+    ) -> Vec<T> {
+        self.db().search_files(search)
+    }
+    /// See `SemanticDatabase::search_main_files`.
+    pub fn search_main_files<T: Send>(
+        &self,
+        search: impl Fn(&SemanticModel<'_>) -> Vec<T> + Sync,
+    ) -> Vec<T> {
+        self.db().search_main_files(search)
+    }
     pub fn file_path_of(&self, file_id: FileId) -> Option<std::path::PathBuf> {
         self.db().file_path(file_id)
     }
@@ -323,6 +337,26 @@ impl<'db> SemanticModel<'db> {
     pub fn self_cast_member(&self, name: &str) -> Option<SemanticId> {
         self.analysis().self_cast_member(name)
     }
+    /// Every declaration of the field that `member` declares: `---@field x`, `T.x = …` and
+    /// `self.x = …` of one class, in any file.
+    pub fn declarations_of_member(&self, member: &SemanticId) -> Vec<SemanticId> {
+        let mut out = vec![member.clone()];
+        let facts = member
+            .file_id()
+            .and_then(|file_id| self.file_facts_of(file_id));
+        let Some(declared) = facts.and_then(|facts| facts.member_by_id(member)) else {
+            return out;
+        };
+        for owner in self.analysis().resolve_owner_set(declared.owner.clone()) {
+            for other in self.members_of_owner_key(&owner, &declared.key).iter() {
+                if !out.contains(&other.id) {
+                    out.push(other.id.clone());
+                }
+            }
+        }
+        out
+    }
+
     pub fn members_of_receiver_key(&self, receiver: &AccessPath, key: &LuaMemberKey) -> MemberList {
         self.analysis().members_of_receiver_key(receiver, key)
     }
