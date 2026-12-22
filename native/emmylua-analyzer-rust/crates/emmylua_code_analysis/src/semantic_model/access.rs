@@ -49,9 +49,9 @@ impl<'db> SemanticModel<'db> {
         if let SemanticId::Decl(key) = id
             && let Some(facts) = self.file_facts_of(key.file_id)
             && let Some(decl) = facts.decl_by_id(id)
-            && !decl.version_conds.is_empty()
+            && !decl.version_conds().is_empty()
         {
-            return self.versions_visible(&decl.version_conds);
+            return self.versions_visible(&decl.version_conds());
         }
         let Some((file_id, signature_syntax)) = self.versioned_signature_syntax(id) else {
             return true;
@@ -366,7 +366,7 @@ impl<'db> SemanticModel<'db> {
         let name_use = facts.name_use_at_offset(offset)?;
         facts
             .find_visible_decl_before_offset(&name_use.name, offset)
-            .map(|decl| decl.id.clone())
+            .map(|decl| decl.id())
     }
     /// Workspace global declaration (cross-file). The `Decl` key carries the declaring file.
     pub fn global_decl(&self, name: &str) -> Option<SemanticId> {
@@ -404,14 +404,14 @@ impl<'db> SemanticModel<'db> {
         if let Some(facts) = self.file_facts()
             && let Some(decl) = facts.decl_at_offset(offset)
         {
-            return Some(decl.id.clone());
+            return Some(decl.id());
         }
 
         // 1.5 Member key (definition site: the `x` in `{ x = 1 }` / `@field x` / `@field [1]` / `T.x = v`) -> Member.
         if let Some(facts) = self.file_facts()
             && let Some(member) = facts.member_at_offset(offset)
         {
-            return Some(member.id.clone());
+            return Some(member.id());
         }
 
         let parent = token.parent()?;
@@ -468,8 +468,8 @@ impl<'db> SemanticModel<'db> {
             && let Some(decl) = facts.decl_at_offset(offset)
         {
             return Some(SemanticInfo {
-                typ: self.type_of_decl(&decl.id).unwrap_or(LuaType::Unknown),
-                decl: Some(decl.id.clone()),
+                typ: self.type_of_decl(&decl.id()).unwrap_or(LuaType::Unknown),
+                decl: Some(decl.id()),
             });
         }
 
@@ -478,8 +478,10 @@ impl<'db> SemanticModel<'db> {
             && let Some(member) = facts.member_at_offset(offset)
         {
             return Some(SemanticInfo {
-                typ: self.type_of_member(&member.id).unwrap_or(LuaType::Unknown),
-                decl: Some(member.id.clone()),
+                typ: self
+                    .type_of_member(&member.id())
+                    .unwrap_or(LuaType::Unknown),
+                decl: Some(member.id()),
             });
         }
 
@@ -1121,7 +1123,7 @@ impl<'db> SemanticModel<'db> {
                     }));
             if !prefer_typed && let Some(member) = same_file_member {
                 return Some(self.resolved_member(
-                    Some(member.id.clone()),
+                    Some(member.id()),
                     Some(self.view.file_id()),
                     owner,
                     member_use,
@@ -1136,7 +1138,7 @@ impl<'db> SemanticModel<'db> {
             && let Some(def) = facts.type_def_by_name(&prefix_text)
             && let Some(member_id) = facts
                 .field_members_of_type(&def.id, &name)
-                .map(|member| member.id.clone())
+                .map(|member| member.id())
         {
             return Some(self.resolved_member(
                 Some(member_id),
@@ -1204,16 +1206,12 @@ impl<'db> SemanticModel<'db> {
                             continue;
                         };
                         let self_members = method_facts
-                            .members_of_owner_named(&self_decl.id, name.as_str())
+                            .members_of_owner_named(&self_decl.id(), name.as_str())
                             .collect::<Vec<_>>();
                         if let Some(self_member_ref) = self_members.into_iter().next() {
-                            let file_id = match &self_member_ref.id {
-                                SemanticId::Member(key) => Some(key.file_id),
-                                _ => None,
-                            };
                             return Some(self.resolved_member(
-                                Some(self_member_ref.id.clone()),
-                                file_id,
+                                Some(self_member_ref.id()),
+                                Some(self_member_ref.file_id),
                                 owner,
                                 member_use,
                             ));
@@ -1246,7 +1244,7 @@ impl<'db> SemanticModel<'db> {
                 .file_facts_of(in_field.file_id)
                 .and_then(|facts| facts.decl_by_value_range(in_field.value))
             {
-                table_owners.push(decl.id.clone());
+                table_owners.push(decl.id());
             }
             for table_owner in table_owners {
                 if let Some(member) = self
@@ -1282,16 +1280,12 @@ impl<'db> SemanticModel<'db> {
                         continue;
                     };
                     let self_members = method_facts
-                        .members_of_owner_named(&self_decl.id, name.as_str())
+                        .members_of_owner_named(&self_decl.id(), name.as_str())
                         .collect::<Vec<_>>();
                     if let Some(self_member_ref) = self_members.into_iter().next() {
-                        let file_id = match &self_member_ref.id {
-                            SemanticId::Member(key) => Some(key.file_id),
-                            _ => None,
-                        };
                         return Some(self.resolved_member(
-                            Some(self_member_ref.id.clone()),
-                            file_id,
+                            Some(self_member_ref.id()),
+                            Some(self_member_ref.file_id),
                             owner,
                             member_use,
                         ));
@@ -1356,7 +1350,7 @@ impl<'db> SemanticModel<'db> {
                     .and_then(|facts| facts.member_definition(&member.id))
                 {
                     let mut member = member.clone();
-                    member.id = def.id.clone();
+                    member.id = def.id();
                     consider(&def.owner, &member, def);
                 }
             }
@@ -1469,7 +1463,7 @@ impl<'db> SemanticModel<'db> {
                 let name = name_expr.get_name_text()?;
                 let decl =
                     facts.find_visible_decl_before_offset(&name, name_expr.get_position())?;
-                Some(decl.id.clone())
+                Some(decl.id())
             }
             _ => Some(member.id.clone()),
         }

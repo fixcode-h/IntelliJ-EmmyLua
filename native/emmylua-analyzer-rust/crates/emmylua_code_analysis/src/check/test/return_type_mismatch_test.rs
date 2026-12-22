@@ -38,7 +38,7 @@ mod tests {
                 "{value_type}"
             );
             let decl = model.file_facts().unwrap().decl_named("i").unwrap();
-            assert_eq!(model.type_of_decl(&decl.id), Some(LuaType::Integer));
+            assert_eq!(model.type_of_decl(&decl.id()), Some(LuaType::Integer));
         }
     }
 
@@ -74,7 +74,7 @@ mod tests {
             ));
             let model = ws.analysis.semantic_model(file);
             let decl = model.file_facts().unwrap().decl_named("i").unwrap();
-            assert_eq!(model.type_of_decl(&decl.id), Some(expected), "{bounds}");
+            assert_eq!(model.type_of_decl(&decl.id()), Some(expected), "{bounds}");
         }
     }
 

@@ -31,13 +31,13 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(file_id: FileId, member: &Member) -> Option<Self> {
-        Some(Self {
+    fn new(member: &Member) -> Self {
+        Self {
             key: member.key.clone(),
-            file_id,
-            key_range: member.id.member_key_range()?,
+            file_id: member.file_id,
+            key_range: member.key_range,
             is_runtime: member.is_runtime(),
-        })
+        }
     }
 
     fn member_ref(&self) -> MemberRef {
@@ -179,9 +179,7 @@ impl FileMembers {
         let mut out = Self::default();
         for export in surface.members() {
             let member = export.member;
-            let Some(entry) = Entry::new(surface.file_id(), member) else {
-                continue;
-            };
+            let entry = Entry::new(member);
             // A path without keys is the owner itself: `by_owner` answers for it.
             if let Some((root, path)) = export.path
                 && !path.is_empty()
@@ -216,7 +214,7 @@ impl FileMembers {
                     && let Some(name) = member.key.name()
                 {
                     let first = out.self_casts.entry(name.into());
-                    first.or_insert_with(|| member.id.clone());
+                    first.or_insert_with(|| member.id());
                 }
             }
         }

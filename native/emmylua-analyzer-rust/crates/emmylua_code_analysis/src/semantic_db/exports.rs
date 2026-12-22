@@ -75,20 +75,19 @@ impl<'a> FileSurface<'a> {
 
     /// Global declarations.
     pub(crate) fn globals(&self) -> impl Iterator<Item = &'a Decl> + use<'a> {
-        self.facts
-            .decls
-            .iter()
-            .filter(|decl| matches!(decl.kind, DeclKind::Global))
+        self.facts.globals()
     }
 
     /// Runtime value identities: `(bare type name, same-name declaration id)`
     /// (`local M = {}` implements `@class M`).
-    pub(crate) fn runtime_values(&self) -> impl Iterator<Item = (&'a SmolStr, &'a SemanticId)> {
+    pub(crate) fn runtime_values(
+        &self,
+    ) -> impl Iterator<Item = (&'a SmolStr, SemanticId)> + use<'a> {
         let facts = self.facts;
         facts
             .type_defs
             .iter()
-            .filter_map(|def| Some((&def.name, &facts.decl_named(def.name.as_str())?.id)))
+            .filter_map(|def| Some((&def.name, facts.decl_named(def.name.as_str())?.id())))
     }
 
     /// Module export (top-level `return M`).
@@ -182,10 +181,10 @@ impl MemberExport<'_> {
             && self.owner_id == old.owner_id
             && self.path == old.path
             && self.index_key_text == old.index_key_text
-            && new.id == old_member.id
+            && new.id() == old_member.id()
             && new.owner == old_member.owner
             && new.key == old_member.key
-            && new.index_key_syntax == old_member.index_key_syntax
+            && new.index_key_syntax() == old_member.index_key_syntax()
             && new.is_direct() == old_member.is_direct()
             && new.is_method == old_member.is_method
             && new.visibility == old_member.visibility
@@ -229,7 +228,7 @@ pub(super) fn build_file_exports(db: &SemanticDatabase, file_id: FileId) -> File
         .enumerate()
         .filter_map(|(order, member)| {
             let root = db.syntax_tree_of(file_id)?.get_red_root();
-            let node = member.index_key_syntax?.to_node_from_root(&root)?;
+            let node = member.index_key_syntax()?.to_node_from_root(&root)?;
             Some((order as u32, node.text().to_string().into()))
         })
         .collect();
@@ -294,10 +293,10 @@ fn build_require_aliases(db: &SemanticDatabase, file_id: FileId) -> Box<[Require
     while changed {
         changed = false;
         for (decl, expr) in &candidates {
-            if !targets.contains_key(&decl.id)
+            if !targets.contains_key(&decl.id())
                 && let Some(module_file) = require_alias_target(db, config, facts, expr, &targets)
             {
-                targets.insert(decl.id.clone(), module_file);
+                targets.insert(decl.id(), module_file);
                 changed = true;
             }
         }
@@ -307,8 +306,8 @@ fn build_require_aliases(db: &SemanticDatabase, file_id: FileId) -> Box<[Require
         .iter()
         .filter_map(|(decl, _)| {
             Some(RequireAlias {
-                module_file: targets.remove(&decl.id)?,
-                decl: decl.id.clone(),
+                module_file: targets.remove(&decl.id())?,
+                decl: decl.id(),
             })
         })
         .collect()
@@ -329,7 +328,7 @@ fn require_alias_target(
         LuaExpr::NameExpr(name) => {
             let name_text = name.get_name_text()?;
             let decl = facts.find_visible_decl_before_offset(&name_text, name.get_position())?;
-            targets.get(&decl.id).copied()
+            targets.get(&decl.id()).copied()
         }
         _ => None,
     }

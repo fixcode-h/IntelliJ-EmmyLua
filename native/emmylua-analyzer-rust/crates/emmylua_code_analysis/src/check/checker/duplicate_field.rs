@@ -51,7 +51,7 @@ impl Checker for DuplicateFieldChecker {
             let mut by_key: HashMap<LuaMemberKey, Vec<(Option<LuaType>, Vec<&Member>)>> =
                 HashMap::new();
             for member in members {
-                let domain = if let Some(syntax) = member.index_key_syntax {
+                let domain = if let Some(syntax) = member.index_key_syntax() {
                     let generics = facts
                         .type_def_by_id(&member.owner)
                         .map(|def| def.generic_params.as_slice())
@@ -100,13 +100,11 @@ impl Checker for DuplicateFieldChecker {
                         DiagnosticCode::DuplicateSetField
                     };
                     for member in dupes {
-                        if let Some(range) = member.id.member_key_range() {
-                            context.add_diagnostic(
-                                code,
-                                range,
-                                t!("Duplicate field `%{name}`.", name = name),
-                            );
-                        }
+                        context.add_diagnostic(
+                            code,
+                            member.key_range,
+                            t!("Duplicate field `%{name}`.", name = name),
+                        );
                     }
                 }
             }
@@ -223,7 +221,7 @@ fn is_function_like(semantic_model: &SemanticModel<'_>, member: &Member) -> bool
         return true;
     }
     semantic_model
-        .type_of_member(&member.id)
+        .type_of_member(&member.id())
         .and_then(|ty| expand_alias_head(semantic_model, &ty))
         .is_some_and(|ty| {
             matches!(

@@ -98,7 +98,7 @@ fn member_constructor(
     };
     let model = SemanticModel::new(db, key.file_id);
     let members = model.members()?;
-    let member_def = members.iter().find(|m| &m.id == member)?;
+    let member_def = members.iter().find(|m| &m.id() == member)?;
     let member_name = member_def.key.to_path();
     let facts = model.file_facts()?;
 
@@ -145,7 +145,7 @@ fn runtime_decl_of_type_def(model: &SemanticModel<'_>, def: &TypeDef) -> Option<
         .decls
         .iter()
         .find(|decl| decl.owner_syntax == Some(owner_syntax))
-        .map(|decl| decl.id.clone())
+        .map(|decl| decl.id())
 }
 
 /// Get the constructor name from the type runtime initialization call:
@@ -243,7 +243,7 @@ pub fn member_key_rename_ranges(
     if let Some(members) = model.members() {
         for m in members.iter() {
             if m.key.to_path() == key_text
-                && let Some(key_range) = m.id.member_key_range()
+                && let Some(key_range) = m.id().member_key_range()
             {
                 push_unique_text(&mut out, (file_id, key_range, new_name.to_string()));
             }
@@ -485,7 +485,7 @@ fn member_key_text_of(db: &SemanticDatabase, member: &SemanticId) -> Option<Stri
     let members = model.members()?;
     members
         .iter()
-        .find(|m| &m.id == member)
+        .find(|m| &m.id() == member)
         .map(|m| m.key.to_path())
 }
 

@@ -54,7 +54,7 @@ impl Checker for LocalConstReassignChecker {
                 // The write position resolves to this const declaration -> reassignment.
                 if semantic_model
                     .resolve_name(use_.syntax.get_range().start())
-                    .is_some_and(|decl_id| decl_id == decl.id)
+                    .is_some_and(|decl_id| decl_id == decl.id())
                 {
                     if is_iter {
                         context.add_diagnostic(

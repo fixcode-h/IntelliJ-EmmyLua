@@ -301,7 +301,7 @@ impl DocModel {
                     .or_default()
                     .push((file_id, member.clone()));
                 properties.insert(
-                    DocOwner::Member(member.id.clone()),
+                    DocOwner::Member(member.id()),
                     DocProperty {
                         visibility: Some(member.visibility),
                         deprecated: member.deprecated,
@@ -316,7 +316,7 @@ impl DocModel {
 
             for decl in &facts.decls {
                 properties.insert(
-                    DocOwner::Decl(decl.id.clone()),
+                    DocOwner::Decl(decl.id()),
                     DocProperty {
                         visibility: None,
                         deprecated: decl.deprecated,
@@ -329,7 +329,7 @@ impl DocModel {
                     decls_by_owner_syntax
                         .entry(owner_syntax)
                         .or_default()
-                        .push(decl.id.clone());
+                        .push(decl.id());
                 }
                 if matches!(decl.kind, DeclKind::Global) && main_file_ids.contains(&file_id) {
                     global_sources.push((file_id, decl.clone()));
@@ -370,7 +370,7 @@ impl DocModel {
         let mut members_by_owner: HashMap<SemanticId, Vec<DocMember>> = HashMap::new();
         for (owner, sources) in &member_sources {
             for (file_id, member) in sources {
-                if member_by_id.contains_key(&member.id) {
+                if member_by_id.contains_key(&member.id()) {
                     continue;
                 }
                 let model = SemanticModel::new(db, *file_id);
@@ -382,7 +382,7 @@ impl DocModel {
                 else {
                     continue;
                 };
-                member_by_id.insert(member.id.clone(), doc.clone());
+                member_by_id.insert(member.id(), doc.clone());
                 members_by_owner.entry(owner.clone()).or_default().push(doc);
             }
         }
@@ -504,11 +504,11 @@ impl DocModel {
         for (file_id, decl) in &global_sources {
             let model = SemanticModel::new(db, *file_id);
 
-            let ty = model.type_of_decl(&decl.id).unwrap_or(LuaType::Unknown);
+            let ty = model.type_of_decl(&decl.id()).unwrap_or(LuaType::Unknown);
             globals.push(DocGlobal {
                 name: decl.name.to_string(),
                 property: properties
-                    .get(&DocOwner::Decl(decl.id.clone()))
+                    .get(&DocOwner::Decl(decl.id()))
                     .cloned()
                     .unwrap_or_default(),
                 loc: make_loc(&model, &file_paths, *file_id, decl.name_range),
@@ -538,7 +538,7 @@ impl DocModel {
                     let decl = global_sources
                         .iter()
                         .find(|(fid, decl)| *fid == source.file_id && decl.name == *name)
-                        .map(|(_, decl)| decl.id.clone());
+                        .map(|(_, decl)| decl.id());
                     let ty = decl
                         .as_ref()
                         .and_then(|decl| model.type_of_decl(decl))
@@ -917,8 +917,8 @@ fn project_member(
     signature: Option<&DocSignature>,
     signatures: &HashMap<LuaSyntaxId, DocSignature>,
 ) -> Option<DocMember> {
-    let file_id = member_file_id(&member.id);
-    let name = if let Some(syntax) = member.index_key_syntax {
+    let file_id = member_file_id(&member.id());
+    let name = if let Some(syntax) = member.index_key_syntax() {
         let document = model.document(file_id)?;
         format!("[{}]", document.get_text_slice(syntax.get_range()).trim())
     } else {
@@ -928,7 +928,9 @@ fn project_member(
             LuaMemberKey::None => return None,
         }
     };
-    let mut ty = model.type_of_member(&member.id).unwrap_or(LuaType::Unknown);
+    let mut ty = model
+        .type_of_member(&member.id())
+        .unwrap_or(LuaType::Unknown);
     let mut signature = signature.cloned();
     let mut description = member_description(model, member);
 
@@ -958,7 +960,7 @@ fn project_member(
         }
     }
 
-    let key_range = member.id.member_key_range().unwrap_or_else(|| {
+    let key_range = member.id().member_key_range().unwrap_or_else(|| {
         member
             .value_syntax
             .map(|syntax| syntax.get_range())
@@ -1052,7 +1054,7 @@ fn resolve_named_docs(
     let facts = model.file_facts()?;
     for decl in &facts.decls {
         if decl.name == name
-            && let Some(docs) = resolve_id_docs(model, &decl.id, signatures, depth - 1)
+            && let Some(docs) = resolve_id_docs(model, &decl.id(), signatures, depth - 1)
         {
             return Some(docs);
         }
@@ -1060,7 +1062,7 @@ fn resolve_named_docs(
     for member in &facts.members {
         if let LuaMemberKey::Name(member_name) = &member.key
             && member_name == name
-            && let Some(docs) = resolve_id_docs(model, &member.id, signatures, depth - 1)
+            && let Some(docs) = resolve_id_docs(model, &member.id(), signatures, depth - 1)
         {
             return Some(docs);
         }
@@ -1161,7 +1163,7 @@ fn resolve_id_docs(
 /// Returns the `@field` tag that owns a member value, when the member is
 /// declared with `---@field name type`.
 fn member_field_tag(model: &SemanticModel<'_>, member: &Member) -> Option<LuaDocTagField> {
-    let file_id = member_file_id(&member.id);
+    let file_id = member_file_id(&member.id());
     let tree = model.syntax_tree_of(file_id)?;
     let node = member
         .value_syntax?
@@ -1171,7 +1173,7 @@ fn member_field_tag(model: &SemanticModel<'_>, member: &Member) -> Option<LuaDoc
 
 /// Doc comment attached to the statement that owns a member.
 fn member_description(model: &SemanticModel<'_>, member: &Member) -> Option<String> {
-    let file_id = member_file_id(&member.id);
+    let file_id = member_file_id(&member.id());
     let tree = model.syntax_tree_of(file_id)?;
     let node = member
         .value_syntax?
@@ -1371,7 +1373,7 @@ fn decl_belongs_to_type(model: &SemanticModel<'_>, decl: &SemanticId, defs: &[Ty
         return true;
     }
     model
-        .type_of_decl(&decl.id)
+        .type_of_decl(&decl.id())
         .is_some_and(|ty| type_matches_decl(&ty, defs))
 }
 

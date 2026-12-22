@@ -23,7 +23,7 @@ fn local_type(ws: &VirtualWorkspace, file_id: FileId, name: &str) -> LuaType {
     let model = ws.analysis.semantic_model(file_id);
     let facts = model.file_facts().expect("file facts");
     let decl = facts.decl_named(name).expect("local declaration");
-    model.type_of_decl(&decl.id).expect("declaration type")
+    model.type_of_decl(&decl.id()).expect("declaration type")
 }
 
 fn is_integer_like(ty: &LuaType) -> bool {
@@ -149,7 +149,7 @@ fn fix_global_table_many_cross_file_fields_and_function() {
     let facts = model.file_facts().expect("facts");
     let decl_type = |name: &str| {
         let decl = facts.decl_named(name).expect("decl");
-        model.type_of_decl(&decl.id).expect("type")
+        model.type_of_decl(&decl.id()).expect("type")
     };
     assert!(
         is_integer_like(&decl_type("a")),

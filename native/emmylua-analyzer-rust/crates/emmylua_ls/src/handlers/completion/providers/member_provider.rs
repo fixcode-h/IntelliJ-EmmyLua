@@ -400,7 +400,7 @@ fn class_table_member_infos(model: &SemanticModel<'_>, type_id: &LuaTypeDeclId) 
         .iter()
         .filter(|decl| decl.owner_syntax == Some(owner_syntax))
     {
-        owners.push(decl.id.clone());
+        owners.push(decl.id());
         // Runtime members of a global table are keyed by its name.
         if decl.kind == DeclKind::Global {
             owners.push(SemanticId::name(decl.name.clone()));
@@ -420,7 +420,7 @@ fn member_infos_of_owners(model: &SemanticModel<'_>, owners: Vec<SemanticId>) ->
             let Some(member) = member_facts.member_by_id(&member_ref.id) else {
                 continue;
             };
-            if member.index_key_syntax.is_some() {
+            if member.index_key_syntax().is_some() {
                 continue;
             }
             let key = member.key.clone();
@@ -430,8 +430,10 @@ fn member_infos_of_owners(model: &SemanticModel<'_>, owners: Vec<SemanticId>) ->
             seen_keys.push(key.clone());
             out.push(MemberInfo {
                 key,
-                typ: model.type_of_member(&member.id).unwrap_or(LuaType::Unknown),
-                id: Some(member.id.clone()),
+                typ: model
+                    .type_of_member(&member.id())
+                    .unwrap_or(LuaType::Unknown),
+                id: Some(member.id()),
                 file_id: Some(member_ref.file_id),
                 is_method: member.is_method,
             });
@@ -783,7 +785,7 @@ fn member_main_detail(
     let member = facts.member_by_id(info.id.as_ref()?)?;
     let value = member.value_syntax?;
     let signature = facts.signature_by_closure(value)?;
-    let mut params: Vec<_> = signature.param_names.clone();
+    let mut params: Vec<_> = signature.param_names.to_vec();
     if params.is_empty()
         && let Some(docs) = signature.docs.as_ref()
     {

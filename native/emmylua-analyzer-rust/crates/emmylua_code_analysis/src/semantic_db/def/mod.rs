@@ -39,7 +39,7 @@ pub use module_visibility::ModuleVisibility;
 pub use name_use::NameUse;
 pub use operator::OperatorDef;
 pub use render_level::RenderLevel;
-pub use scope::{Scope, ScopeChild, ScopeKind};
+pub use scope::{Scope, ScopeKind};
 pub use semantic_id::SemanticId;
 pub use signature::{
     ConstructorAttribute, ConstructorReturnMode, LuaSignatureId, Signature, SignatureDoc,

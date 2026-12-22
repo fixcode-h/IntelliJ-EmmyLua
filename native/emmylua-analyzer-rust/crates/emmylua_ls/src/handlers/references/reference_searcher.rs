@@ -101,7 +101,7 @@ fn require_index_member(
         .members
         .iter()
         .find(|member| member.key.to_path() == key)
-        .map(|member| member.id.clone())
+        .map(|member| member.id())
 }
 
 /// Reference ranges for require module path strings (the legacy reference index also counted the
@@ -251,7 +251,7 @@ fn module_alias_decls_of_decl(
                     continue;
                 };
                 if require_name == module_name {
-                    out.push((alias_decl.id.clone(), Vec::new()));
+                    out.push((alias_decl.id(), Vec::new()));
                 }
             }
         }
@@ -296,7 +296,7 @@ fn alias_members_of_decl(db: &SemanticDatabase, decl: &SemanticId) -> Vec<Semant
             };
             let resolved = model.resolve_name(value_syntax.get_range().start());
             if resolved == Some(decl.clone()) {
-                out.push(member.id.clone());
+                out.push(member.id());
             }
         }
     }
@@ -327,7 +327,7 @@ fn decls_aliased_to_member(db: &SemanticDatabase, member: &SemanticId) -> Vec<Se
                     .and_then(|resolved| resolved.member_id)
                     .or_else(|| require_index_member(&model, &index_expr));
                 if resolved.as_ref() == Some(member) {
-                    out.push(decl.id.clone());
+                    out.push(decl.id());
                 }
                 break;
             }

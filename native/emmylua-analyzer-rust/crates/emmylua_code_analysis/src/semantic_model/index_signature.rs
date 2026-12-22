@@ -189,7 +189,7 @@ fn collect_named_indexes(
             model.cache.borrow().mark_incomplete();
             continue;
         };
-        let Some(key_syntax) = member.index_key_syntax else {
+        let Some(key_syntax) = member.index_key_syntax() else {
             continue;
         };
         let generics = facts
@@ -223,7 +223,7 @@ fn collect_named_indexes(
         candidates.push(IndexInfo {
             key_type,
             value_type,
-            id: Some(member.id.clone()),
+            id: Some(member.id()),
             file_id: Some(member_ref.file_id),
         });
     }
@@ -553,8 +553,8 @@ mod tests {
         );
         let after = ws.analysis.db.file_surface(file).unwrap();
         assert_eq!(
-            facts.members[0].index_key_syntax,
-            after.facts.members[0].index_key_syntax
+            facts.members[0].index_key_syntax(),
+            after.facts.members[0].index_key_syntax()
         );
         assert!(changed_keys(Some(after), Some(after)).is_empty());
         assert!(!changed_keys(Some(before), Some(after)).is_empty());

@@ -163,7 +163,7 @@ fn decl_kind(
 ) -> Option<DeclKind> {
     model
         .decls()
-        .and_then(|decls| decls.iter().find(|d| &d.id == decl))
+        .and_then(|decls| decls.iter().find(|d| &d.id() == decl))
         .map(|d| d.kind)
 }
 

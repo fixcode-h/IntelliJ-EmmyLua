@@ -57,7 +57,7 @@ pub fn build_signature_helper(
             LuaExpr::NameExpr(name_expr) => {
                 let decl = model.resolve_name(name_expr.get_position())?;
                 let decls = model.decls()?;
-                let decl_info = decls.iter().find(|d| d.id == decl)?;
+                let decl_info = decls.iter().find(|d| d.id() == decl)?;
                 let closure = decl_info.value_expr_syntax?;
                 let candidates = signature_candidates(model, closure);
                 build_signature_help_candidates(

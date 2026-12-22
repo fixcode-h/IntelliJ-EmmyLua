@@ -69,7 +69,7 @@ pub fn build_call_hierarchy_item(
             let decl = decl_model
                 .decls()?
                 .iter()
-                .find(|d| d.id == *semantic_decl)?
+                .find(|d| d.id() == *semantic_decl)?
                 .clone();
             let document = db.document(key.file_id)?;
             let uri = document.get_uri()?;
@@ -90,7 +90,7 @@ pub fn build_call_hierarchy_item(
             let member = decl_model
                 .members()?
                 .iter()
-                .find(|m| m.id == *semantic_decl)?
+                .find(|m| m.id() == *semantic_decl)?
                 .clone();
             let document = db.document(key.file_id)?;
             let uri = document.get_uri()?;

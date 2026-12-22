@@ -628,7 +628,7 @@ impl<'a> InferVm<'a> {
                 && matches!(info.kind, DeclKind::Local { is_iter: false, .. })
                 && info.value_expr_syntax.is_none()
                 && info.doc_type_syntax.is_none()
-                && info.module_path.is_none()
+                && info.module_path().is_none()
                 && !info.owner_syntax.is_some_and(|owner| {
                     facts
                         .type_defs
@@ -1079,7 +1079,7 @@ impl<'a> InferVm<'a> {
         if let Some(decl) = model
             .file_facts_of(table.file_id)
             .and_then(|facts| facts.decl_by_value_range(table.value))
-            && !model.members_of_owner(&decl.id).is_empty()
+            && !model.members_of_owner(&decl.id()).is_empty()
         {
             return true;
         }
@@ -4327,7 +4327,7 @@ fn class_has_required_named_field(model: &SemanticModel, def: &TypeDef) -> bool 
             let Some(member) = facts.member_by_id(&member_ref.id) else {
                 continue;
             };
-            if member.index_key_syntax.is_none() && !member.is_nullable {
+            if member.index_key_syntax().is_none() && !member.is_nullable {
                 return true;
             }
         }

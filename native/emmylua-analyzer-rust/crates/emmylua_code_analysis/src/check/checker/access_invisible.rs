@@ -64,7 +64,7 @@ impl Checker for AccessInvisibleChecker {
                                         && member.visibility
                                             != emmylua_parser::VisibilityKind::Public
                                 })
-                                .map(|member| member.id.clone())
+                                .map(|member| member.id())
                         })
                         .or_else(|| {
                             let prefix_expr = index_expr.get_prefix_expr()?;
@@ -118,5 +118,5 @@ fn module_private_member(
             member.key.name() == Some(name)
                 && member.visibility != emmylua_parser::VisibilityKind::Public
         })
-        .map(|member| member.id.clone())
+        .map(|member| member.id())
 }

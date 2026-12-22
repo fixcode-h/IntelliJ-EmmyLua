@@ -49,7 +49,7 @@ fn search_member_implementations(
             let mut discovered = discovered.lock().expect("implementation locations lock");
             for m in members.iter() {
                 if m.key.to_path() == key_text
-                    && let Some(key_range) = m.id.member_key_range()
+                    && let Some(key_range) = m.id().member_key_range()
                     && !discovered.contains(&(file_id, key_range))
                 {
                     discovered.push((file_id, key_range));
@@ -223,7 +223,7 @@ fn member_key_text(db: &SemanticDatabase, member: &SemanticId) -> Option<String>
     let members = model.members()?;
     members
         .iter()
-        .find(|m| &m.id == member)
+        .find(|m| &m.id() == member)
         .map(|m| m.key.to_path())
 }
 

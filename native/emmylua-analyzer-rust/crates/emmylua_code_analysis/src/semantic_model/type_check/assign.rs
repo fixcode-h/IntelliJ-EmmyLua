@@ -140,7 +140,7 @@ fn collect_named_members(
         let Some(member) = facts.member_by_id(&member_ref.id) else {
             continue;
         };
-        if member.index_key_syntax.is_some() {
+        if member.index_key_syntax().is_some() {
             continue;
         }
         let key = member.key.clone();

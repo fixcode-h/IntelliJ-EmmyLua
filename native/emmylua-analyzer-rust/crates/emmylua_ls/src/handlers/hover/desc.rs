@@ -42,7 +42,7 @@ pub fn decl_description(model: &SemanticModel<'_>, decl: &SemanticId) -> HoverDe
     let Some(decls) = model.decls() else {
         return HoverDescription::empty();
     };
-    let Some(decl_info) = decls.iter().find(|d| &d.id == decl) else {
+    let Some(decl_info) = decls.iter().find(|d| &d.id() == decl) else {
         return HoverDescription::empty();
     };
     let decl_info = decl_info.clone();
@@ -79,7 +79,7 @@ pub fn member_description(model: &SemanticModel<'_>, member: &SemanticId) -> Hov
             member_file_id,
             &member_info.owner,
             &member_info.key,
-            member_info.id.member_key_range(),
+            member_info.id().member_key_range(),
         ) {
             return HoverDescription {
                 text: Some(desc),
@@ -95,7 +95,7 @@ pub fn member_description(model: &SemanticModel<'_>, member: &SemanticId) -> Hov
     let Some(tree) = model.syntax_tree_of(member_file_id) else {
         return HoverDescription::empty();
     };
-    let Some(range) = member_info.id.member_key_range() else {
+    let Some(range) = member_info.id().member_key_range() else {
         return HoverDescription::empty();
     };
     let root = tree.get_red_root();
@@ -259,7 +259,7 @@ pub(crate) fn decl_signature_tags(model: &SemanticModel<'_>, decl: &SemanticId) 
     let Some(decls) = model.decls() else {
         return Vec::new();
     };
-    let Some(decl_info) = decls.iter().find(|d| &d.id == decl) else {
+    let Some(decl_info) = decls.iter().find(|d| &d.id() == decl) else {
         return Vec::new();
     };
     let Some(comments) = comments_of_syntax(model, decl_info.owner_syntax) else {
@@ -275,7 +275,7 @@ pub(crate) fn member_signature_tags(model: &SemanticModel<'_>, member: &Semantic
     let Some(tree) = model.syntax_tree_of(member_file_id) else {
         return Vec::new();
     };
-    let Some(range) = member_info.id.member_key_range() else {
+    let Some(range) = member_info.id().member_key_range() else {
         return Vec::new();
     };
     let root = tree.get_red_root();

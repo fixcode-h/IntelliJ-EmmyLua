@@ -3,7 +3,8 @@ use super::prelude::*;
 use crate::LuaTypeIdentifier;
 use crate::semantic_db::TypeDefList;
 use crate::semantic_model::type_eval::substitute_named_refs;
-use emmylua_parser::{LuaForStat, LuaTableExpr};
+use emmylua_parser::{LuaForStat, LuaSyntaxNode, LuaTableExpr};
+use rowan::{NodeOrToken, TextRange};
 
 impl<'db> SemanticModel<'db> {
     pub(crate) fn type_evaluation_errors(&self) -> Vec<Option<LuaTypeDeclId>> {
@@ -170,7 +171,7 @@ impl<'db> SemanticModel<'db> {
             if let Some(doc_syntax) = decl.doc_type_syntax {
                 if let Some(ty) = self
                     .analysis()
-                    .decl_type_lua(self.view.file_id(), decl.id.clone())
+                    .decl_type_lua(self.view.file_id(), decl.id())
                     && !matches!(ty, LuaType::Unknown)
                 {
                     // When required generic arguments are missing (`---@type Base`, and at least one parameter has no default),
@@ -238,7 +239,7 @@ impl<'db> SemanticModel<'db> {
                 }
             }
             // `---@module "name"`: project the declaration directly as a module reference.
-            if let Some(module_path) = &decl.module_path
+            if let Some(module_path) = decl.module_path()
                 && let Some(module_file) = self.module_file_of(module_path)
             {
                 return Some(LuaType::ModuleRef(module_file));
@@ -321,7 +322,7 @@ impl<'db> SemanticModel<'db> {
                     // When a single-return function has no second slot, extra assignment targets stay Any (undeclared missing values),
                     // rather than repeating the whole single return type for later variables.
                     if let Some(return_index) = decl.multi_return_index {
-                        if let Some(slot) = ty.get_result_slot_type(return_index) {
+                        if let Some(slot) = ty.get_result_slot_type(return_index as usize) {
                             return Some(slot);
                         }
                         if !ty.contain_multi_return() {
@@ -453,7 +454,7 @@ impl<'db> SemanticModel<'db> {
                 if offset <= decl.name_offset() {
                     continue;
                 }
-                if self.resolve_name(offset) != Some(decl.id.clone()) {
+                if self.resolve_name(offset) != Some(decl.id()) {
                     continue;
                 }
                 let ty = infer::vm::widen_const(&self.type_of_expr(value.get_syntax_id()));
@@ -767,15 +768,12 @@ impl<'db> SemanticModel<'db> {
                     // Prefer the real type of a computed key from the syntax tree (`[severity.ERROR]` / `[key]`).
                     // Only try for Name keys: implicit integer keys' key_range hits the value expression and cannot be used as a key.
                     let computed_key = if matches!(member.key, LuaMemberKey::Name(_)) {
-                        member.id.member_key_range().and_then(|key_range| {
-                            let tree = self.syntax_tree_of(member_ref.file_id)?;
-                            let chunk = tree.get_chunk_node();
-                            chunk
-                                .descendants::<LuaExpr>()
-                                .find(|expr| expr.get_range() == key_range)
-                                .map(|expr| self.type_of_expr(expr.get_syntax_id()))
-                                .filter(|ty| !matches!(ty, LuaType::Unknown))
-                        })
+                        self.syntax_tree_of(member_ref.file_id)
+                            .and_then(|tree| {
+                                expr_with_range(&tree.get_red_root(), member.key_range)
+                            })
+                            .map(|expr| self.type_of_expr(expr.get_syntax_id()))
+                            .filter(|ty| !matches!(ty, LuaType::Unknown))
                     } else {
                         None
                     };
@@ -1733,6 +1731,22 @@ impl<'db> SemanticModel<'db> {
         }
         defs
     }
+}
+
+/// The outermost expression that covers exactly `range`.
+fn expr_with_range(root: &LuaSyntaxNode, range: TextRange) -> Option<LuaExpr> {
+    if !root.text_range().contains_range(range) {
+        return None;
+    }
+    let innermost = match root.covering_element(range) {
+        NodeOrToken::Node(node) => node,
+        NodeOrToken::Token(token) => token.parent()?,
+    };
+    innermost
+        .ancestors()
+        .take_while(|node| node.text_range() == range)
+        .filter_map(LuaExpr::cast)
+        .last()
 }
 
 fn project_base_type(model: &SemanticModel<'_>, def: &TypeDef, doc_type: LuaDocType) -> LuaType {

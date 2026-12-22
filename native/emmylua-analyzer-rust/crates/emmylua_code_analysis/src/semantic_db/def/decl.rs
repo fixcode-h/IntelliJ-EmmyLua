@@ -1,6 +1,7 @@
 use emmylua_parser::{LuaSyntaxId, LuaVersionCondition};
 use rowan::{TextRange, TextSize};
 use smol_str::SmolStr;
+use thin_vec::ThinVec;
 
 use crate::FileId;
 
@@ -26,20 +27,15 @@ impl DeclKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Decl {
-    /// Globally unique identity (file + name range).
-    pub id: SemanticId,
     pub file_id: FileId,
     pub name: SmolStr,
     pub kind: DeclKind,
     /// Name token range.
     pub name_range: TextRange,
-    pub scope_id: u32,
     /// Initializer expression (uniquely identified by `LuaSyntaxId`; position alone cannot distinguish parent/child expressions).
     pub value_expr_syntax: Option<LuaSyntaxId>,
     /// Multi-return assignment slot (`payload = 1` for `local ok, payload = f()`).
-    pub multi_return_index: Option<usize>,
-    /// Name index within the same `local` statement (`b = 1` for `local a, b ---@type A, B`).
-    pub doc_type_index: Option<usize>,
+    pub multi_return_index: Option<u32>,
     /// Owning statement (uniquely identified by `LuaSyntaxId`; doc-comment ownership key).
     pub owner_syntax: Option<LuaSyntaxId>,
     /// True for the implicit `self` parameter of colon-defined methods.
@@ -47,43 +43,61 @@ pub struct Decl {
     pub is_implicit_self: bool,
     /// `---@type` annotation type node (uniquely identified by `LuaSyntaxId`).
     pub doc_type_syntax: Option<LuaSyntaxId>,
-    /// Module name from `---@module "name"` (resolved as ModuleRef type).
-    pub module_path: Option<SmolStr>,
     /// `---@deprecated` (same comment block as the declaration).
     pub deprecated: bool,
     /// `---@readonly` (annotation owned by this declaration).
     pub readonly: bool,
     /// `---@[lsp_optimization("delayed_definition")]`: type resolution is deferred to a later assignment.
     pub delayed_definition: bool,
-    /// `---@version` conditions owned by this declaration (works for non-function
-    /// declarations such as `bit = {}` as well as closures).
-    pub version_conds: Vec<LuaVersionCondition>,
+    pub(crate) extras: Option<Box<DeclExtras>>,
+}
+
+/// What few declarations have. Boxed: a workspace keeps hundreds of thousands
+/// of declarations, so a field on `Decl` itself is paid for by all of them.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub(crate) struct DeclExtras {
+    pub(crate) module_path: Option<SmolStr>,
+    pub(crate) version_conds: ThinVec<LuaVersionCondition>,
 }
 
 impl Decl {
+    /// Globally unique identity (file + name range).
+    pub fn id(&self) -> SemanticId {
+        SemanticId::decl(self.file_id, self.name_range)
+    }
+
+    /// Module name from `---@module "name"` (resolved as ModuleRef type).
+    pub fn module_path(&self) -> Option<&SmolStr> {
+        self.extras.as_ref()?.module_path.as_ref()
+    }
+
+    /// `---@version` conditions owned by this declaration (works for non-function
+    /// declarations such as `bit = {}` as well as closures).
+    pub fn version_conds(&self) -> &[LuaVersionCondition] {
+        self.extras
+            .as_ref()
+            .map_or(&[], |extras| extras.version_conds.as_slice())
+    }
+
     pub fn name_offset(&self) -> TextSize {
         self.name_range.start()
     }
 
     pub fn new(file_id: FileId, name: SmolStr, kind: DeclKind, name_range: TextRange) -> Self {
         Decl {
-            id: SemanticId::decl(file_id, name_range),
             file_id,
             name,
             kind,
             name_range,
-            scope_id: 0,
             value_expr_syntax: None,
             multi_return_index: None,
-            doc_type_index: None,
             owner_syntax: None,
             doc_type_syntax: None,
             is_implicit_self: false,
-            module_path: None,
             deprecated: false,
             readonly: false,
             delayed_definition: false,
-            version_conds: Vec::new(),
+            extras: None,
         }
     }
 }

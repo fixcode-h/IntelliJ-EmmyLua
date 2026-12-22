@@ -886,7 +886,7 @@ fn collect_key_names(
         if semantic_model
             .file_facts_of(member.file_id)
             .and_then(|facts| facts.member_by_id(&member.id))
-            .is_some_and(|declaration| declaration.index_key_syntax.is_some())
+            .is_some_and(|declaration| declaration.index_key_syntax().is_some())
         {
             continue;
         }

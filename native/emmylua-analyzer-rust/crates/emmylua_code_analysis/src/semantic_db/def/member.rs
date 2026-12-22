@@ -27,8 +27,9 @@ pub struct MemberRef {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Member {
-    /// Globally unique identity = declaration location (file + member-key token range).
-    pub id: SemanticId,
+    pub file_id: FileId,
+    /// Member-key token range.
+    pub key_range: TextRange,
     /// File-independent lookup key: `Name("Field")` / `Integer(1)`.
     pub key: LuaMemberKey,
     /// Owner (resolved association): `Decl(local)` / `TypeDef(@field)` / `Name(global, resolved in phase 2)` / `Member(nested a.b.c)`.
@@ -38,8 +39,6 @@ pub struct Member {
     pub value_syntax: Option<LuaSyntaxId>,
     /// Inline `---@type` annotation on a table field (`{ ---@type number? vvv = 1 }`).
     pub doc_type_syntax: Option<LuaSyntaxId>,
-    /// Module name from `---@module "name"` (resolved as ModuleRef type).
-    pub module_path: Option<SmolStr>,
     /// Where a runtime member is written, when that is not on `owner` itself:
     /// `a.b.c = 1` writes `c` on `a` + `[b]`, and `t.x.y = 1` with a local `t` on
     /// `t` + `[x]` (see [`Member::receiver`]). Boxed: few members have one.
@@ -54,13 +53,34 @@ pub struct Member {
     pub visibility: VisibilityKind,
     /// `---@readonly` (annotation owned by this member).
     pub readonly: bool,
-    /// `---@field [string] any` index signature.
-    pub index_key_syntax: Option<LuaSyntaxId>,
     /// `---@field x? string` nullable field.
     pub is_nullable: bool,
+    pub(crate) extras: Option<Box<MemberExtras>>,
+}
+
+/// What few members have, boxed like [`super::decl::DeclExtras`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub(crate) struct MemberExtras {
+    pub(crate) module_path: Option<SmolStr>,
+    pub(crate) index_key_syntax: Option<LuaSyntaxId>,
 }
 
 impl Member {
+    /// Globally unique identity = declaration location (file + member-key token range).
+    pub fn id(&self) -> SemanticId {
+        SemanticId::member(self.file_id, self.key_range)
+    }
+
+    /// Module name from `---@module "name"` (resolved as ModuleRef type).
+    pub fn module_path(&self) -> Option<&SmolStr> {
+        self.extras.as_ref()?.module_path.as_ref()
+    }
+
+    /// `---@field [string] any` index signature.
+    pub fn index_key_syntax(&self) -> Option<LuaSyntaxId> {
+        self.extras.as_ref()?.index_key_syntax
+    }
+
     pub fn new(
         file_id: FileId,
         key_range: TextRange,
@@ -69,21 +89,21 @@ impl Member {
         source: MemberSource,
     ) -> Self {
         Member {
-            id: SemanticId::member(file_id, key_range),
+            file_id,
+            key_range,
             key,
             owner,
             source,
             value_syntax: None,
             doc_type_syntax: None,
-            module_path: None,
             nested_receiver: None,
             is_method: false,
             implicit_self: None,
             deprecated: false,
             visibility: VisibilityKind::Public,
             readonly: false,
-            index_key_syntax: None,
             is_nullable: false,
+            extras: None,
         }
     }
 

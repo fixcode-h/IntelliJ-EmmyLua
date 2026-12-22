@@ -776,7 +776,7 @@ fn member_type_at(
                 facts
                     .members_of_receiver_key(receiver.borrowed(), &usage.key)
                     .filter(|candidate| runtime_member_matches_use(facts, candidate, usage))
-                    .filter_map(|candidate| tree.latest_member_assignment(&candidate.id, offset))
+                    .filter_map(|candidate| tree.latest_member_assignment(&candidate.id(), offset))
                     .max_by_key(|(position, _)| *position)
             })
             .or_else(|| tree.latest_member_assignment(member, offset));
@@ -3705,7 +3705,7 @@ fn class_has_required_named_field(model: &SemanticModel, def: &TypeDef) -> bool 
             let Some(member) = facts.member_by_id(&member_ref.id) else {
                 continue;
             };
-            if member.index_key_syntax.is_none() && !member.is_nullable {
+            if member.index_key_syntax().is_none() && !member.is_nullable {
                 return true;
             }
         }
@@ -3974,7 +3974,7 @@ fn is_unreferenced_local_function(model: &SemanticModel, closure: LuaClosureId) 
         .and_then(|facts| facts.decl_by_value_range(closure.get_range()))
         .is_some_and(|decl| {
             matches!(decl.kind, DeclKind::Local { .. })
-                && model.decl_references(&decl.id).is_empty()
+                && model.decl_references(&decl.id()).is_empty()
         })
 }
 

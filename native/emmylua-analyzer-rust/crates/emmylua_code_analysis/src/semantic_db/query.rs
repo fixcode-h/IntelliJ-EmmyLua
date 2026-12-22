@@ -80,9 +80,9 @@ pub(crate) fn changed_keys(
     let mut changed = ChangedKeys::default();
 
     // Globals: same-name declaration identity/payload changes.
-    fn global_map(surface: Option<FileSurface<'_>>) -> HashMap<&SmolStr, &SemanticId> {
+    fn global_map(surface: Option<FileSurface<'_>>) -> HashMap<&SmolStr, SemanticId> {
         let globals = surface.into_iter().flat_map(|surface| surface.globals());
-        globals.map(|decl| (&decl.name, &decl.id)).collect()
+        globals.map(|decl| (&decl.name, decl.id())).collect()
     }
     let old_globals = global_map(old);
     let new_globals = global_map(new);
@@ -105,7 +105,7 @@ pub(crate) fn changed_keys(
     }
 
     // Runtime values: `local M = {}` implementing `@class M`.
-    fn runtime_map(surface: Option<FileSurface<'_>>) -> HashMap<&SmolStr, &SemanticId> {
+    fn runtime_map(surface: Option<FileSurface<'_>>) -> HashMap<&SmolStr, SemanticId> {
         surface
             .iter()
             .flat_map(FileSurface::runtime_values)
@@ -414,13 +414,13 @@ pub(crate) fn resolve_member_id(
                 Some(OwnerId::Module(module)) if module != facts.file_id
             ))
     {
-        return Some(member.id.clone());
+        return Some(member.id());
     }
     if let Some(member) = members_of_receiver_key(db, receiver, &member_use.key).first() {
         return db
             .file_facts_of(member.file_id)?
             .member_definition(&member.id)
-            .map(|member| member.id.clone());
+            .map(|member| member.id());
     }
     if !member_use.has_direct_owner() {
         return None;
@@ -429,7 +429,7 @@ pub(crate) fn resolve_member_id(
     if let Some(key_expr) = member_use.key_expr
         && let Some(member) = facts.members_of_owner_computed_key(owner, key_expr).next()
     {
-        return Some(member.id.clone());
+        return Some(member.id());
     }
     for resolved in resolve_owner_set(db, owner.clone()) {
         // A name key reads the by-name bucket: the same members, in the same order, as the whole
@@ -504,7 +504,7 @@ fn file_members<'db, I: Iterator<Item = &'db Member>>(
     members(facts)
         .map(|member| MemberRef {
             file_id: facts.file_id,
-            id: member.id.clone(),
+            id: member.id(),
             name: member.key.to_path().into(),
         })
         .collect()
@@ -790,11 +790,11 @@ impl WorkspaceDeclIndex {
         for global in surface.globals() {
             contribution
                 .globals
-                .push((global.name.clone(), global.id.clone()));
+                .push((global.name.clone(), global.id()));
             self.global_by_name
                 .entry(global.name.clone())
                 .or_default()
-                .push(global.id.clone());
+                .push(global.id());
         }
         for def in surface.types() {
             contribution.types.push((def.id.clone(), def.name.clone()));
@@ -892,9 +892,9 @@ fn decl_version_visible(db: &SemanticDatabase, decl_id: &SemanticId) -> bool {
     // Declarations carry `---@version` conditions directly. This also covers
     // non-function declarations (table globals such as `bit = {}`) which have
     // no closure signature.
-    if !decl.version_conds.is_empty() {
+    if !decl.version_conds().is_empty() {
         return decl
-            .version_conds
+            .version_conds()
             .iter()
             .any(|condition| condition.check(&version));
     }
@@ -1826,7 +1826,7 @@ fn push_type_associated_owner_ids(
                         continue;
                     };
                     for decl in facts.decls_by_owner_syntax(owner_syntax) {
-                        if let Some(decl_owner) = canonical_owner_id(db, &decl.id) {
+                        if let Some(decl_owner) = canonical_owner_id(db, &decl.id()) {
                             push_unique_owner_id(out, decl_owner);
                         }
                     }
@@ -1972,8 +1972,8 @@ pub(crate) fn decl_type(
     }
 
     // `---@module "name"`: project directly to a module reference.
-    if let Some(module_path) = &decl.module_path
-        && let Some(module_file_id) = module_file_from(db, config, &module_path, file_id)
+    if let Some(module_path) = decl.module_path()
+        && let Some(module_file_id) = module_file_from(db, config, module_path, file_id)
     {
         return TypeShell::ModuleRef(module_file_id);
     }
@@ -2036,7 +2036,7 @@ fn iter_slot_type(
     decl: &Decl,
 ) -> Option<TypeShell> {
     // Inferring the table argument can ask for this loop variable again.
-    shell_memo::memoized(db, ShellKey::IterSlot(file_id, decl.id.clone()), || {
+    shell_memo::memoized(db, ShellKey::IterSlot(file_id, decl.id()), || {
         infer_iter_slot(db, facts, file_id, config, decl)
     })
 }
@@ -2414,7 +2414,7 @@ pub(crate) fn member_type(
     };
 
     // `---@module "name"`: project directly to a module reference.
-    if let Some(module_path) = &member.module_path
+    if let Some(module_path) = member.module_path()
         && let Some(module_file) = module_file_from(db, config, module_path.as_str(), file_id)
     {
         return TypeShell::ModuleRef(module_file);
@@ -2467,7 +2467,7 @@ pub(crate) fn member_keys_of_decl(
         .expect("Failed to get file facts for the given file id");
     let mut keys = facts
         .members_of_owner(&decl)
-        .filter(|member| member.index_key_syntax.is_none())
+        .filter(|member| member.index_key_syntax().is_none())
         .map(|member| member.key.to_path().into())
         .collect::<Vec<_>>();
     keys.sort();
@@ -2511,7 +2511,7 @@ pub(crate) fn type_member(
     visited.push(type_def.clone());
 
     if let Some(member) = facts.field_members_of_type(&type_def, name) {
-        let shell = member_type(db, file, config, member.id.clone());
+        let shell = member_type(db, file, config, member.id());
         if !shell.is_unknown() {
             return Some(shell);
         }
@@ -2542,7 +2542,7 @@ fn collect_type_keys(
     for member in facts
         .members
         .iter()
-        .filter(|member| member.owner == type_def && member.index_key_syntax.is_none())
+        .filter(|member| member.owner == type_def && member.index_key_syntax().is_none())
     {
         out.push(member.key.to_path().into());
     }
@@ -2605,7 +2605,7 @@ pub(crate) fn resolve_name(
     let name_use = facts.name_use_at_offset(offset)?;
     facts
         .find_visible_decl_before_offset(&name_use.name, offset)
-        .map(|decl| decl.id.clone())
+        .map(|decl| decl.id())
         .or_else(|| global_decl_by_name(db, name_use.name.clone()))
 }
 
@@ -2798,7 +2798,7 @@ fn member_expected_returns(
         .filter(|field| field.key == member.key && field.owner != member.owner)
         .filter(|field| matches!(&field.owner, SemanticId::TypeDef(_)))
     {
-        let shell = member_type(db, file, config, field.id.clone());
+        let shell = member_type(db, file, config, field.id());
 
         if let TypeShell::Function(fun) = shell {
             if fun.returns_multi.len() > 1 {
@@ -3114,7 +3114,7 @@ fn expr_type_node(
 
             let offset = name_expr.get_position();
             if let Some(decl) = facts.find_visible_decl_before_offset(&name, offset) {
-                return decl_type(db, file, config, decl.id.clone());
+                return decl_type(db, file, config, decl.id());
             }
             // Cross-file global fallback: global variable -> global type name.
             let global_name = SmolStr::new(name.as_str());

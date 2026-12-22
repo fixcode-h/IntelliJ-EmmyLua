@@ -12,7 +12,7 @@ mod test {
             .decl_named(name)
             .unwrap_or_else(|| panic!("declaration {name} must exist"));
         model
-            .type_of_decl(&decl.id)
+            .type_of_decl(&decl.id())
             .unwrap_or_else(|| panic!("type of {name} must exist"))
     }
 
@@ -945,7 +945,7 @@ mod test {
         let facts = model.file_facts().expect("file facts");
         let decl = facts.decl_named("i").expect("numeric for variable");
         assert!(
-            decl.version_conds.is_empty(),
+            decl.version_conds().is_empty(),
             "numeric for variables must not inherit @version from a previous statement"
         );
     }
@@ -973,7 +973,7 @@ mod test {
         assert_eq!(decls.len(), 2, "both declarations must be indexed");
         assert_eq!(
             model.global_decl("duplicate_global"),
-            Some(decls[1].id.clone()),
+            Some(decls[1].id()),
             "duplicate globals must keep last-declaration-wins"
         );
     }
@@ -1001,7 +1001,7 @@ mod test {
         assert_eq!(decls.len(), 2, "both declarations must be indexed");
         assert_eq!(
             model.global_decl("duplicate_global"),
-            Some(decls[0].id.clone()),
+            Some(decls[0].id()),
             "a version-hidden last declaration must not shadow an earlier visible one"
         );
 
@@ -1016,7 +1016,7 @@ mod test {
             .collect();
         assert_eq!(
             model.global_decl("duplicate_global"),
-            Some(decls[1].id.clone()),
+            Some(decls[1].id()),
             "the version-visible last declaration must win in its runtime"
         );
     }

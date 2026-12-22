@@ -139,7 +139,7 @@ pub fn visible_local_decls(
         .visible_decls_at_offset(position_offset)
         .into_iter()
         .filter(|decl| !matches!(decl.kind, DeclKind::Global))
-        .map(|decl| decl.id.clone())
+        .map(|decl| decl.id())
         .collect()
 }
 
@@ -152,19 +152,20 @@ fn add_local_env(
     for decl_id in decls {
         let facts = builder.semantic_model.file_facts()?;
         let decl = facts.decl_by_id(&decl_id)?;
-        let name = decl.name.to_string();
+        let name = decl.name.clone();
+        if is_typing_name(builder, &decl_id) || duplicated_name.contains(name.as_str()) {
+            continue;
+        }
+        if !env_check_match_word(&trigger_text, name.as_str()) {
+            duplicated_name.insert(name.to_string());
+            continue;
+        }
+        duplicated_name.insert(name.to_string());
+        // Only now: inferring the type of everything in scope is most of the work.
         let typ = builder
             .semantic_model
             .type_of_decl(&decl_id)
             .unwrap_or(LuaType::Unknown);
-        if is_typing_name(builder, &decl_id) || duplicated_name.contains(&name) {
-            continue;
-        }
-        if !env_check_match_word(&trigger_text, name.as_str()) {
-            duplicated_name.insert(name.clone());
-            continue;
-        }
-        duplicated_name.insert(name.clone());
         add_decl_completion(builder, &decl_id, &name, &typ);
     }
     Some(())
@@ -180,25 +181,18 @@ pub fn add_global_env(
     file_ids.sort();
     let mut globals = Vec::new();
     for file_id in file_ids {
-        let model = builder.semantic_model.model_for(file_id);
-        let Some(exports) = model.file_exports_current() else {
+        let Some(facts) = builder.semantic_model.file_facts_of(file_id) else {
             continue;
         };
-        for global in exports.globals.iter() {
-            globals.push((global.decl.clone(), global.name.to_string()));
-        }
+        globals.extend(facts.globals().map(|decl| (decl.id(), &decl.name)));
     }
 
     for (decl_id, name) in globals {
-        let typ = builder
-            .semantic_model
-            .type_of_decl(&decl_id)
-            .unwrap_or(LuaType::Unknown);
-        if is_typing_name(builder, &decl_id) || duplicated_name.contains(&name) {
+        if is_typing_name(builder, &decl_id) || duplicated_name.contains(name.as_str()) {
             continue;
         }
         if !env_check_match_word(&trigger_text, name.as_str()) {
-            duplicated_name.insert(name.clone());
+            duplicated_name.insert(name.to_string());
             continue;
         }
         // Do not repeat a global with the same name that is currently being defined.
@@ -207,7 +201,12 @@ pub fn add_global_env(
         {
             continue;
         }
-        duplicated_name.insert(name.clone());
+        duplicated_name.insert(name.to_string());
+        // Only now: inferring the type of everything in scope is most of the work.
+        let typ = builder
+            .semantic_model
+            .type_of_decl(&decl_id)
+            .unwrap_or(LuaType::Unknown);
         add_decl_completion(builder, &decl_id, &name, &typ);
     }
     Some(())
@@ -248,12 +247,10 @@ fn add_decl_completion(
         .and_then(|facts| facts.decl_by_id(decl_id))
         .and_then(|decl| decl.owner_syntax)
         .and_then(|owner| {
-            builder.semantic_model.file_facts().and_then(|facts| {
-                facts
-                    .type_defs
-                    .iter()
-                    .find(|def| def.owner_syntax == Some(owner))
-            })
+            builder
+                .semantic_model
+                .file_facts()
+                .and_then(|facts| facts.type_def_by_owner_syntax(owner))
         });
 
     let kind = if typ.is_function() {

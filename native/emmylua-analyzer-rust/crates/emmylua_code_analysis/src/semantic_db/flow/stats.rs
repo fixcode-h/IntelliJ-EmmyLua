@@ -48,7 +48,7 @@ pub(super) fn get_var_decl_ids(
                 binder
                     .facts
                     .find_visible_decl_before_offset(&name, name_expr.get_position())
-                    .map(|decl| decl.id.clone())
+                    .map(|decl| decl.id())
             }
             _ => None,
         })
@@ -72,7 +72,7 @@ pub(super) fn get_var_member_ids(
                 .unwrap_or_else(|| index_expr.get_range())
                 .start();
             let member = binder.facts.member_at_offset(key_offset)?;
-            Some((member.owner.clone(), member.key.clone(), member.id.clone()))
+            Some((member.owner.clone(), member.key.clone(), member.id()))
         })
         .collect()
 }

@@ -73,8 +73,7 @@ fn decl_local(facts: &FileFacts, name: &str) -> SemanticId {
         .iter()
         .find(|decl| decl.name == name)
         .expect("decl not found")
-        .id
-        .clone()
+        .id()
 }
 
 fn assert_primitive(shell: &TypeShell, p: PrimitiveType) {
@@ -97,7 +96,7 @@ fn test_file_facts_extracts_decls_and_scopes() {
     assert_eq!(facts.decls[0].name, "a");
     assert_eq!(facts.decls[1].name, "b");
     // chunk + block + 2×local stat
-    assert_eq!(facts.scopes.len(), 4);
+    assert_eq!(facts.scopes().len(), 4);
 }
 
 #[test]
@@ -359,7 +358,7 @@ fn test_find_decl_by_offset_and_range() {
             .decls(fid)
             .unwrap()
             .iter()
-            .find(|d| d.id == alpha)
+            .find(|d| d.id() == alpha)
             .expect("alpha")
             .name,
         "alpha"
@@ -521,7 +520,7 @@ fn test_member_type() {
             .members
             .iter()
             .position(|m| m.key.name() == Some(name))
-            .map(|i| facts.members[i].id.clone())
+            .map(|i| facts.members[i].id())
             .expect("member")
     };
 
@@ -550,7 +549,7 @@ fn test_member_type_via_name_reference() {
         .members
         .iter()
         .find(|m| m.key.name() == Some("a"))
-        .map(|m| m.id.clone())
+        .map(|m| m.id())
         .expect("member a");
     assert_primitive(
         &db.analysis().member_type(fid, a_local).expect("a type"),
@@ -582,7 +581,7 @@ fn test_optional_field_member_type_includes_nil() {
         .expect("field");
     let actual = db
         .analysis()
-        .member_type(fid, member.id.clone())
+        .member_type(fid, member.id())
         .expect("member type");
     let mut expected = TypeShell::Primitive(PrimitiveType::String);
     expected.merge(nil.clone());
@@ -607,7 +606,7 @@ fn test_optional_field_member_type_includes_nil() {
         .expect("field");
     let actual = db
         .analysis()
-        .member_type(fid, member.id.clone())
+        .member_type(fid, member.id())
         .expect("member type");
     let mut expected = TypeShell::Primitive(PrimitiveType::String);
     expected.merge(nil.clone());
@@ -632,7 +631,7 @@ fn test_optional_field_member_type_includes_nil() {
         .expect("field");
     let actual = db
         .analysis()
-        .member_type(fid, member.id.clone())
+        .member_type(fid, member.id())
         .expect("member type");
     let mut expected = TypeShell::Generic("T".into());
     expected.merge(nil.clone());
@@ -657,7 +656,7 @@ fn test_optional_field_member_type_includes_nil() {
         .expect("field");
     let actual = db
         .analysis()
-        .member_type(fid, member.id.clone())
+        .member_type(fid, member.id())
         .expect("member type");
     let mut expected = TypeShell::Generic("T".into());
     expected.merge(nil.clone());
@@ -696,7 +695,7 @@ end
         .expect("inferred member");
     let actual = db
         .analysis()
-        .member_type(fid, member.id.clone())
+        .member_type(fid, member.id())
         .expect("member type");
     let mut expected = TypeShell::Primitive(PrimitiveType::String);
     expected.merge(nil.clone());
@@ -729,7 +728,7 @@ end
         .expect("inferred member");
     let actual = db
         .analysis()
-        .member_type(fid, member.id.clone())
+        .member_type(fid, member.id())
         .expect("member type");
     let mut expected = TypeShell::Primitive(PrimitiveType::String);
     expected.merge(nil.clone());
@@ -758,7 +757,7 @@ fn test_member_chain_resolution() {
         .members
         .iter()
         .find(|m| m.key.name() == Some("a"))
-        .map(|m| m.id.clone())
+        .map(|m| m.id())
         .expect("member a");
     assert_primitive(
         &db.analysis().member_type(fid, a_local).expect("a type"),
@@ -849,13 +848,13 @@ fn test_member_cycle_converges() {
         .members
         .iter()
         .find(|m| m.key.name() == Some("a"))
-        .map(|m| m.id.clone())
+        .map(|m| m.id())
         .expect("member a");
     let b_local = facts
         .members
         .iter()
         .find(|m| m.key.name() == Some("b"))
-        .map(|m| m.id.clone())
+        .map(|m| m.id())
         .expect("member b");
 
     // Converges (Unknown), no panic.
@@ -1189,8 +1188,7 @@ fn test_semantic_model_signature_api_across_files() {
         .iter()
         .find(|d| d.name == "f")
         .expect("f decl")
-        .id
-        .clone();
+        .id();
     let signature = model.type_of_decl_signature(&f_decl).expect("signature");
     assert_eq!(signature.get_params().len(), 1);
     assert!(matches!(signature.get_ret(), LuaType::String));
@@ -1481,7 +1479,7 @@ fn test_lua_compilation_semantic_sync_and_check() {
         .find(|d| d.name == "x")
         .expect("x decl");
     assert!(matches!(
-        model.type_of_decl(&x.id),
+        model.type_of_decl(&x.id()),
         Some(LuaType::IntegerConst(1))
     ));
 
@@ -1584,7 +1582,7 @@ fn test_semantic_snapshot_query_from_other_thread() {
                     .iter()
                     .find(|d| d.name == "x")
                     .expect("x decl");
-                assert_eq!(model.type_of_decl(&x.id), Some(LuaType::IntegerConst(1)));
+                assert_eq!(model.type_of_decl(&x.id()), Some(LuaType::IntegerConst(1)));
 
                 let values = model
                     .decls()
@@ -1593,7 +1591,7 @@ fn test_semantic_snapshot_query_from_other_thread() {
                     .find(|d| d.name == "values")
                     .expect("values decl");
                 assert_eq!(
-                    model.type_of_decl(&values.id),
+                    model.type_of_decl(&values.id()),
                     Some(LuaType::Array(
                         LuaArrayType::from_base_type(LuaType::Number).into()
                     ))
@@ -1669,7 +1667,7 @@ fn test_resolve_name_from_use() {
                 facts
                     .decls
                     .iter()
-                    .find(|d| d.id == x)
+                    .find(|d| d.id() == x)
                     .unwrap()
                     .name_range
                     .start()
@@ -1696,8 +1694,8 @@ fn test_decl_references_respects_shadowing() {
         .filter(|d| d.name == "x")
         .collect::<Vec<_>>();
     assert_eq!(x_decls.len(), 2, "expected outer + inner x");
-    let outer = x_decls[0].id.clone(); // declaration order: outer first
-    let inner = x_decls[1].id.clone();
+    let outer = x_decls[0].id(); // declaration order: outer first
+    let inner = x_decls[1].id();
 
     // Outer x references: the two x's in `x = x` (write + value).
     let outer_refs = db.analysis().decl_references(fid, outer);
@@ -1727,8 +1725,8 @@ print(x)",
         .collect::<Vec<_>>();
     assert_eq!(x_decls.len(), 2);
 
-    let first = x_decls[0].id.clone();
-    let second = x_decls[1].id.clone();
+    let first = x_decls[0].id();
+    let second = x_decls[1].id();
 
     // The x in `print(x)` should resolve to the second `local x = 456`.
     let x_use = facts
@@ -2607,7 +2605,7 @@ end
     let raw = usage.access_path.as_ref().unwrap();
     let receiver = usage.receiver.as_ref().unwrap();
     assert!(facts.decl_by_id(&raw.root).unwrap().is_implicit_self);
-    assert_eq!(receiver.root, facts.decl_named("T").unwrap().id);
+    assert_eq!(receiver.root, facts.decl_named("T").unwrap().id());
     assert_eq!(receiver.keys, vec![LuaMemberKey::from("child")]);
     assert_ne!(raw.root, receiver.root);
     assert!(
@@ -2835,7 +2833,7 @@ fn test_named_members_are_the_full_list_filtered_by_name() {
     let owner = db
         .file_facts_of(fid)
         .and_then(|facts| facts.decl_named("C"))
-        .map(|decl| decl.id.clone())
+        .map(|decl| decl.id())
         .expect("local C");
     let all = query::members_of_owner(&db, owner.clone());
     assert!(

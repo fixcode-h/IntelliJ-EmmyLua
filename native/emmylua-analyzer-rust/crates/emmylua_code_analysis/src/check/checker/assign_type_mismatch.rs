@@ -404,7 +404,7 @@ fn check_self_member_assign(
         .find(|member| member.value_syntax != Some(value_expr.get_syntax_id()))
         .map(|member| {
             semantic_model
-                .type_of_member_assign_target_at(&member.id, index_expr.get_range().start())
+                .type_of_member_assign_target_at(&member.id(), index_expr.get_range().start())
         })
         .or_else(|| semantic_model.member_type(&owner_ty, &usage.key))?;
     check_value_against(context, semantic_model, &target, value_expr);

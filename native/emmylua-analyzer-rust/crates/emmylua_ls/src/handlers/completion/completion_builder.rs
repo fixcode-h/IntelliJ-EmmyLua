@@ -301,7 +301,7 @@ impl<'a> CompletionBuilder<'a> {
             for member_ref in self.semantic_model.members_of_owner(&owner).iter() {
                 let member_facts = self.semantic_model.file_facts_of(member_ref.file_id)?;
                 let member = member_facts.member_by_id(&member_ref.id)?;
-                if member.index_key_syntax.is_none() && member.key.to_path() == key_text {
+                if member.index_key_syntax().is_none() && member.key.to_path() == key_text {
                     if let Some(ty) = self.semantic_model.type_of_member(&member_ref.id)
                         && !matches!(ty, LuaType::Unknown)
                     {

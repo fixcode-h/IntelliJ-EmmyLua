@@ -964,7 +964,7 @@ fn substitute_unbound_call_generics(
 fn decl_should_show_signature_tags(model: &SemanticModel<'_>, decl: &SemanticId) -> bool {
     model
         .decls()
-        .and_then(|decls| decls.iter().find(|d| &d.id == decl))
+        .and_then(|decls| decls.iter().find(|d| &d.id() == decl))
         .is_some_and(|d| !matches!(d.kind, DeclKind::Param))
 }
 
@@ -978,7 +978,7 @@ fn build_decl_hover(
     let Some(decls) = model.decls() else {
         return (humanize(model, typ), None);
     };
-    let Some(decl_info) = decls.iter().find(|d| &d.id == decl) else {
+    let Some(decl_info) = decls.iter().find(|d| &d.id() == decl) else {
         return (humanize(model, typ), None);
     };
     let name = decl_info.name.to_string();
@@ -1325,7 +1325,7 @@ fn param_generic_constraint(
 
 /// Member closure signature (cross-file fallback when a runtime member type projects to `Function`).
 fn member_signature(model: &SemanticModel<'_>, member_info: &Member) -> Option<LuaFunctionType> {
-    let SemanticId::Member(member_key) = &member_info.id else {
+    let SemanticId::Member(member_key) = &member_info.id() else {
         return None;
     };
     let value_syntax = member_info.value_syntax?;
@@ -1469,7 +1469,7 @@ fn runtime_non_nil_value_type(
     if !matches!(direct, LuaType::Unknown | LuaType::Nil | LuaType::Any) {
         return Some(direct);
     }
-    let file_id = match &runtime_member.id {
+    let file_id = match &runtime_member.id() {
         SemanticId::Member(key) => key.file_id,
         _ => model.file_id(),
     };
@@ -1502,7 +1502,7 @@ fn build_member_hover(
     let Some(members) = model.members() else {
         return (humanize(model, typ), None);
     };
-    let Some(member_info) = members.iter().find(|m| &m.id == member) else {
+    let Some(member_info) = members.iter().find(|m| &m.id() == member) else {
         return (humanize(model, typ), None);
     };
     let mut runtime_member = member_info.clone();
@@ -1634,11 +1634,11 @@ fn build_member_hover(
     let member_info = typed_member.as_ref().unwrap_or(&runtime_member);
     let display_member_id = typed_member
         .as_ref()
-        .map(|m| m.id.clone())
-        .unwrap_or_else(|| runtime_member.id.clone());
+        .map(|m| m.id())
+        .unwrap_or_else(|| runtime_member.id());
     let member_name = member_info.key.to_path();
     let mut description = member_description(model, &display_member_id);
-    let doc_effective_typ = match &member_info.id {
+    let doc_effective_typ = match &member_info.id() {
         SemanticId::Member(key) => member_info.doc_type_syntax.and_then(|syntax| {
             let ty = model.doc_type_lua_in(key.file_id, syntax, &[]);
             if !matches!(ty, LuaType::Unknown) {
@@ -1650,7 +1650,7 @@ fn build_member_hover(
         _ => None,
     };
     let class_assoc_ty = (|| {
-        let SemanticId::Member(key) = &runtime_member.id else {
+        let SemanticId::Member(key) = &runtime_member.id() else {
             return None;
         };
         let facts = model.file_facts_of(key.file_id)?;

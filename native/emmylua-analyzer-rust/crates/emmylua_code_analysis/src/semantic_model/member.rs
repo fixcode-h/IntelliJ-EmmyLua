@@ -311,7 +311,7 @@ pub(super) fn direct_member_info(
                 .file_facts_of(table.file_id)
                 .and_then(|facts| facts.decl_by_value_range(table.value))
             {
-                let mut owners = vec![decl.id.clone()];
+                let mut owners = vec![decl.id()];
                 if matches!(decl.kind, DeclKind::Global) {
                     owners.push(SemanticId::name(decl.name.clone()));
                 }
@@ -717,7 +717,7 @@ fn collect_members(
                 .file_facts_of(table.file_id)
                 .and_then(|facts| facts.decl_by_value_range(table.value))
             {
-                let mut owners = vec![decl.id.clone()];
+                let mut owners = vec![decl.id()];
                 // Global table: runtime members are collected by Name key (`string.rep` for `string = {}`).
                 if matches!(decl.kind, DeclKind::Global) {
                     owners.push(SemanticId::name(decl.name.clone()));
@@ -1055,7 +1055,7 @@ fn member_info_of(
 ) -> Option<MemberInfo> {
     let facts = model.file_facts_of(member_ref.file_id)?;
     let member = facts.member_by_id(&member_ref.id)?;
-    if member.index_key_syntax.is_some() || !member_version_visible(model, facts, &member) {
+    if member.index_key_syntax().is_some() || !member_version_visible(model, facts, &member) {
         return None;
     }
     let typ = projected_member_type(model, member_ref, member, bindings, name_bindings)?;
@@ -1063,7 +1063,7 @@ fn member_info_of(
     Some(MemberInfo {
         key: member.key.clone(),
         typ,
-        id: Some(member.id.clone()),
+        id: Some(member.id()),
         file_id: Some(member_ref.file_id),
         is_method: member.is_method,
     })

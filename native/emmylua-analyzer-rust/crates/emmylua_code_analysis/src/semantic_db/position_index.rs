@@ -10,6 +10,8 @@
 
 use std::hash::{Hash, Hasher};
 
+use rowan::TextSize;
+
 pub(crate) fn key_hash<K: Hash + ?Sized>(key: &K) -> u32 {
     let mut hasher = rustc_hash::FxHasher::default();
     key.hash(&mut hasher);
@@ -111,6 +113,40 @@ fn next_slot(slot: usize, capacity: usize) -> usize {
     if slot + 1 == capacity { 0 } else { slot + 1 }
 }
 
+/// Positions by where the element starts, for elements that are mostly but not
+/// always collected in source order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct StartIndex {
+    starts: Box<[(TextSize, u32)]>,
+}
+
+impl StartIndex {
+    pub(crate) fn build(starts: impl Iterator<Item = TextSize>) -> Self {
+        let mut starts: Box<[_]> = starts.zip(0..).collect();
+        starts.sort_by_key(|(start, _)| *start);
+        Self { starts }
+    }
+
+    /// The positions of the elements that start at or before `offset`, the
+    /// nearest first, and of those that start together the last one first.
+    pub(crate) fn starting_until(&self, offset: TextSize) -> impl Iterator<Item = usize> + '_ {
+        self.entries_until(offset)
+            .map(|&(_, position)| position as usize)
+    }
+
+    /// The positions of the elements that start at `start`, the last one first.
+    pub(crate) fn starting_at(&self, start: TextSize) -> impl Iterator<Item = usize> + '_ {
+        self.entries_until(start)
+            .take_while(move |(found, _)| *found == start)
+            .map(|&(_, position)| position as usize)
+    }
+
+    fn entries_until(&self, offset: TextSize) -> impl Iterator<Item = &(TextSize, u32)> {
+        let end = self.starts.partition_point(|(start, _)| *start <= offset);
+        self.starts[..end].iter().rev()
+    }
+}
+
 /// A declaration's visible range, for `FileFacts::find_visible_decl_before_offset`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct VisibleEntry {
@@ -123,6 +159,17 @@ pub(crate) struct VisibleEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_index_lists_the_last_of_equal_starts_first() {
+        let index = StartIndex::build([5, 1, 9, 5].into_iter().map(TextSize::new));
+        let at = |start| index.starting_at(TextSize::new(start)).collect::<Vec<_>>();
+        assert_eq!(at(5), vec![3, 0]);
+        assert_eq!(at(1), vec![1]);
+        assert_eq!(at(6), Vec::<usize>::new());
+        let until = index.starting_until(TextSize::new(8)).collect::<Vec<_>>();
+        assert_eq!(until, vec![3, 0, 1]);
+    }
 
     #[test]
     fn candidates_are_the_positions_with_that_hash_in_insertion_order() {

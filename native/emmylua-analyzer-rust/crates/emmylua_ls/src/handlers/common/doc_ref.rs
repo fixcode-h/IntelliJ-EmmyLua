@@ -54,7 +54,7 @@ fn semantic_id_location(
         }
         SemanticId::Member(_) => {
             let member = facts.member_by_id(id)?;
-            location_of(db, file_id, member.id.member_key_range()?)
+            location_of(db, file_id, member.id().member_key_range()?)
         }
         _ => None,
     }

@@ -82,7 +82,7 @@ fn callee_signature(
             };
             let decl_model = decl_model.as_ref().unwrap_or(model);
             let decls = decl_model.decls()?;
-            let decl_info = decls.iter().find(|d| d.id == decl)?;
+            let decl_info = decls.iter().find(|d| d.id() == decl)?;
             let closure = decl_info.value_expr_syntax?;
             decl_model.type_of_signature(closure)
         }

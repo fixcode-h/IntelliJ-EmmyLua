@@ -3467,7 +3467,7 @@ return t
                 .expect("facts")
                 .decl_named("value")
                 .expect("value");
-            let ty = model.type_of_decl(&value.id).expect("value type");
+            let ty = model.type_of_decl(&value.id()).expect("value type");
             let member_type = model
                 .member_info(&ty, &LuaMemberKey::Name("x".into()))
                 .expect("member")

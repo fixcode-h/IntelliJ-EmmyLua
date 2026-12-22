@@ -982,7 +982,7 @@ impl SemanticDatabase {
         facts
             .members
             .iter()
-            .filter(|declared| &declared.id == member)
+            .filter(|declared| &declared.id() == member)
             .map(|_| (key.file_id, key.key_range))
             .collect()
     }

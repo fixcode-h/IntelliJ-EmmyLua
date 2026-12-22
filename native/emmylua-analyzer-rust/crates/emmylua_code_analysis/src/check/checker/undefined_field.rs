@@ -395,7 +395,7 @@ fn enum_table_access(
     // this fallback preserves the checker's prior acceptance policy.
     let key_text = index_key.get_path_part();
     let mut accepted: Vec<String> = Vec::new();
-    for member_ref in semantic_model.members_of_owner(&decl.id).iter() {
+    for member_ref in semantic_model.members_of_owner(&decl.id()).iter() {
         accepted.push(member_ref.name.to_string());
         if let Some(facts) = semantic_model.file_facts_of(member_ref.file_id)
             && let Some(member) = facts.member_by_id(&member_ref.id)

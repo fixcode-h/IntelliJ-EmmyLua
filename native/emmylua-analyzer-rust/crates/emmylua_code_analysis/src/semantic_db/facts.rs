@@ -17,21 +17,21 @@ use emmylua_parser::{
 };
 use rowan::{TextRange, TextSize, WalkEvent};
 use smol_str::SmolStr;
+use thin_vec::ThinVec;
 
 use crate::DiagnosticCode;
 use crate::FileId;
 use crate::semantic_db::def::SignatureReturnCast;
 use crate::semantic_db::types::exact_integer;
 
-use super::index::{Bucket, build_buckets, find_bucket};
-use super::position_index::{PositionIndex, VisibleEntry, key_hash};
+use super::position_index::{PositionIndex, StartIndex, VisibleEntry, key_hash};
 
 use super::def::operator::is_operator_name;
 use super::def::{
     AccessPath, AccessPathRef, ConstructorAttribute, ConstructorReturnMode, Decl, DeclKind,
     DocGenericParam, LuaMemberKey, Member, MemberSource, MemberUse, ModuleExport, ModuleVisibility,
-    NameUse, OperatorDef, Scope, ScopeChild, ScopeKind, SemanticId, Signature, SignatureDoc,
-    TypeDef, TypeDefFlags, TypeDefKind, TypeScope, TypeVisibility,
+    NameUse, OperatorDef, Scope, ScopeKind, SemanticId, Signature, SignatureDoc, TypeDef,
+    TypeDefFlags, TypeDefKind, TypeScope, TypeVisibility,
 };
 use crate::Emmyrc;
 use crate::WorkspaceId;
@@ -88,12 +88,12 @@ impl DiagnosticDisable {
 pub struct FileFacts {
     pub file_id: FileId,
     pub decls: Vec<Decl>,
-    pub scopes: Vec<Scope>,
     pub type_defs: Vec<TypeDef>,
     pub members: Vec<Member>,
-    /// Name and index-expression use sites, see [`FileUses`].
+    /// Scopes, name and index-expression use sites, see [`FileUses`].
     uses: OnceLock<Box<FileUses>>,
     uses_source: Option<UsesSource>,
+    /// In source order.
     pub signatures: Vec<Signature>,
     pub module_export: ModuleExport,
     /// Module export visibility (`---@meta no-require` → Hide; export target `---@internal/@public` tags).
@@ -122,46 +122,43 @@ pub struct FileFacts {
     /// (`(signature index, generic-param index)`).
     generic_param_constraints_by_name: HashMap<SmolStr, Vec<(usize, usize)>>,
 
-    // Buckets / indexes
-    decl_by_range_start: Vec<(TextSize, u32)>,
-    member_by_range_start: Vec<(TextSize, u32)>,
+    // Lookup tables
+    decl_starts: StartIndex,
+    member_starts: StartIndex,
     /// Sorted by name hash, then by where the declaration becomes visible.
     visible_decls_by_name: Box<[VisibleEntry]>,
     /// Where each name hash's run starts in `visible_decls_by_name`.
     visible_decl_runs: PositionIndex,
-    decl_by_name: Vec<Bucket<SmolStr>>,
-    decl_by_id: PositionIndex,
-    member_by_id: PositionIndex,
+    decls_by_value_range: PositionIndex,
+    decls_by_owner_syntax: PositionIndex,
     member_by_value_syntax: PositionIndex,
-    type_def_by_id: HashMap<SemanticId, usize>,
     /// Direct members only (`Member::is_direct`).
     members_by_owner: PositionIndex,
     /// Direct members by `(owner, key)`, those without a key left out.
     members_by_owner_key: PositionIndex,
     /// Runtime members with a `nested_receiver`, by `(receiver, key)`.
     members_by_nested_receiver: PositionIndex,
-    type_def_by_full_name: HashMap<SmolStr, usize>,
-    type_def_by_name: HashMap<SmolStr, usize>,
-    type_defs_by_name_end: Vec<(TextSize, usize)>,
-    type_defs_by_owner_syntax: HashMap<LuaSyntaxId, Vec<usize>>,
-    decl_by_value_syntax: PositionIndex,
-    decl_by_value_range: PositionIndex,
-    decls_by_owner_syntax: PositionIndex,
-    signature_by_closure: PositionIndex,
-    signature_by_position: PositionIndex,
+    type_def_by_id: PositionIndex,
+    type_def_by_full_name: PositionIndex,
+    type_def_by_name: PositionIndex,
+    type_defs_by_name_end: Vec<(TextSize, u32)>,
+    type_defs_by_owner_syntax: PositionIndex,
     /// `setmetatable(table, meta)` calls in declaration or member initializers:
     /// `(first-arg range, first-arg syntax, metatable-value syntax)`.
     setmetatable_calls: Vec<(TextRange, LuaSyntaxId, LuaSyntaxId)>,
     operator_by_owner_name: HashMap<(SemanticId, SmolStr), usize>,
 }
 
-/// IntelliJ-EmmyLua: the use sites of a file (every name and every index
-/// expression) and their lookup tables. They are only read while that file's
-/// own code is analysed, are about half of the facts by size, and are a pure
-/// function of the text, so they are dropped with the syntax tree
+/// IntelliJ-EmmyLua: the scopes of a file, its use sites (every name and every
+/// index expression) and their lookup tables. They are only read while that
+/// file's own code is analysed, are more than half of the facts by size, and
+/// are a pure function of the text, so they are dropped with the syntax tree
 /// (`FileFacts::release_uses`) and built again on first use.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct FileUses {
+    scopes: Vec<Scope>,
+    /// The scope each of `FileFacts::decls` is in.
+    decl_scopes: Vec<u32>,
     name_uses: Vec<NameUse>,
     /// All index-expression use sites in the file (`a.b` / `arr[1]` / `t[k]`).
     /// For on-demand cross-file reference index resolution, avoiding cross-file resolve during FileFacts.
@@ -178,6 +175,17 @@ struct UsesSource {
     emmyrc: Arc<Emmyrc>,
 }
 
+impl FileUses {
+    fn shrink_to_fit(&mut self) {
+        self.scopes.shrink_to_fit();
+        self.decl_scopes.shrink_to_fit();
+        self.name_uses.shrink_to_fit();
+        self.member_uses.shrink_to_fit();
+        self.name_use_by_start.shrink_to_fit();
+        self.member_use_by_syntax.shrink_to_fit();
+    }
+}
+
 impl PartialEq for UsesSource {
     fn eq(&self, _: &Self) -> bool {
         true
@@ -192,14 +200,10 @@ impl FileFacts {
     /// thousands of them, so 25-50% growth slack adds up to hundreds of MB.
     fn shrink_to_fit(&mut self) {
         self.decls.shrink_to_fit();
-        self.scopes.shrink_to_fit();
         self.type_defs.shrink_to_fit();
         self.members.shrink_to_fit();
         if let Some(uses) = self.uses.get_mut() {
-            uses.name_uses.shrink_to_fit();
-            uses.member_uses.shrink_to_fit();
-            uses.name_use_by_start.shrink_to_fit();
-            uses.member_use_by_syntax.shrink_to_fit();
+            uses.shrink_to_fit();
         }
         self.signatures.shrink_to_fit();
         self.version_conds.shrink_to_fit();
@@ -207,33 +211,37 @@ impl FileFacts {
         self.usings.shrink_to_fit();
         self.diagnostic_disables.shrink_to_fit();
         self.annotation_errors.shrink_to_fit();
-        self.decl_by_range_start.shrink_to_fit();
-        self.member_by_range_start.shrink_to_fit();
-        self.decl_by_name.shrink_to_fit();
         self.type_defs_by_name_end.shrink_to_fit();
         self.setmetatable_calls.shrink_to_fit();
         self.file_diagnostic_disabled.shrink_to_fit();
         self.file_diagnostic_enabled.shrink_to_fit();
         self.unconstrained_generic_names.shrink_to_fit();
         self.generic_param_constraints_by_name.shrink_to_fit();
-        self.type_def_by_id.shrink_to_fit();
-        self.type_def_by_full_name.shrink_to_fit();
-        self.type_def_by_name.shrink_to_fit();
-        self.type_defs_by_owner_syntax.shrink_to_fit();
         self.operator_by_owner_name.shrink_to_fit();
-        self.type_defs_by_owner_syntax
-            .values_mut()
-            .for_each(Vec::shrink_to_fit);
     }
+
     pub fn decl(&self, index: usize) -> Option<&Decl> {
         self.decls.get(index)
     }
 
     pub fn decl_by_id(&self, id: &SemanticId) -> Option<&Decl> {
-        let index = self
-            .decl_by_id
-            .find(key_hash(id), |index| self.decls[index].id == *id)?;
-        Some(&self.decls[index])
+        let SemanticId::Decl(key) = id else {
+            return None;
+        };
+        if key.file_id != self.file_id {
+            return None;
+        }
+        self.decl_starts
+            .starting_at(key.name_range.start())
+            .map(|index| &self.decls[index])
+            .find(|decl| decl.name_range == key.name_range)
+    }
+
+    /// Global declarations.
+    pub fn globals(&self) -> impl Iterator<Item = &Decl> {
+        self.decls
+            .iter()
+            .filter(|decl| matches!(decl.kind, DeclKind::Global))
     }
 
     pub fn member(&self, index: usize) -> Option<&Member> {
@@ -259,41 +267,31 @@ impl FileFacts {
 
     /// Finds the declaration whose name range contains `offset`.
     pub fn decl_at_offset(&self, offset: TextSize) -> Option<&Decl> {
-        let idx = self
-            .decl_by_range_start
-            .partition_point(|(start, _)| *start <= offset);
-        for (_, index) in self.decl_by_range_start[..idx].iter().rev() {
-            let decl = &self.decls[*index as usize];
-            if decl.name_range.contains(offset) {
-                return Some(decl);
-            }
-        }
-        None
+        self.decl_starts
+            .starting_until(offset)
+            .map(|index| &self.decls[index])
+            .find(|decl| decl.name_range.contains(offset))
     }
 
     /// Finds the member whose key range contains `offset`.
     pub fn member_at_offset(&self, offset: TextSize) -> Option<&Member> {
-        let idx = self
-            .member_by_range_start
-            .partition_point(|(start, _)| *start <= offset);
-        for (_, index) in self.member_by_range_start[..idx].iter().rev() {
-            let member = &self.members[*index as usize];
-            if member
-                .id
-                .member_key_range()
-                .is_some_and(|range| range.contains(offset))
-            {
-                return Some(member);
-            }
-        }
-        None
+        self.member_starts
+            .starting_until(offset)
+            .map(|index| &self.members[index])
+            .find(|member| member.key_range.contains(offset))
     }
 
     pub fn member_by_id(&self, id: &SemanticId) -> Option<&Member> {
-        let index = self
-            .member_by_id
-            .find(key_hash(id), |index| self.members[index].id == *id)?;
-        Some(&self.members[index])
+        let SemanticId::Member(key) = id else {
+            return None;
+        };
+        if key.file_id != self.file_id {
+            return None;
+        }
+        self.member_starts
+            .starting_at(key.key_range.start())
+            .map(|index| &self.members[index])
+            .find(|member| member.key_range == key.key_range)
     }
 
     pub fn member_use(&self, syntax: LuaSyntaxId) -> Option<&MemberUse> {
@@ -308,6 +306,16 @@ impl FileFacts {
 
     pub fn member_uses(&self) -> &[MemberUse] {
         &self.uses().member_uses
+    }
+
+    /// The scopes of the file, in source order.
+    pub fn scopes(&self) -> &[Scope] {
+        &self.uses().scopes
+    }
+
+    /// The scope (position in `scopes`) of each of `decls`.
+    pub fn decl_scopes(&self) -> &[u32] {
+        &self.uses().decl_scopes
     }
 
     fn uses(&self) -> &FileUses {
@@ -399,7 +407,7 @@ impl FileFacts {
         Some(
             self.find_visible_decl_before_offset(&usage.name, syntax.get_range().start())
                 .filter(|decl| !matches!(decl.kind, DeclKind::Global))
-                .map(|decl| decl.id.clone())
+                .map(Decl::id)
                 .unwrap_or_else(|| SemanticId::name(usage.name.clone())),
         )
     }
@@ -457,12 +465,8 @@ impl FileFacts {
         key_expr: Option<LuaSyntaxId>,
         owner: Option<&SemanticId>,
     ) -> Option<&Member> {
-        let priority = |member: &&Member| {
-            (
-                member.doc_type_syntax.is_none(),
-                member.id.member_key_range().map(|range| range.start()),
-            )
-        };
+        let priority =
+            |member: &&Member| (member.doc_type_syntax.is_none(), member.key_range.start());
         let receiver = receiver?;
         let runtime = self
             .members_of_receiver_key(receiver, key)
@@ -551,18 +555,26 @@ impl FileFacts {
     }
 
     pub fn type_def_by_id(&self, id: &SemanticId) -> Option<&TypeDef> {
-        let index = self.type_def_by_id.get(id)?;
-        self.type_defs.get(*index)
+        let index = self
+            .type_def_by_id
+            .find(key_hash(id), |index| self.type_defs[index].id == *id)?;
+        Some(&self.type_defs[index])
     }
 
     pub fn type_def_by_full_name(&self, full_name: &str) -> Option<&TypeDef> {
-        let index = self.type_def_by_full_name.get(&SmolStr::new(full_name))?;
-        self.type_defs.get(*index)
+        let index = self
+            .type_def_by_full_name
+            .find(key_hash(full_name), |index| {
+                self.type_defs[index].full_name == full_name
+            })?;
+        Some(&self.type_defs[index])
     }
 
     pub fn type_def_by_name(&self, name: &str) -> Option<&TypeDef> {
-        let index = self.type_def_by_name.get(&SmolStr::new(name))?;
-        self.type_defs.get(*index)
+        let index = self
+            .type_def_by_name
+            .find(key_hash(name), |index| self.type_defs[index].name == name)?;
+        Some(&self.type_defs[index])
     }
 
     /// 使用精确范围查询声明, 用于区分同文件中的同名声明.
@@ -579,12 +591,11 @@ impl FileFacts {
             .partition_point(|(end, _)| *end <= start)
             .checked_sub(1)?;
         let (_, type_def_index) = self.type_defs_by_name_end[index];
-        self.type_defs.get(type_def_index)
+        self.type_defs.get(type_def_index as usize)
     }
 
     pub fn type_def_by_owner_syntax(&self, owner_syntax: LuaSyntaxId) -> Option<&TypeDef> {
-        let index = *self.type_defs_by_owner_syntax.get(&owner_syntax)?.first()?;
-        self.type_defs.get(index)
+        self.type_defs_by_owner_syntax(owner_syntax).next()
     }
 
     /// All type definitions annotated by `owner_syntax` (normally one, but preserving
@@ -594,33 +605,30 @@ impl FileFacts {
         owner_syntax: LuaSyntaxId,
     ) -> impl Iterator<Item = &TypeDef> {
         self.type_defs_by_owner_syntax
-            .get(&owner_syntax)
-            .into_iter()
-            .flat_map(move |indices| {
-                indices
-                    .iter()
-                    .filter_map(|&index| self.type_defs.get(index))
-            })
+            .candidates(key_hash(&owner_syntax))
+            .map(|index| &self.type_defs[index])
+            .filter(move |def| def.owner_syntax == Some(owner_syntax))
     }
 
     pub fn decl_by_value_syntax(&self, value_syntax: LuaSyntaxId) -> Option<&Decl> {
-        let index = self
-            .decl_by_value_syntax
-            .find(key_hash(&value_syntax), |index| {
-                self.decls[index].value_expr_syntax == Some(value_syntax)
-            })?;
-        Some(&self.decls[index])
+        self.decls_by_value_range(value_syntax.get_range())
+            .filter(|decl| decl.value_expr_syntax == Some(value_syntax))
+            .last()
     }
 
     /// Declaration whose initializer value has `range` (table-literal identity lookup).
     pub fn decl_by_value_range(&self, range: TextRange) -> Option<&Decl> {
-        let index = self.decl_by_value_range.find(key_hash(&range), |index| {
-            self.decls[index]
-                .value_expr_syntax
-                .map(|syntax| syntax.get_range())
-                == Some(range)
-        })?;
-        Some(&self.decls[index])
+        self.decls_by_value_range(range).last()
+    }
+
+    fn decls_by_value_range(&self, range: TextRange) -> impl Iterator<Item = &Decl> {
+        self.decls_by_value_range
+            .candidates(key_hash(&range))
+            .map(|index| &self.decls[index])
+            .filter(move |decl| {
+                decl.value_expr_syntax
+                    .is_some_and(|syntax| syntax.get_range() == range)
+            })
     }
 
     /// Declaration annotated by the same doc owner syntax (e.g. `---@class` -> runtime table decl).
@@ -638,18 +646,32 @@ impl FileFacts {
 
     /// Finds the first declaration by name (any kind, in this file).
     pub fn decl_named(&self, name: &str) -> Option<&Decl> {
-        let indices = find_bucket(&self.decl_by_name, &SmolStr::new(name))?;
-        let first = *indices.first()? as usize;
+        let hash = key_hash(name);
+        let start = self.visible_decl_runs.candidates(hash).next()?;
+        let first = self.visible_decls_by_name[start..]
+            .iter()
+            .take_while(|entry| entry.name_hash == hash)
+            .map(|entry| entry.index as usize)
+            .filter(|&index| self.decls[index].name == name)
+            .min()?;
         self.decls.get(first)
     }
 
     pub fn signature_by_closure(&self, closure_syntax: LuaSyntaxId) -> Option<&Signature> {
-        let index = self
-            .signature_by_closure
-            .find(key_hash(&closure_syntax), |index| {
-                self.signatures[index].closure_syntax == closure_syntax
-            })?;
-        Some(&self.signatures[index])
+        self.signatures_starting_at(closure_syntax.get_range().start())
+            .find(|signature| signature.closure_syntax == closure_syntax)
+    }
+
+    /// The last one first.
+    fn signatures_starting_at(&self, start: TextSize) -> impl Iterator<Item = &Signature> {
+        let start_of = |signature: &Signature| signature.closure_syntax.get_range().start();
+        let end = self
+            .signatures
+            .partition_point(|signature| start_of(signature) <= start);
+        self.signatures[..end]
+            .iter()
+            .rev()
+            .take_while(move |signature| start_of(signature) == start)
     }
 
     /// Signature and parameter index for a parameter declaration.
@@ -715,14 +737,9 @@ impl FileFacts {
         &self.setmetatable_calls
     }
 
-    /// Legacy `LuaSignatureId` stores a file position; look the signature up in O(1).
+    /// Legacy `LuaSignatureId` stores a file position.
     pub(crate) fn signature_by_position(&self, position: TextSize) -> Option<&Signature> {
-        let index = self
-            .signature_by_position
-            .find(key_hash(&position), |index| {
-                self.signatures[index].closure_syntax.get_range().start() == position
-            })?;
-        Some(&self.signatures[index])
+        self.signatures_starting_at(position).next()
     }
 
     /// Finds a declaration by name visible at `offset` (scope-aware: visible within its enclosing Block/Chunk/FuncStat/Closure).
@@ -746,35 +763,49 @@ impl FileFacts {
         &'a self,
         decl: &'a Decl,
     ) -> impl Iterator<Item = LuaSyntaxId> + 'a {
-        let start = visible_from(&self.scopes, decl);
-        let end = visibility_end(&self.scopes, decl.scope_id);
-        let uses = self.uses();
-        let first = uses
-            .name_use_by_start
-            .partition_point(|(pos, _)| *pos < start);
-        let last = uses
-            .name_use_by_start
-            .partition_point(|(pos, _)| *pos <= end);
-        uses.name_use_by_start[first..last]
+        let id = decl.id();
+        let uses = &self.uses().name_use_by_start;
+        let visible = match self.visible_range(decl) {
+            Some((start, end)) => {
+                uses.partition_point(|(pos, _)| *pos < start)
+                    ..uses.partition_point(|(pos, _)| *pos <= end)
+            }
+            None => 0..0,
+        };
+        uses[visible].iter().filter_map(move |&(offset, index)| {
+            let usage = &self.name_uses()[index];
+            (usage.name == decl.name
+                && self
+                    .find_visible_decl_before_offset(&usage.name, offset)
+                    .is_some_and(|candidate| candidate.id() == id))
+            .then_some(usage.syntax)
+        })
+    }
+
+    /// Where `decl`, one of `decls`, is visible.
+    fn visible_range(&self, decl: &Decl) -> Option<(TextSize, TextSize)> {
+        let hash = key_hash(decl.name.as_str());
+        let start = self.visible_decl_runs.candidates(hash).next()?;
+        self.visible_decls_by_name[start..]
             .iter()
-            .filter_map(move |&(offset, index)| {
-                let usage = &uses.name_uses[index];
-                (usage.name == decl.name
-                    && self
-                        .find_visible_decl_before_offset(&usage.name, offset)
-                        .is_some_and(|candidate| candidate.id == decl.id))
-                .then_some(usage.syntax)
-            })
+            .take_while(|entry| entry.name_hash == hash)
+            .find(|entry| self.decls[entry.index as usize].name_range == decl.name_range)
+            .map(|entry| (entry.visible_from.into(), entry.visibility_end.into()))
     }
 
     /// All declarations lexically visible at `offset` (used by completion env provider).
     pub fn visible_decls_at_offset(&self, offset: TextSize) -> Vec<&Decl> {
-        self.decls
+        let offset = u32::from(offset);
+        let mut visible: Vec<u32> = self
+            .visible_decls_by_name
             .iter()
-            .filter(|decl| {
-                visible_from(&self.scopes, decl) <= offset
-                    && offset <= visibility_end(&self.scopes, decl.scope_id)
-            })
+            .filter(|entry| entry.visible_from <= offset && offset <= entry.visibility_end)
+            .map(|entry| entry.index)
+            .collect();
+        visible.sort_unstable();
+        visible
+            .into_iter()
+            .map(|index| &self.decls[index as usize])
             .collect()
     }
 
@@ -789,12 +820,12 @@ impl FileFacts {
 /// Start of declaration visibility:
 /// `local x = ...` is visible only **after the statement ends** (not inside its own initializer; in `local x = x`, the right-hand x is global),
 /// other declarations (including `local function`, registered in the outer scope) are visible from their name position.
-fn visible_from(scopes: &[Scope], decl: &Decl) -> TextSize {
-    let scope = &scopes[decl.scope_id as usize];
+fn visible_from(scopes: &[Scope], scope_id: u32, name_offset: TextSize) -> TextSize {
+    let scope = &scopes[scope_id as usize];
     if matches!(scope.kind, ScopeKind::LocalStat) {
         scope.end
     } else {
-        decl.name_offset()
+        name_offset
     }
 }
 
@@ -821,21 +852,51 @@ fn visibility_end(scopes: &[Scope], scope_id: u32) -> TextSize {
     }
 }
 
-/// Performs the same scope-aware lookup on already-collected decls/scopes (used during construction).
-fn find_visible_decl<'a>(
-    decls: &'a [Decl],
-    scopes: &[Scope],
-    name: &str,
-    offset: TextSize,
-) -> Option<&'a Decl> {
-    decls
-        .iter()
-        .filter(|decl| {
-            decl.name == name
-                && visible_from(scopes, decl) <= offset
-                && offset <= visibility_end(scopes, decl.scope_id)
-        })
-        .max_by_key(|decl| visible_from(scopes, decl))
+/// The scope-aware name lookup while the tree is walked. Every index expression
+/// asks for its root, so scanning all the declarations collected so far made a
+/// long file quadratic.
+#[derive(Default)]
+struct CollectedNames {
+    /// One for each of `FactsBuilder::decls`.
+    entries: Vec<VisibleEntry>,
+    /// The declaration before each one with the same name hash.
+    previous: Vec<Option<u32>>,
+    last_by_name: HashMap<u32, u32>,
+}
+
+impl CollectedNames {
+    fn push(&mut self, name: &str, visible_from: TextSize, visibility_end: TextSize) {
+        let index = self.entries.len() as u32;
+        let name_hash = key_hash(name);
+        self.entries.push(VisibleEntry {
+            name_hash,
+            visible_from: visible_from.into(),
+            index,
+            visibility_end: visibility_end.into(),
+        });
+        self.previous
+            .push(self.last_by_name.insert(name_hash, index));
+    }
+
+    /// Of the declarations called `name` that are visible at `offset`, the one
+    /// that became visible last.
+    fn find<'a>(&self, decls: &'a [Decl], name: &str, offset: TextSize) -> Option<&'a Decl> {
+        let offset = u32::from(offset);
+        let mut best: Option<&VisibleEntry> = None;
+        let mut next = self.last_by_name.get(&key_hash(name)).copied();
+        while let Some(index) = next {
+            let entry = &self.entries[index as usize];
+            if entry.visible_from <= offset
+                && offset <= entry.visibility_end
+                && best.is_none_or(|best| best.visible_from < entry.visible_from)
+                && decls[index as usize].name == name
+            {
+                best = Some(entry);
+            }
+            next = self.previous[index as usize];
+        }
+        best.map(|entry| &decls[entry.index as usize])
+    }
 }
 
 // ──────────────────────────────────────────────
@@ -846,8 +907,12 @@ pub struct FactsBuilder {
     file_id: FileId,
     workspace_id: WorkspaceId,
     decls: Vec<Decl>,
+    names: CollectedNames,
     scopes: Vec<Scope>,
+    decl_scopes: Vec<u32>,
     scope_stack: Vec<u32>,
+    /// The implicit `self` parameters and the closures they belong to.
+    implicit_selves: HashMap<SemanticId, Option<LuaSyntaxId>>,
     type_defs: Vec<TypeDef>,
     members: Vec<Member>,
     name_uses: Vec<NameUse>,
@@ -864,6 +929,9 @@ pub struct FactsBuilder {
     current_comment_deprecated: bool,
     /// `---@type` annotations: owner statement position → type nodes.
     doc_type_map: HashMap<LuaSyntaxId, Vec<LuaSyntaxId>>,
+    /// Where the declarations that are not the first of their `local` statement
+    /// are in it (`b = 1` for `local a, b ---@type A, B`).
+    later_local_names: HashMap<u32, usize>,
     /// `---@module "name"` annotations: owner statement position → module name.
     doc_module_map: HashMap<LuaSyntaxId, SmolStr>,
     /// Owner statements of `---@deprecated` annotations (attributed to declarations).
@@ -1231,8 +1299,11 @@ impl FactsBuilder {
             file_id,
             workspace_id,
             decls: Vec::new(),
+            names: CollectedNames::default(),
             scopes: Vec::new(),
+            decl_scopes: Vec::new(),
             scope_stack: Vec::new(),
+            implicit_selves: HashMap::new(),
             type_defs: Vec::new(),
             members: Vec::new(),
             name_uses: Vec::new(),
@@ -1246,6 +1317,7 @@ impl FactsBuilder {
             current_owner_syntax: None,
             current_comment_deprecated: false,
             doc_type_map: HashMap::new(),
+            later_local_names: HashMap::new(),
             doc_module_map: HashMap::new(),
             doc_deprecated_owners: HashSet::new(),
             doc_readonly_owners: HashSet::new(),
@@ -1273,10 +1345,7 @@ impl FactsBuilder {
     fn build_uses(mut self, chunk: &LuaChunk, text: &str) -> FileUses {
         self.walk(chunk, text);
         let mut uses = self.take_uses();
-        uses.name_uses.shrink_to_fit();
-        uses.member_uses.shrink_to_fit();
-        uses.name_use_by_start.shrink_to_fit();
-        uses.member_use_by_syntax.shrink_to_fit();
+        uses.shrink_to_fit();
         uses
     }
 
@@ -1289,6 +1358,8 @@ impl FactsBuilder {
             .collect::<Vec<_>>();
         name_use_by_start.sort_by_key(|(start, _)| *start);
         FileUses {
+            scopes: std::mem::take(&mut self.scopes),
+            decl_scopes: std::mem::take(&mut self.decl_scopes),
             name_uses: std::mem::take(&mut self.name_uses),
             member_uses: std::mem::take(&mut self.member_uses),
             name_use_by_start,
@@ -1337,38 +1408,17 @@ impl FactsBuilder {
 
         let uses = self.take_uses();
 
-        let mut decl_by_range_start = self
-            .decls
-            .iter()
-            .enumerate()
-            .map(|(i, decl)| (decl.name_range.start(), i as u32))
-            .collect::<Vec<_>>();
-        decl_by_range_start.sort_by_key(|(start, _)| *start);
+        // Closures are visited in source order, so this is for the lookups to rely on.
+        self.signatures
+            .sort_by_key(|signature| signature.closure_syntax.get_range().start());
 
-        let mut member_by_range_start = self
-            .members
-            .iter()
-            .enumerate()
-            .filter_map(|(i, member)| {
-                member
-                    .id
-                    .member_key_range()
-                    .map(|range| (range.start(), i as u32))
-            })
-            .collect::<Vec<_>>();
-        member_by_range_start.sort_by_key(|(start, _)| *start);
+        let decls = &self.decls;
+        let members = &self.members;
+        let type_defs = &self.type_defs;
+        let decl_starts = StartIndex::build(decls.iter().map(Decl::name_offset));
+        let member_starts = StartIndex::build(members.iter().map(|m| m.key_range.start()));
 
-        let mut visible_decls_by_name: Vec<VisibleEntry> = self
-            .decls
-            .iter()
-            .enumerate()
-            .map(|(index, decl)| VisibleEntry {
-                name_hash: key_hash(decl.name.as_str()),
-                visible_from: visible_from(&self.scopes, decl).into(),
-                index: index as u32,
-                visibility_end: visibility_end(&self.scopes, decl.scope_id).into(),
-            })
-            .collect();
+        let mut visible_decls_by_name = std::mem::take(&mut self.names.entries);
         visible_decls_by_name.sort_unstable();
         let visible_decl_runs = PositionIndex::build(
             visible_decls_by_name
@@ -1381,34 +1431,6 @@ impl FactsBuilder {
         );
         let visible_decls_by_name = visible_decls_by_name.into_boxed_slice();
 
-        let mut decl_entries = self
-            .decls
-            .iter()
-            .enumerate()
-            .map(|(i, decl)| (decl.name.clone(), i as u32))
-            .collect::<Vec<_>>();
-        decl_entries.sort_by(|a, b| (a.0.as_str(), a.1).cmp(&(b.0.as_str(), b.1)));
-        let decl_by_name = build_buckets(decl_entries);
-
-        let decls = &self.decls;
-        let members = &self.members;
-        let signatures = &self.signatures;
-        let decl_by_id = PositionIndex::build_unique(
-            decls
-                .iter()
-                .enumerate()
-                .map(|(i, decl)| (key_hash(&decl.id), i)),
-            |a, b| decls[a].id == decls[b].id,
-            true,
-        );
-        let member_by_id = PositionIndex::build_unique(
-            members
-                .iter()
-                .enumerate()
-                .map(|(i, member)| (key_hash(&member.id), i)),
-            |a, b| members[a].id == members[b].id,
-            true,
-        );
         let member_by_value_syntax = PositionIndex::build_unique(
             members
                 .iter()
@@ -1417,51 +1439,36 @@ impl FactsBuilder {
             |a, b| members[a].value_syntax == members[b].value_syntax,
             false,
         );
-        let type_def_by_id = self
-            .type_defs
+        let type_def_by_id = PositionIndex::build_unique(
+            type_defs
+                .iter()
+                .enumerate()
+                .map(|(i, def)| (key_hash(&def.id), i)),
+            |a, b| type_defs[a].id == type_defs[b].id,
+            true,
+        );
+        let type_def_by_full_name = PositionIndex::build_unique(
+            type_defs
+                .iter()
+                .enumerate()
+                .map(|(i, def)| (key_hash(def.full_name.as_str()), i)),
+            |a, b| type_defs[a].full_name == type_defs[b].full_name,
+            true,
+        );
+        let type_def_by_name = PositionIndex::build_unique(
+            type_defs
+                .iter()
+                .enumerate()
+                .map(|(i, def)| (key_hash(def.name.as_str()), i)),
+            |a, b| type_defs[a].name == type_defs[b].name,
+            true,
+        );
+        let mut type_defs_by_name_end = type_defs
             .iter()
             .enumerate()
-            .map(|(i, def)| (def.id.clone(), i))
-            .collect();
-
-        let type_def_by_full_name = self
-            .type_defs
-            .iter()
-            .enumerate()
-            .map(|(i, def)| (def.full_name.clone(), i))
-            .collect::<HashMap<_, _>>();
-        let type_def_by_name = self
-            .type_defs
-            .iter()
-            .enumerate()
-            .map(|(i, def)| (def.name.clone(), i))
-            .collect::<HashMap<_, _>>();
-        let mut type_defs_by_name_end = self
-            .type_defs
-            .iter()
-            .enumerate()
-            .map(|(index, def)| (def.name_range.end(), index))
+            .map(|(index, def)| (def.name_range.end(), index as u32))
             .collect::<Vec<_>>();
         type_defs_by_name_end.sort_unstable_by_key(|(end, _)| *end);
-        let signature_by_closure = PositionIndex::build_unique(
-            signatures
-                .iter()
-                .enumerate()
-                .map(|(i, sig)| (key_hash(&sig.closure_syntax), i)),
-            |a, b| signatures[a].closure_syntax == signatures[b].closure_syntax,
-            true,
-        );
-        let signature_by_position = PositionIndex::build_unique(
-            signatures
-                .iter()
-                .enumerate()
-                .map(|(i, sig)| (key_hash(&sig.closure_syntax.get_range().start()), i)),
-            |a, b| {
-                signatures[a].closure_syntax.get_range().start()
-                    == signatures[b].closure_syntax.get_range().start()
-            },
-            true,
-        );
         let unconstrained_generic_names = self
             .signatures
             .iter()
@@ -1484,31 +1491,17 @@ impl FactsBuilder {
                 }
             }
         }
-        let mut type_defs_by_owner_syntax: HashMap<LuaSyntaxId, Vec<usize>> = HashMap::new();
-        for (index, def) in self.type_defs.iter().enumerate() {
-            if let Some(syntax) = def.owner_syntax {
-                type_defs_by_owner_syntax
-                    .entry(syntax)
-                    .or_default()
-                    .push(index);
-            }
-        }
-        let decl_by_value_syntax = PositionIndex::build_unique(
-            decls.iter().enumerate().filter_map(|(i, decl)| {
-                decl.value_expr_syntax.map(|syntax| (key_hash(&syntax), i))
-            }),
-            |a, b| decls[a].value_expr_syntax == decls[b].value_expr_syntax,
-            true,
+        let type_defs_by_owner_syntax = PositionIndex::build(
+            type_defs
+                .iter()
+                .enumerate()
+                .filter_map(|(i, def)| def.owner_syntax.map(|syntax| (key_hash(&syntax), i))),
         );
-        let value_range = |i: usize| decls[i].value_expr_syntax.map(|syntax| syntax.get_range());
-        let decl_by_value_range = PositionIndex::build_unique(
-            decls.iter().enumerate().filter_map(|(i, decl)| {
+        let decls_by_value_range =
+            PositionIndex::build(decls.iter().enumerate().filter_map(|(i, decl)| {
                 decl.value_expr_syntax
                     .map(|syntax| (key_hash(&syntax.get_range()), i))
-            }),
-            |a, b| value_range(a) == value_range(b),
-            true,
-        );
+            }));
         let decls_by_owner_syntax = PositionIndex::build(
             self.decls
                 .iter()
@@ -1525,7 +1518,6 @@ impl FactsBuilder {
         let mut facts = FileFacts {
             file_id: self.file_id,
             decls: self.decls,
-            scopes: self.scopes,
             type_defs: self.type_defs,
             members: self.members,
             uses: OnceLock::from(Box::new(uses)),
@@ -1545,27 +1537,21 @@ impl FactsBuilder {
             setmetatable_calls: self.setmetatable_calls,
             unconstrained_generic_names,
             generic_param_constraints_by_name,
-            decl_by_range_start,
-            member_by_range_start,
+            decl_starts,
+            member_starts,
             visible_decls_by_name,
             visible_decl_runs,
-            decl_by_name,
-            decl_by_id,
-            member_by_id,
+            decls_by_value_range,
+            decls_by_owner_syntax,
             member_by_value_syntax,
-            type_def_by_id,
             members_by_owner: PositionIndex::default(),
             members_by_owner_key: PositionIndex::default(),
             members_by_nested_receiver: PositionIndex::default(),
+            type_def_by_id,
             type_def_by_full_name,
             type_def_by_name,
             type_defs_by_name_end,
             type_defs_by_owner_syntax,
-            decl_by_value_syntax,
-            decl_by_value_range,
-            decls_by_owner_syntax,
-            signature_by_closure,
-            signature_by_position,
             operator_by_owner_name,
         };
 
@@ -1854,11 +1840,11 @@ impl FactsBuilder {
                         };
                         let fallback = op_types.get(1).and_then(|op| op.get_type());
                         let entry = self.signature_doc_map.entry(owner_syntax).or_default();
-                        entry.return_cast = Some(SignatureReturnCast {
+                        entry.return_cast = Some(Box::new(SignatureReturnCast {
                             name: name_token.get_name_text().into(),
                             cast: cast_type.get_syntax_id(),
                             fallback: fallback.map(|ty| ty.get_syntax_id()),
-                        });
+                        }));
                     }
                 }
                 LuaDocTag::Overload(overload_tag) => {
@@ -2092,10 +2078,9 @@ impl FactsBuilder {
             type_def_id,
             MemberSource::DocField,
         );
-        member.index_key_syntax = match &key {
-            LuaDocFieldKey::Type(ty) => Some(ty.get_syntax_id()),
-            _ => None,
-        };
+        if let LuaDocFieldKey::Type(ty) = &key {
+            member.extras.get_or_insert_default().index_key_syntax = Some(ty.get_syntax_id());
+        }
         member.is_nullable = field_tag.is_nullable();
         member.value_syntax = field_tag
             .get_type()
@@ -2276,13 +2261,16 @@ impl FactsBuilder {
     fn assignment_value_slot(
         value_exprs: &[LuaExpr],
         index: usize,
-    ) -> (Option<LuaSyntaxId>, Option<usize>) {
+    ) -> (Option<LuaSyntaxId>, Option<u32>) {
         if let Some(expr) = value_exprs.get(index) {
             return (Some(expr.get_syntax_id()), Some(0));
         }
         if let Some(expr) = value_exprs.last() {
             let last_index = value_exprs.len() - 1;
-            return (Some(expr.get_syntax_id()), Some(index - last_index));
+            return (
+                Some(expr.get_syntax_id()),
+                Some((index - last_index) as u32),
+            );
         }
         (None, None)
     }
@@ -2308,11 +2296,12 @@ impl FactsBuilder {
                 name_token.get_range(),
                 value_expr_syntax,
             );
+            if index > 0 {
+                self.later_local_names
+                    .insert(self.decls.len() as u32 - 1, index);
+            }
             if let Some(decl) = self.decls.last_mut() {
-                decl.doc_type_index = Some(index);
-                if let Some(multi_return_index) = multi_return_index {
-                    decl.multi_return_index = Some(multi_return_index);
-                }
+                decl.multi_return_index = multi_return_index;
             }
             // `local T = { ... }`: table fields are T's members (owner = T's declaration id).
             if let Some(LuaExpr::TableExpr(table)) = value_exprs.get(index) {
@@ -2423,9 +2412,7 @@ impl FactsBuilder {
         let implicit_self = member_use
             .access_path
             .as_ref()
-            .and_then(|path| self.decls.iter().find(|decl| decl.id == path.root))
-            .filter(|decl| decl.is_implicit_self)
-            .and_then(|decl| decl.owner_syntax);
+            .and_then(|path| self.implicit_selves.get(&path.root).copied().flatten());
         // `_G.name = value` / `_ENV.name = value` also defines a real global declaration.
         if let Some(LuaExpr::NameExpr(prefix_name)) = index_expr.get_prefix_expr()
             && matches!(prefix_name.get_name_text().as_deref(), Some("_G" | "_ENV"))
@@ -2550,7 +2537,7 @@ impl FactsBuilder {
                         return Some((path, root_syntax));
                     }
                     let root = decl
-                        .map(|decl| decl.id.clone())
+                        .map(Decl::id)
                         .unwrap_or_else(|| SemanticId::name(SmolStr::new(name)));
                     return Some((AccessPath { root, keys }, name_expr.get_syntax_id()));
                 }
@@ -2641,7 +2628,7 @@ impl FactsBuilder {
         }
 
         let mut is_variadic = false;
-        let param_names: Vec<SmolStr> = closure
+        let mut param_names: ThinVec<SmolStr> = closure
             .get_params_list()
             .map(|params| {
                 params
@@ -2673,8 +2660,12 @@ impl FactsBuilder {
             docs = Some(SignatureDoc::default());
         }
 
+        param_names.shrink_to_fit();
+        let docs = docs.filter(|doc| !doc.is_empty()).map(|mut doc| {
+            doc.shrink_to_fit();
+            Box::new(doc)
+        });
         self.signatures.push(Signature {
-            id: SemanticId::signature(self.file_id, closure.get_syntax_id()),
             file_id: self.file_id,
             closure_syntax: closure.get_syntax_id(),
             name,
@@ -2682,7 +2673,7 @@ impl FactsBuilder {
             owner_syntax: doc_owner,
             param_names,
             is_variadic,
-            docs: docs.filter(|doc| !doc.is_empty()).map(Box::new),
+            docs,
         });
     }
 
@@ -2694,6 +2685,7 @@ impl FactsBuilder {
         let id = self.add_decl(name, DeclKind::Param, name_range);
         if let Some(decl) = self.decls.last_mut() {
             decl.is_implicit_self = true;
+            self.implicit_selves.insert(id.clone(), decl.owner_syntax);
         }
         id
     }
@@ -2707,22 +2699,26 @@ impl FactsBuilder {
     ) -> SemanticId {
         let scope_id = self.scope_stack.last().copied().unwrap_or(0);
         let mut decl = Decl::new(self.file_id, name, kind, name_range);
-        decl.scope_id = scope_id;
         decl.value_expr_syntax = value_expr_syntax;
         decl.owner_syntax = self.current_owner_syntax;
         // `@version` docs are collected for every doc-comment owner (not only
         // closures), so table globals such as `bit = {}` keep their version
         // conditions too. Signature docs are consumed later for functions; copy
         // the conditions now.
-        decl.version_conds = decl
+        if let Some(docs) = decl
             .owner_syntax
             .and_then(|owner| self.signature_doc_map.get(&owner))
-            .map(|docs| docs.versions.clone())
-            .unwrap_or_default();
-        let decl_id = decl.id.clone();
-        self.scopes[scope_id as usize]
-            .children
-            .push(ScopeChild::Decl(self.decls.len() as u32));
+            && !docs.versions.is_empty()
+        {
+            decl.extras.get_or_insert_default().version_conds = docs.versions.clone();
+        }
+        let decl_id = decl.id();
+        self.names.push(
+            &decl.name,
+            visible_from(&self.scopes, scope_id, decl.name_offset()),
+            visibility_end(&self.scopes, scope_id),
+        );
+        self.decl_scopes.push(scope_id);
         self.decls.push(decl);
         decl_id
     }
@@ -2771,7 +2767,7 @@ impl FactsBuilder {
             .enumerate()
             .filter_map(|(index, member)| {
                 member
-                    .id
+                    .id()
                     .member_key_range()
                     .map(|range| (range.start(), index))
             })
@@ -2828,10 +2824,7 @@ impl FactsBuilder {
                         doc_assigned[index] = true;
                         continue;
                     }
-                    let Some(key_range) = member.id.member_key_range() else {
-                        continue;
-                    };
-                    if !owner_range.contains_range(key_range) {
+                    if !owner_range.contains_range(member.key_range) {
                         continue;
                     }
                     if let Some(type_syntax) = type_syntaxes.first().copied() {
@@ -2849,14 +2842,11 @@ impl FactsBuilder {
                         continue;
                     }
                     let member = &self.members[index];
-                    if member.module_path.is_some() {
+                    if member.module_path().is_some() {
                         module_assigned[index] = true;
                         continue;
                     }
-                    let Some(key_range) = member.id.member_key_range() else {
-                        continue;
-                    };
-                    if !owner_range.contains_range(key_range) {
+                    if !owner_range.contains_range(member.key_range) {
                         continue;
                     }
                     module_assignments.push((index, module_path.clone()));
@@ -2869,21 +2859,27 @@ impl FactsBuilder {
             self.members[index].doc_type_syntax = Some(type_syntax);
         }
         for (index, module_path) in module_assignments {
-            self.members[index].module_path = Some(module_path);
+            self.members[index]
+                .extras
+                .get_or_insert_default()
+                .module_path = Some(module_path);
         }
     }
 
     /// Attaches `---@type` / `---@deprecated` annotations to declarations by owner position (iterates collected decls, without re-walking the tree).
     fn assign_doc_types(&mut self) {
-        for decl in &mut self.decls {
+        for (index, decl) in self.decls.iter_mut().enumerate() {
             if let Some(owner) = decl.owner_syntax {
                 if let Some(type_syntaxes) = self.doc_type_map.get(&owner) {
-                    decl.doc_type_syntax = decl
-                        .doc_type_index
-                        .and_then(|index| type_syntaxes.get(index).copied())
+                    decl.doc_type_syntax = self
+                        .later_local_names
+                        .get(&(index as u32))
+                        .and_then(|&index| type_syntaxes.get(index).copied())
                         .or_else(|| type_syntaxes.first().copied());
                 }
-                decl.module_path = self.doc_module_map.get(&owner).cloned();
+                if let Some(module_path) = self.doc_module_map.get(&owner) {
+                    decl.extras.get_or_insert_default().module_path = Some(module_path.clone());
+                }
                 decl.deprecated = self.doc_deprecated_owners.contains(&owner);
                 decl.readonly = self.doc_readonly_owners.contains(&owner);
             }
@@ -2953,7 +2949,7 @@ impl FactsBuilder {
                 let offset = name_expr.get_position();
                 if let Some(decl) = self.find_visible_decl_before_offset(&name, offset) {
                     ModuleExport::Decl {
-                        decl: decl.id.clone(),
+                        decl: decl.id(),
                         name: name.into(),
                     }
                 } else {
@@ -2996,23 +2992,16 @@ impl FactsBuilder {
         let id = self.scopes.len() as u32;
         let parent = self.scope_stack.last().copied();
         self.scopes.push(Scope {
-            id,
             parent,
             kind,
             start: range.start(),
             end: range.end(),
-            children: Vec::new(),
         });
-        if let Some(parent_id) = parent {
-            self.scopes[parent_id as usize]
-                .children
-                .push(ScopeChild::Scope(id));
-        }
         self.scope_stack.push(id);
     }
 
     fn find_visible_decl_before_offset(&self, name: &str, offset: TextSize) -> Option<&Decl> {
-        find_visible_decl(&self.decls, &self.scopes, name, offset)
+        self.names.find(&self.decls, name, offset)
     }
 }
 

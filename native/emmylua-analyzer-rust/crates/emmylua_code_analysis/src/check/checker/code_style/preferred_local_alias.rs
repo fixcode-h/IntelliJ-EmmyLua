@@ -133,7 +133,7 @@ fn runtime_member_id(
     facts
         .members_of_owner_named(&owner, name)
         .find(|member| member.value_syntax.is_some())
-        .map(|member| member.id.clone())
+        .map(|member| member.id())
 }
 
 /// Root name declaration of a pure dot-chain expression.
