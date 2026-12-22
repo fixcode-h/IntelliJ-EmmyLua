@@ -45,4 +45,23 @@ class CompositeLuaDebugBackendTest {
         val stale = runCatching { composite.getVariables(VariablesRequest("gone:0", VariableScope.LOCALS, null, null, 1, 10)).get() }
         assertEquals(ErrorCode.STALE_REFERENCE, ((stale.exceptionOrNull() as ExecutionException).cause as LuaDebugBackendException).code)
     }
+
+    @Test
+    fun `多个项目的输出按序号合并，游标接着翻不漏`() {
+        fun entry(seq: Long, session: String) = OutputEntry(seq, 0, session, OutputCategory.STDOUT, "$session $seq")
+        a.output.clear()
+        b.output.clear()
+        (1L..20L step 2).forEach { a.output += entry(it, "sa") }
+        (2L..20L step 2).forEach { b.output += entry(it, "sb") }
+        assertEquals((16L..20L).toList(), composite.getOutput(null, 0, 5).entries.map { it.seq })
+        val seen = ArrayList<Long>()
+        var cursor = 3L
+        while (true) {
+            val page = composite.getOutput(null, cursor, 4)
+            if (page.entries.isEmpty()) break
+            seen += page.entries.map { it.seq }
+            cursor = page.nextSeq
+        }
+        assertEquals((4L..20L).toList(), seen)
+    }
 }

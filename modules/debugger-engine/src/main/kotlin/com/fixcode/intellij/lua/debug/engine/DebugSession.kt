@@ -170,6 +170,8 @@ class DebugSession(
     }
 
     fun output(sinceSeq: Long = 0, limit: Int = Int.MAX_VALUE): List<Sequenced<OutputEvent>> = outputLog.since(sinceSeq, limit)
+    /** 最新的 [limit] 条输出（从旧到新）。 */
+    fun latestOutput(limit: Int): List<Sequenced<OutputEvent>> = outputLog.latest(limit)
     fun breakpointHits(sinceSeq: Long = 0, limit: Int = Int.MAX_VALUE): List<Sequenced<BreakpointHitEvent>> = hitLog.since(sinceSeq, limit)
 
     // =====================================================================

@@ -384,6 +384,15 @@ class LuaDebugToolsTest {
     }
 
     @Test
+    fun `output 不带游标时给最新的，不是会话刚开始的`() {
+        backend.addSession()
+        (2L..500L).forEach { backend.output += OutputEntry(it, it, "s1", OutputCategory.STDOUT, "line $it") }
+        val r = client.call(I, mapOf("action" to "output"))
+        assertEquals("line 500", ((r["items"] as List<*>).last() as Map<*, *>)["text"])
+        assertEquals(500L, r["next"])
+    }
+
+    @Test
     fun `reload 按控制确认，模块名宽松，结果按 UE 进程给出`() {
         val r = client.call(S, mapOf("action" to "reload", "modules" to listOf("UI/BagPanel.lua", "Broken")))
         assertFalse(r.raw, r.isError)

@@ -174,9 +174,9 @@ class FakeBackend : LuaDebugBackend {
         return CompletableFuture.completedFuture(VariableInfo(request.path, "number", request.value))
     }
 
-    override fun getOutput(sessionId: String?, sinceSeq: Long, limit: Int) = OutputPage(
-        listOf(OutputEntry(1, 0, "s1", OutputCategory.STDOUT, "hello")).filter { it.seq > sinceSeq }, 1,
-    )
+    val output = CopyOnWriteArrayList(listOf(OutputEntry(1, 0, "s1", OutputCategory.STDOUT, "hello")))
+
+    override fun getOutput(sessionId: String?, sinceSeq: Long, limit: Int) = OutputPage.of(output.filter { it.seq > sinceSeq }, sinceSeq, limit)
 
     override fun getProbeHits(breakpointId: String?, sinceSeq: Long, limit: Int) = ProbeHitPage(emptyList(), sinceSeq)
 

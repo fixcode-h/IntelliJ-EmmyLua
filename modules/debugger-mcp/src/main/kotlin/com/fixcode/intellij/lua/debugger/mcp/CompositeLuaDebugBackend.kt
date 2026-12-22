@@ -158,12 +158,7 @@ class CompositeLuaDebugBackend(private val members: () -> List<Member>) : LuaDeb
 
     override fun getOutput(sessionId: String?, sinceSeq: Long, limit: Int): OutputPage {
         if (sessionId != null) return bySession(sessionId).getOutput(sessionId, sinceSeq, limit)
-        val members = all()
-        if (members.size == 1) return members[0].backend.getOutput(null, sinceSeq, limit)
-        // 各项目的 seq 各自递增，合并后游标只在单项目时精确；多项目时按时间排序后截取
-        val pages = members.map { it.backend.getOutput(null, sinceSeq, limit) }
-        val entries = pages.flatMap { it.entries }.sortedBy { it.timestampMillis }.takeLast(limit)
-        return OutputPage(entries, pages.maxOfOrNull { it.nextSeq } ?: sinceSeq)
+        return OutputPage.of(all().flatMap { it.backend.getOutput(null, sinceSeq, limit).entries }, sinceSeq, limit)
     }
 
     override fun startProfile(sessionId: String, vmId: String?, durationMs: Int) = bySession(sessionId).startProfile(sessionId, vmId, durationMs)
@@ -173,13 +168,8 @@ class CompositeLuaDebugBackend(private val members: () -> List<Member>) : LuaDeb
 
     override fun getErrors(sessionId: String) = bySession(sessionId).getErrors(sessionId)
 
-    override fun getProbeHits(breakpointId: String?, sinceSeq: Long, limit: Int): ProbeHitPage {
-        val members = all()
-        if (members.size == 1) return members[0].backend.getProbeHits(breakpointId, sinceSeq, limit)
-        val pages = members.map { it.backend.getProbeHits(breakpointId, sinceSeq, limit) }
-        val hits = pages.flatMap { it.hits }.sortedBy { it.timestampMillis }.take(limit)
-        return ProbeHitPage(hits, pages.maxOfOrNull { it.nextSeq } ?: sinceSeq)
-    }
+    override fun getProbeHits(breakpointId: String?, sinceSeq: Long, limit: Int): ProbeHitPage =
+        ProbeHitPage.of(all().flatMap { it.backend.getProbeHits(breakpointId, sinceSeq, limit).hits }, sinceSeq, limit)
 
     /** 给了文件时按第一个文件所属的项目发（UE 项目根从项目目录往上找）；否则发给当前焦点项目。 */
     override fun reloadModules(request: ReloadRequest): CompletableFuture<ReloadResult> =

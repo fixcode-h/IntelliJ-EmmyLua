@@ -104,7 +104,10 @@ interface LuaDebugBackend {
     fun setVariable(request: SetVariableRequest): CompletableFuture<VariableInfo> =
         CompletableFuture.failedFuture(LuaDebugBackendException(ErrorCode.NOT_SUPPORTED, "这个调试引擎不支持修改变量。"))
 
-    /** 调试器日志、print 输出、Lua 错误；seq 单调递增，sessionId 为空表示所有会话。 */
+    /**
+     * 调试器日志、print 输出、Lua 错误，sessionId 为空表示所有会话。seq 在所有会话里共用、单调递增。
+     * [sinceSeq] 为 0 时给最新的 [limit] 条，否则从它往后给最旧的 [limit] 条（接着翻不会漏）。
+     */
     fun getOutput(sessionId: String?, sinceSeq: Long, limit: Int): OutputPage
 
     fun getProbeHits(breakpointId: String?, sinceSeq: Long, limit: Int): ProbeHitPage
@@ -473,7 +476,16 @@ data class OutputEntry(
     val vmId: String? = null,
 )
 
-data class OutputPage(val entries: List<OutputEntry>, val nextSeq: Long)
+data class OutputPage(val entries: List<OutputEntry>, val nextSeq: Long) {
+    companion object {
+        /** 把几个会话、几个项目各自取的输出合成一页（规则见 [LuaDebugBackend.getOutput]）。 */
+        fun of(entries: List<OutputEntry>, sinceSeq: Long, limit: Int): OutputPage {
+            val sorted = entries.sortedBy { it.seq }
+            val page = if (sinceSeq == 0L) sorted.takeLast(limit) else sorted.take(limit)
+            return OutputPage(page, page.lastOrNull()?.seq ?: sinceSeq)
+        }
+    }
+}
 
 data class ProbeHit(
     val seq: Long,
@@ -487,7 +499,15 @@ data class ProbeHit(
     val values: Map<String, String>,
 )
 
-data class ProbeHitPage(val hits: List<ProbeHit>, val nextSeq: Long)
+data class ProbeHitPage(val hits: List<ProbeHit>, val nextSeq: Long) {
+    companion object {
+        /** 把几个会话、几个项目各自取的命中合成一页：从 [sinceSeq] 往后最旧的 [limit] 条。 */
+        fun of(hits: List<ProbeHit>, sinceSeq: Long, limit: Int): ProbeHitPage {
+            val page = hits.sortedBy { it.seq }.take(limit)
+            return ProbeHitPage(page, page.lastOrNull()?.seq ?: sinceSeq)
+        }
+    }
+}
 
 data class SourceLine(val line: Int, val text: String)
 
