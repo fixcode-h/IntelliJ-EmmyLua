@@ -90,6 +90,7 @@ cd native/emmylua-analyzer-rust && cargo test -p emmylua_ls -p emmylua_code_anal
 | 多线程：类型、成员、声明、弃用几个工作区索引同时建，成员按文件分到各核整理、按文件顺序合并；引用索引的两半同时建；目录并行遍历（`vfs/loader.rs` 的 `Walk`，顺序和单线程先序遍历一样，软链接成环会停）；准备插入的行索引并行算；`emmylua_check` 按批并行诊断、按顺序输出（带 `--profile` 时仍逐个查） | 19295 个文件：工作区索引 270 → 70 毫秒，遍历加读文件 177 → 145 毫秒，内存不变 |
 | 查找重新解析出来的语法树超过 2 MB 源码时，10 秒后释放一次（`release_rebuilt_trees_later`；诊断整个工作区时由诊断自己释放） | 原来查一次引用就多占几百 MB，不再还 |
 | 查引用、重命名成员：同一字段的所有声明（`@field`、`T.x =`、各文件里的 `self.x =`）算一个（`declarations_of_member`）；除了引用索引按名字认得的，再按类型解析文本里用到这个名字的地方（`member_uses_in`）；`require("ui/uimanager")` 这种写法按模块解析；`self.x = Mgr:get()` 不再当成 `Mgr` 的别名。重命名改全工程（库文件不动），别的表的同名字段不动 | 引用索引只认 `self`、类名这类接收者，`---@param w Window` 的 `w:show()` 查不到；重命名成员只改声明所在的文件，还会顺手改掉同名的别的字段。koreader 的 `UIManager:show` 重命名 4 → 1085 处 |
+| `textDocument/documentSymbol` 重写：只看语法树、不推类型，表的字段、函数里的函数按层级放；方法名带冒号（`M:Show`）、种类是 Method，`detail` 是参数表或初值；`M.x = …` 也列；函数里的普通局部变量、数据表的 `[1] = …` 行不列 | 上游主干给的是一整层平铺的：冒号方法写成 `M.Show`、没有参数、局部函数列两遍、每个局部变量都推一次类型。插件的 `lua_code`（Agent 找代码）第一次要问遍所有文件，9000 个文件 6.9 → 约 4 秒，还把函数里的局部变量当成文件的声明 |
 | 按模板字符串补全类名（`` `T` ``）不再逐个比对去重 | 类有几万个时是平方级 |
 | 回归把关加 `stress` 语料（`tools/regression/gen_stress_workspace.py`，12 种极端写法），`regression_bench` 多量一份和 emmylua 无关的固定计算（`calibrate_ms`），时间按它折算 | 上面这些平方级在正常项目里看不出来；GitHub 的机器快慢能差近一倍，慢机器会误报 |
 

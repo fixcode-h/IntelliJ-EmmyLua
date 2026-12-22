@@ -11,8 +11,8 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 假的 emmylua_ls：文件内容和符号都手写，形状照 emmylua_ls 0.25.1 的真实回包
- * （`M:OnButtonClicked` 这样的全名、参数作为函数的子项、表构造里的字段作为表的子项）。
+ * 假的 emmylua_ls：文件内容和符号都手写，形状照 emmylua_ls 的真实回包
+ * （`M:OnButtonClicked` 这样的全名、参数表在 detail、表构造里的字段作为表的子项）。
  */
 class FakeCodeBackend(override val projectName: String = "Game", val root: String = "/work/Game") : LuaCodeBackend {
     class Entry(val file: LuaFile, val text: String, @Volatile var symbols: List<DocSymbol>?)
@@ -95,7 +95,7 @@ class FakeCodeBackend(override val projectName: String = "Game", val root: Strin
         fun mainPanelSymbols() = listOf(
             DocSymbol("M", 5, null, 2, 0),
             DocSymbol("helper", 16, "1", 4, 0),
-            DocSymbol("M:OnButtonClicked", 12, "(btn, idx)", 6, 9, listOf(DocSymbol("btn", 13, null, 6, 27))),
+            DocSymbol("M:OnButtonClicked", 6, "(btn, idx)", 6, 9),
             DocSymbol("M.Show", 12, "(x)", 10, 9),
             DocSymbol("localFn", 12, "(a)", 13, 15),
             DocSymbol("GlobalHelper", 12, "(a, b)", 15, 9),
@@ -112,7 +112,7 @@ class FakeCodeBackend(override val projectName: String = "Game", val root: Strin
 
         fun gunSymbols() = listOf(
             DocSymbol("Gun", 5, null, 0, 0),
-            DocSymbol("Gun:Fire", 12, "(target)", 1, 9),
+            DocSymbol("Gun:Fire", 6, "(target)", 1, 9),
             DocSymbol("GunConfig", 19, null, 4, 0, listOf(DocSymbol("damage", 8, null, 4, 14))),
         )
     }
