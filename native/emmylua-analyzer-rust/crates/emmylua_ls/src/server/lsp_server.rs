@@ -5,12 +5,12 @@ use tokio::sync::oneshot;
 
 use crate::context;
 
-use super::connection::AsyncConnection;
+use super::connection::ClientConnection;
 use super::message_processor::ServerMessageProcessor;
 
 /// LSP Server manages the entire server lifecycle
 pub(super) struct LspServer {
-    pub(super) connection: AsyncConnection,
+    pub(super) connection: ClientConnection,
     pub(super) server_context: context::ServerContext,
     pub(super) processor: ServerMessageProcessor,
 }
@@ -18,12 +18,12 @@ pub(super) struct LspServer {
 impl LspServer {
     /// Create a new LSP server instance
     pub(super) fn new(
-        connection: AsyncConnection,
+        connection: ClientConnection,
         params: &InitializeParams,
         init_rx: oneshot::Receiver<()>,
     ) -> Self {
         let server_context =
-            context::ServerContext::new(connection.connection.clone(), params.capabilities.clone());
+            context::ServerContext::new(connection.outbox().clone(), params.capabilities.clone());
 
         Self {
             connection,
@@ -97,11 +97,11 @@ impl LspServer {
                         _ => None,
                     };
                     if let Some(response) = ping {
-                        self.connection.send(response.into())?;
+                        self.connection.send(response);
                     } else if let Some(response) = self.processor.cancel_pending(&msg) {
                         // IntelliJ-EmmyLua: a request cancelled while still queued is
                         // answered now instead of running after the workspace loads.
-                        self.connection.send(response.into())?;
+                        self.connection.send(response);
                     } else if self.processor.can_process_during_init(&msg) {
                         self.processor
                             .handle_message(msg, &mut self.connection, &mut self.server_context)

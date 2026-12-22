@@ -3,10 +3,13 @@ mod error;
 mod lsp_server;
 mod main_loop;
 mod message_processor;
+mod transport;
 
-pub use connection::AsyncConnection;
 pub use error::ExitError;
 pub use message_processor::log_requests_enabled;
+pub use transport::Outbox;
+#[cfg(all(test, feature = "slow-tests"))]
+pub use transport::next_message;
 
 use lsp_types::InitializeParams;
 use std::error::Error;
@@ -14,24 +17,23 @@ use std::error::Error;
 use crate::cmd_args::{self, CmdArgs};
 use crate::handlers::server_capabilities;
 
+use connection::ClientConnection;
+
 const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 const CRATE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[allow(unused)]
 pub async fn run_ls(cmd_args: CmdArgs) -> Result<(), Box<dyn Error + Sync + Send>> {
-    let (connection, threads) = match cmd_args.communication {
-        cmd_args::Communication::Stdio => ::lsp_server::Connection::stdio(),
-        cmd_args::Communication::Tcp => {
-            let port = cmd_args.port;
-            let ip = cmd_args.ip.clone();
-            let addr = (ip.as_str(), port);
-            ::lsp_server::Connection::listen(addr).unwrap()
-        }
+    let (outbox, receiver, threads) = match cmd_args.communication {
+        cmd_args::Communication::Stdio => transport::stdio()?,
+        cmd_args::Communication::Tcp => transport::listen((cmd_args.ip.as_str(), cmd_args.port))?,
     };
+    let mut connection = ClientConnection::new(outbox, receiver);
 
-    let (id, params) = connection.initialize_start()?;
+    let (id, params) = connection.initialize_start().await?;
     let initialization_params: InitializeParams = serde_json::from_value(params).unwrap();
-    let server_capabilities = server_capabilities(&initialization_params.capabilities);
+    let server_capabilities =
+        serde_json::to_value(server_capabilities(&initialization_params.capabilities))?;
     let initialize_data = serde_json::json!({
         "capabilities": server_capabilities,
         "serverInfo": {
@@ -40,11 +42,9 @@ pub async fn run_ls(cmd_args: CmdArgs) -> Result<(), Box<dyn Error + Sync + Send
         }
     });
 
-    connection.initialize_finish(id, initialize_data)?;
+    connection.initialize_finish(id, initialize_data).await?;
 
-    // Create async connection wrapper
-    let async_connection = AsyncConnection::from_sync(connection);
-    main_loop::main_loop(async_connection, initialization_params, cmd_args).await?;
+    main_loop::main_loop(connection, initialization_params, cmd_args).await?;
     // IntelliJ-EmmyLua: the writer thread only ends once every sender is gone,
     // and a workspace load still running after an early shutdown keeps one.
     // The client already has the shutdown reply, so wait briefly, not forever.

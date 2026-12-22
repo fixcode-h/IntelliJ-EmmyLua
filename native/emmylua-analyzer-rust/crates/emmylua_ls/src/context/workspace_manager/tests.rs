@@ -1,7 +1,8 @@
 use super::*;
 use crate::context::{ServerContext, ServerContextSnapshot};
+use crate::server::{Outbox, next_message};
 use emmylua_code_analysis::Emmyrc;
-use lsp_server::{Connection, Message};
+use lsp_server::Message;
 use lsp_types::{
     ClientCapabilities, DidChangeWatchedFilesClientCapabilities, PublishDiagnosticsParams,
     WorkspaceClientCapabilities,
@@ -11,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
     sync::atomic::{AtomicU64, Ordering},
+    sync::mpsc::Receiver,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -85,7 +87,7 @@ fn dynamic_watch_capabilities() -> ClientCapabilities {
     }
 }
 
-fn collect_watch_registration_methods(client: &Connection, expected: usize) -> Vec<String> {
+fn collect_watch_registration_methods(client: &Receiver<String>, expected: usize) -> Vec<String> {
     let mut methods = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(5);
 
@@ -96,15 +98,15 @@ fn collect_watch_registration_methods(client: &Connection, expected: usize) -> V
         }
 
         let remaining = deadline.saturating_duration_since(now);
-        match client.receiver.recv_timeout(remaining) {
-            Ok(Message::Request(request))
+        match next_message(client, remaining) {
+            Some(Message::Request(request))
                 if request.method == "client/registerCapability"
                     || request.method == "client/unregisterCapability" =>
             {
                 methods.push(request.method);
             }
-            Ok(_) => {}
-            Err(_) => break,
+            Some(_) => {}
+            None => break,
         }
     }
 
@@ -113,15 +115,15 @@ fn collect_watch_registration_methods(client: &Connection, expected: usize) -> V
 
 #[allow(dead_code)]
 fn recv_publish_diagnostics_for_uri(
-    client: &Connection,
+    client: &Receiver<String>,
     uri: &Uri,
     timeout: Duration,
 ) -> Option<PublishDiagnosticsParams> {
     let deadline = Instant::now() + timeout;
 
     while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
-        match client.receiver.recv_timeout(remaining) {
-            Ok(Message::Notification(notification))
+        match next_message(client, remaining) {
+            Some(Message::Notification(notification))
                 if notification.method == "textDocument/publishDiagnostics" =>
             {
                 let params: PublishDiagnosticsParams =
@@ -130,8 +132,8 @@ fn recv_publish_diagnostics_for_uri(
                     return Some(params);
                 }
             }
-            Ok(_) => {}
-            Err(_) => break,
+            Some(_) => {}
+            None => break,
         }
     }
 
@@ -170,8 +172,8 @@ async fn apply_workspace_reload_rebuilds_external_root_watchers() {
     let external_library = TestWorkspace::new();
     let library_root = external_library.path("runtime/lua/vim");
     fs::create_dir_all(&library_root).unwrap();
-    let (server, client) = Connection::memory();
-    let context = ServerContext::new(Arc::new(server), dynamic_watch_capabilities());
+    let (outbox, client) = Outbox::new();
+    let context = ServerContext::new(outbox, dynamic_watch_capabilities());
     let snapshot = context.snapshot();
     let workspace_folders = vec![WorkspaceFolder::new(workspace.root.clone(), false)];
 
@@ -230,8 +232,8 @@ async fn apply_workspace_reload_rebuilds_external_root_watchers() {
 //         ),
 //     )
 //     .unwrap();
-//     let (server, _client) = Connection::memory();
-//     let context = ServerContext::new(Arc::new(server), dynamic_watch_capabilities());
+//     let (outbox, _client) = Outbox::new();
+//     let context = ServerContext::new(outbox, dynamic_watch_capabilities());
 //     let snapshot = context.snapshot();
 
 //     {
@@ -276,8 +278,8 @@ async fn apply_workspace_reload_rebuilds_external_root_watchers() {
 //     let extra_workspace = TestWorkspace::new();
 //     let extra_file = extra_workspace.write_file("lua/shared.lua");
 //     let extra_uri = file_path_to_uri(&extra_file).unwrap();
-//     let (server, _client) = Connection::memory();
-//     let context = ServerContext::new(Arc::new(server), ClientCapabilities::default());
+//     let (outbox, _client) = Outbox::new();
+//     let context = ServerContext::new(outbox, ClientCapabilities::default());
 //     let snapshot = context.snapshot();
 //     let workspace_folders = vec![WorkspaceFolder::new(workspace.root.clone(), false)];
 
@@ -322,8 +324,8 @@ async fn apply_workspace_reload_rebuilds_external_root_watchers() {
 //     let library_root = external_library.path("runtime/lua/vim");
 //     let library_file = external_library.write_file("runtime/lua/vim/shared.lua");
 //     let library_uri = file_path_to_uri(&library_file).unwrap();
-//     let (server, client) = Connection::memory();
-//     let context = ServerContext::new(Arc::new(server), ClientCapabilities::default());
+//     let (outbox, client) = Outbox::new();
+//     let context = ServerContext::new(outbox, ClientCapabilities::default());
 //     let snapshot = context.snapshot();
 //     let workspace_folders = vec![WorkspaceFolder::new(workspace.root.clone(), false)];
 
@@ -385,8 +387,8 @@ async fn apply_workspace_reload_rebuilds_external_root_watchers() {
 //     let library_file = external_library.write_file("runtime/lua/vim/shared.lua");
 //     let library_uri = file_path_to_uri(&library_file).unwrap();
 //     let unsaved_text = "return 'open-buffer'\n";
-//     let (server, _client) = Connection::memory();
-//     let context = ServerContext::new(Arc::new(server), ClientCapabilities::default());
+//     let (outbox, _client) = Outbox::new();
+//     let context = ServerContext::new(outbox, ClientCapabilities::default());
 //     let snapshot = context.snapshot();
 //     let workspace_folders = vec![WorkspaceFolder::new(workspace.root.clone(), false)];
 

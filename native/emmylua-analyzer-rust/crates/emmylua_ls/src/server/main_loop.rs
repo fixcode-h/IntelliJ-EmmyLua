@@ -5,11 +5,11 @@ use tokio::sync::oneshot;
 use crate::cmd_args::CmdArgs;
 use crate::handlers::initialized_handler;
 
-use super::connection::AsyncConnection;
+use super::connection::ClientConnection;
 use super::lsp_server::LspServer;
 
 pub(super) async fn main_loop(
-    connection: AsyncConnection,
+    connection: ClientConnection,
     params: InitializeParams,
     cmd_args: CmdArgs,
 ) -> Result<(), Box<dyn Error + Sync + Send>> {

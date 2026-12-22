@@ -7,7 +7,7 @@ use crate::handlers::{
     main_loop_ping, on_notification_handler, on_request_handler, on_response_handler,
 };
 
-use super::connection::AsyncConnection;
+use super::connection::ClientConnection;
 
 /// Server initialization and message processing state
 pub(super) struct ServerMessageProcessor {
@@ -72,7 +72,7 @@ impl ServerMessageProcessor {
     pub(super) async fn process_message(
         &mut self,
         msg: Message,
-        connection: &mut AsyncConnection,
+        connection: &mut ClientConnection,
         server_context: &mut context::ServerContext,
     ) -> Result<bool, Box<dyn Error + Sync + Send>> {
         // During normal operation, process all messages
@@ -105,7 +105,7 @@ impl ServerMessageProcessor {
     /// Process all pending messages after initialization
     pub(super) async fn process_pending_messages(
         &mut self,
-        connection: &mut AsyncConnection,
+        connection: &mut ClientConnection,
         server_context: &mut context::ServerContext,
     ) -> Result<bool, Box<dyn Error + Sync + Send>> {
         let messages = std::mem::take(&mut self.pending_messages);
@@ -121,7 +121,7 @@ impl ServerMessageProcessor {
     pub(super) async fn handle_message(
         &self,
         msg: Message,
-        connection: &mut AsyncConnection,
+        connection: &mut ClientConnection,
         server_context: &mut context::ServerContext,
     ) -> Result<bool, Box<dyn Error + Sync + Send>> {
         log_message_in(&msg);
@@ -129,7 +129,7 @@ impl ServerMessageProcessor {
             Message::Request(req) => {
                 // IntelliJ-EmmyLua: `emmy.ping` is answered here, ahead of the handlers.
                 if let Some(response) = main_loop_ping(&req, false) {
-                    connection.send(response.into())?;
+                    connection.send(response);
                     return Ok(false);
                 }
                 if connection.handle_shutdown(&req).await? {
