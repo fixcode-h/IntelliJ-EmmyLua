@@ -29,7 +29,7 @@ use crate::FileId;
 use crate::types::{GenericInstanceRef, StrTplRef};
 use emmylua_parser::{
     BinaryOperator, LuaAstNode, LuaCallExpr, LuaClosureExpr, LuaDocType, LuaExpr, LuaIndexExpr,
-    LuaLiteralExpr, LuaLiteralToken, LuaReturnStat, LuaSyntaxId, LuaSyntaxTree,
+    LuaLiteralExpr, LuaLiteralToken, LuaReturnStat, LuaSyntaxId, LuaSyntaxKind, LuaSyntaxTree,
     LuaTypeBinaryOperator, LuaVersionCondition, UnaryOperator,
 };
 use rowan::{TextRange, TextSize};
@@ -2449,6 +2449,9 @@ pub(crate) fn member_type(
             }
             _ => {
                 let shell = expr_type_of(db, file_id, config, value_syntax);
+                if is_nil_literal(value_syntax, &shell) {
+                    return type_of_other_writes(db, config, member, shell);
+                }
                 if !shell.is_unknown() {
                     return shell;
                 }
@@ -2461,6 +2464,58 @@ pub(crate) fn member_type(
     }
 
     TypeShell::None
+}
+
+pub(super) fn is_nil_literal(value: LuaSyntaxId, shell: &TypeShell) -> bool {
+    matches!(value.get_kind(), LuaSyntaxKind::LiteralExpr)
+        && matches!(shell, TypeShell::Primitive(PrimitiveType::Nil))
+}
+
+/// IntelliJ-EmmyLua: `self.timer = nil` in a constructor only says that the field exists.
+/// What it holds is what its other writes give it, or `nil`.
+fn type_of_other_writes(
+    db: &SemanticDatabase,
+    config: &Emmyrc,
+    member: &Member,
+    nil: TypeShell,
+) -> TypeShell {
+    let mut result = TypeShell::None;
+    let mut unknown = false;
+    for other in members_of_owner_key(db, &member.owner, &member.key).iter() {
+        let Some(facts) = db.file_facts_of(other.file_id) else {
+            continue;
+        };
+        let Some(other_member) = facts.member_by_id(&other.id) else {
+            continue;
+        };
+        if other.id == member.id() {
+            continue;
+        }
+        if other_member.doc_type_syntax.is_none()
+            && let Some(value) = other_member.value_syntax
+            && is_nil_literal(value, &expr_type_of(db, other.file_id, config, value))
+        {
+            continue;
+        }
+        let shell = match member_type(db, other.file_id, config, other.id.clone()) {
+            TypeShell::Multi(slots) => slots.into_iter().next().unwrap_or(TypeShell::None),
+            shell => shell,
+        };
+        // An annotated write says it for all of them.
+        if other_member.doc_type_syntax.is_some() && !shell.is_unknown() {
+            result = shell;
+            unknown = false;
+            break;
+        }
+        unknown |= shell.is_unknown();
+        result.merge(shell);
+    }
+    // A shell cannot say "this or something unknown".
+    if unknown {
+        return TypeShell::None;
+    }
+    result.merge(nil);
+    result
 }
 
 /// Direct member names of a local declaration (completion candidates).
@@ -3435,7 +3490,7 @@ fn expr_type_index(
     // Generic instantiation `Box<number>`: member types contain `Generic(T)`, substitute with actual args.
     if let TypeShell::GenericInstance(ins) = &prefix_shell {
         if let Some(def) = resolve_type_def(db, file, SmolStr::new(ins.name.as_str())) {
-            if let Some(shell) = member_type_via_owner(db, config, &def.id, &name) {
+            if let Some(shell) = member_type_via_owner(db, config, &def.id, &member_use.key) {
                 let substituted = substitute_generics(&shell, &def.generic_params, &ins.args);
                 if !substituted.is_unknown() {
                     return substituted;
@@ -3449,7 +3504,7 @@ fn expr_type_index(
             FileId::new(table_id.file_id),
             TextRange::new(TextSize::from(table_id.start), TextSize::from(table_id.end)),
         );
-        if let Some(shell) = member_type_via_owner(db, config, &owner, &name) {
+        if let Some(shell) = member_type_via_owner(db, config, &owner, &member_use.key) {
             return shell;
         }
     }
@@ -3469,10 +3524,12 @@ fn expr_type_index(
         let is_class_instance = resolve_type_def(db, file, type_name.clone())
             .is_some_and(|def| def.kind == TypeDefKind::Class);
         if prefix_is_class_table || !is_class_instance {
-            if let Some(shell) = member_type_via_owner(db, config, &named_owner, &name) {
+            if let Some(shell) = member_type_via_owner(db, config, &named_owner, &member_use.key) {
                 return shell;
             }
-        } else if let Some(shell) = member_type_via_owner_method(db, config, &named_owner, &name) {
+        } else if let Some(shell) =
+            member_type_via_owner_method(db, config, &named_owner, &member_use.key)
+        {
             return shell;
         }
         // Inherited @fields (in-file class definitions).
@@ -3541,14 +3598,11 @@ fn member_type_via_owner(
     db: &SemanticDatabase,
     config: &Emmyrc,
     owner: &SemanticId,
-    name: &str,
+    key: &LuaMemberKey,
 ) -> Option<TypeShell> {
     // Union of dual identities: same-name type (@field) + runtime value (member declaration).
     for owner in resolve_owner_set(db, owner.clone()) {
-        for member in members_of_owner(db, owner).iter().cloned() {
-            if member.name != name {
-                continue;
-            }
+        for member in members_of_owner_key(db, &owner, key).iter().cloned() {
             let shell = member_type(db, member.file_id, config, member.id);
             if !shell.is_unknown() {
                 return Some(shell);
@@ -3564,13 +3618,10 @@ fn member_type_via_owner_method(
     db: &SemanticDatabase,
     config: &Emmyrc,
     owner: &SemanticId,
-    name: &str,
+    key: &LuaMemberKey,
 ) -> Option<TypeShell> {
     for resolved in resolve_owner_set(db, owner.clone()) {
-        for member in members_of_owner(db, resolved).iter().cloned() {
-            if member.name != name {
-                continue;
-            }
+        for member in members_of_owner_key(db, &resolved, key).iter().cloned() {
             let member_facts = db.file_facts_of(member.file_id)?;
             let Some(member_def) = member_facts.member_by_id(&member.id) else {
                 continue;

@@ -990,8 +990,8 @@ pub(super) fn type_of_expr_at_node(
                     let key = member_key_from_index_expr(model, index_expr)?;
                     model
                         .member_infos_with_key(&prefix_ty, &key)
-                        .into_iter()
-                        .find_map(|info| info.id)
+                        .iter()
+                        .find_map(|info| info.id.clone())
                 })
             {
                 let mut member_ty = if let Some(flow_tree) = model.flow_tree()
@@ -4404,7 +4404,7 @@ fn widen_consts_to_target(model: &SemanticModel, ty: LuaType, target: &LuaType) 
 }
 
 /// After generic binding substitution, widen literal constants to their base type (`1` → `integer`).
-fn widen_const_type(ty: LuaType) -> LuaType {
+pub(super) fn widen_const_type(ty: LuaType) -> LuaType {
     match ty {
         LuaType::IntegerConst(_) | LuaType::DocIntegerConst(_) => LuaType::Integer,
         LuaType::FloatConst(_) => LuaType::Number,

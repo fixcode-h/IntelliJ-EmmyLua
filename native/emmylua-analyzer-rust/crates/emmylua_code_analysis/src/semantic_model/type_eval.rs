@@ -421,16 +421,30 @@ pub(super) fn map_type(
                     values.push(result);
                     continue;
                 }
-                let mut children = Vec::new();
-                map_alias_children(ty, &mut |child| {
-                    children.push(child);
-                    child.clone()
-                });
+                let children: Vec<&LuaType> = match ty {
+                    LuaType::Union(union) => union.iter().collect(),
+                    _ => {
+                        let mut children = Vec::new();
+                        map_alias_children(ty, &mut |child| {
+                            children.push(child);
+                            child.clone()
+                        });
+                        children
+                    }
+                };
                 pending.push(Task::Rebuild(ty, children.len()));
                 pending.extend(children.into_iter().rev().map(Task::Enter));
             }
             Task::Rebuild(ty, count) => {
-                let mut children = values.split_off(values.len() - count).into_iter();
+                let children = values.split_off(values.len() - count);
+                // The rows of a data table are a union of thousands of literals.
+                if let LuaType::Union(union) = ty
+                    && union.iter().eq(children.iter())
+                {
+                    values.push(ty.clone());
+                    continue;
+                }
+                let mut children = children.into_iter();
                 values.push(map_alias_children(ty, &mut |_| {
                     children.next().expect("each child has a result")
                 }));

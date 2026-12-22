@@ -270,6 +270,37 @@ mod tests {
         Ok(())
     }
 
+    /// `self.timer = nil` in the constructor only declares the field; the call resolves on what
+    /// the other writes put there.
+    #[gtest]
+    fn test_goto_method_on_field_first_set_to_nil() -> Result<()> {
+        for (i, writes) in [
+            "self.timer = NewTimer()",
+            "self.timer = id\n self.timer = NewTimer()",
+            "self.timer = NewTimer()\n self.timer = id",
+            "---@type Timer\n self.timer = id",
+            "self.timer = { Other = 1 }\n self.timer = NewTimer()",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let mut ws = ProviderVirtualWorkspace::new();
+            ws.def_file("timer.lua", "---@class Timer\nlocal Timer = {}\nfunction Timer:Stop()\nend\n---@return Timer\nfunction NewTimer() end\n");
+            let src = format!(
+                "local Panel = {{}}\nfunction Panel:Ctor()\n self.timer = nil\nend\nfunction Panel:Start(id)\n {writes}\nend\nfunction Panel:Update()\n self.timer:St<??>op()\nend\nreturn Panel\n"
+            );
+            let r = ws.check_definition(
+                &src,
+                vec![Expected {
+                    file: "timer.lua".to_string(),
+                    line: 2,
+                }],
+            );
+            assert!(r.is_ok(), "variant {i}: {writes}");
+        }
+        Ok(())
+    }
+
     #[gtest]
     fn test_goto_label_definition() -> Result<()> {
         let mut ws = ProviderVirtualWorkspace::new();

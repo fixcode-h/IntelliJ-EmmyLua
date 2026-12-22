@@ -353,10 +353,10 @@ pub(crate) fn member_info_impl(
         });
     }
     if let Some(info) = member_infos_with_key(model, prefix_type, key)
-        .into_iter()
+        .iter()
         .find(|info| &info.key == key)
     {
-        return Some(info);
+        return Some(info.clone());
     }
     // An anonymous table literal can supply missing members through the
     // `__index` function in `setmetatable(t, { __index = function ... end })`:
@@ -388,13 +388,24 @@ pub fn member_infos_with_key(
     model: &SemanticModel,
     prefix_type: &LuaType,
     key: &LuaMemberKey,
-) -> Vec<MemberInfo> {
-    dedup_by_key(member_infos_with_key_mode(
+) -> Rc<[MemberInfo]> {
+    let cache_key = (model.file_id(), prefix_type.clone(), key.clone());
+    if let Some(cached) = model.cache.borrow().member_infos_with_key.get(&cache_key) {
+        return cached.clone();
+    }
+    let since = model.cache.borrow().dependency_revision();
+    let infos: Rc<[MemberInfo]> = dedup_by_key(member_infos_with_key_mode(
         model,
         prefix_type,
         key,
         MemberCollectMode::Effective,
     ))
+    .into();
+    let mut cache = model.cache.borrow_mut();
+    if cache.dependency_revision() == since {
+        cache.member_infos_with_key.insert(cache_key, infos.clone());
+    }
+    infos
 }
 
 /// Members with the given key of a prefix type under the given collection mode.

@@ -22,6 +22,7 @@ use crate::semantic_db::def::{AccessPath, SemanticId};
 use crate::semantic_db::flow::FlowId;
 use crate::{FileId, LuaFunctionType, LuaType, LuaTypeDeclId, LuaTypeNode};
 
+use super::infer::callable::CallableCandidateSet;
 use super::infer::unify::TplBindings;
 use super::infer::vm::KnownCalls;
 use super::member::MemberInfo;
@@ -266,6 +267,9 @@ pub(crate) struct TraceStateKey {
     pub(crate) flow_id: u32,
 }
 
+/// Type, key and the member that the key was resolved to, if it was.
+pub(crate) type CallableMembersKey = (FileId, LuaType, LuaMemberKey, Option<SemanticId>);
+
 #[derive(Default)]
 pub(crate) struct TypeDefCache {
     /// None 表示尚未计算, Some 空列表表示已知没有父类型.
@@ -344,6 +348,11 @@ pub(crate) struct SemanticLocalCache {
     pub(crate) members_of_owner: HashMap<SemanticId, MemberList>,
     pub(crate) members_of_owner_key: HashMap<(SemanticId, LuaMemberKey), MemberList>,
     pub(crate) member_info: HashMap<(FileId, LuaType, LuaMemberKey), Option<MemberInfo>>,
+    /// `member::member_infos_with_key`: a field written in every method of a class has as
+    /// many definitions to go through, and every read of it asks.
+    pub(crate) member_infos_with_key: HashMap<(FileId, LuaType, LuaMemberKey), Rc<[MemberInfo]>>,
+    /// The overloads that `type.key` may be, see `CallableCandidateSet::from_prefix_type`.
+    pub(crate) callable_members: HashMap<CallableMembersKey, Rc<CallableCandidateSet>>,
     pub(crate) type_check: HashMap<(FileId, LuaType, LuaType, bool), CacheEntry<bool>>,
     pub(crate) callable_functions: HashMap<(FileId, LuaType), Vec<LuaFunctionType>>,
     /// Active alias instances, shared with queries called during expansion.

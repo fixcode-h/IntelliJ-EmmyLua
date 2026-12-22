@@ -93,7 +93,7 @@ fn check_index_expr(
     // `local a = require("mod"); a.newField = 1` is still an injection.
     let is_surface_member = semantic_model
         .member_infos_with_key(&export_ty, &key)
-        .into_iter()
+        .iter()
         .any(|info| info.file_id.is_none_or(|file_id| file_id == module_file));
     if is_surface_member {
         return;

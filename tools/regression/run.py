@@ -225,6 +225,7 @@ def run_bench(args, work):
             if p.returncode != 0:
                 raise RuntimeError(f"regression_bench failed on {name}:\n{p.stderr[-2000:]}")
             r = json.loads(p.stdout.strip().splitlines()[-1])
+            r.pop("files", None)
             best = r if best is None else {k: min(v, r.get(k, v)) for k, v in best.items()}
         results[name] = best
     return results

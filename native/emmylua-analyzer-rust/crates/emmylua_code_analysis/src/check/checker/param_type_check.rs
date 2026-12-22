@@ -178,7 +178,7 @@ fn index_expr_callable_candidates(
             ),
             None => CallableCandidateSet::from_prefix_type(semantic_model, &prefix_ty, &key),
         };
-        let mut candidates = candidates.into_candidates();
+        let mut candidates = candidates.candidates().to_vec();
         // A partial class can have both `@field` overloads and runtime methods on its local owner.
         let runtime_members = resolved
             .receiver

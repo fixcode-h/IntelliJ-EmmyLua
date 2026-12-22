@@ -1,5 +1,6 @@
 use super::flow::DeferredMemberRead;
 use super::prelude::*;
+use super::result_pack::ResultPack;
 use crate::LuaTypeIdentifier;
 use crate::semantic_db::TypeDefList;
 use crate::semantic_model::type_eval::substitute_named_refs;
@@ -1001,6 +1002,10 @@ impl<'db> SemanticModel<'db> {
             }
         }
 
+        if let Some(ty) = self.type_of_other_writes(member_file, member) {
+            return Some(ty);
+        }
+
         let shell = self.analysis().member_type(member_file, member.clone())?;
         let generic_names = self.member_generic_names(member_file, member);
         let ty = self
@@ -1016,6 +1021,64 @@ impl<'db> SemanticModel<'db> {
             ty
         };
         Some(ty)
+    }
+    /// `self.x = nil` with no annotation.
+    fn only_sets_nil(&self, def: &Member) -> bool {
+        Self::is_inferred_field(def)
+            && def.value_syntax.is_some_and(|value| {
+                matches!(value.get_kind(), LuaSyntaxKind::LiteralExpr)
+                    && self.analysis().is_nil_literal(def.file_id, value)
+            })
+    }
+
+    /// Known only from what is written to it.
+    fn is_inferred_field(def: &Member) -> bool {
+        def.doc_type_syntax.is_none() && !matches!(def.owner, SemanticId::TypeDef(_))
+    }
+
+    /// The definition of a member, in whichever file it is.
+    fn member_def(&self, member: Option<&SemanticId>) -> Option<&Member> {
+        let SemanticId::Member(key) = member? else {
+            return None;
+        };
+        self.file_facts_of(key.file_id)?.member_by_id(member?)
+    }
+
+    /// Whether nothing but its writes says what a member holds.
+    pub(crate) fn is_inferred_member(&self, member: Option<&SemanticId>) -> bool {
+        self.member_def(member).is_none_or(Self::is_inferred_field)
+    }
+
+    /// The type of a field whose first write only sets it to `nil`: what its other writes
+    /// give it, or `nil`; see `query::type_of_other_writes`. `None` when there are none.
+    fn type_of_other_writes(&self, file: FileId, member: &SemanticId) -> Option<LuaType> {
+        let facts = self.file_facts_of(file)?;
+        let def = facts.member_by_id(member)?;
+        if !self.only_sets_nil(def) {
+            return None;
+        }
+        let mut types = Vec::new();
+        for other in self.members_of_owner_key(&def.owner, &def.key).iter() {
+            let Some(other_def) = self
+                .file_facts_of(other.file_id)
+                .and_then(|facts| facts.member_by_id(&other.id))
+                .filter(|other_def| other.id != *member && !self.only_sets_nil(other_def))
+            else {
+                continue;
+            };
+            let ty = self.type_of_member(&other.id).unwrap_or(LuaType::Unknown);
+            // An annotated write says it for all of them.
+            if other_def.doc_type_syntax.is_some() && !matches!(ty, LuaType::Unknown) {
+                return Some(LuaType::from_vec(vec![ty, LuaType::Nil]));
+            }
+            let first = ResultPack::from_type(&ty, None).slot(0, true);
+            types.push(flow::widen_const_type(first.unwrap_or(ty)));
+        }
+        if types.is_empty() {
+            return None;
+        }
+        types.push(LuaType::Nil);
+        Some(LuaType::from_vec(types))
     }
     /// 表构造字段的来源由 facts 记录, 无需查找表节点或声明初始化表达式.
     pub(crate) fn is_initializer_table_field(&self, member_def: &Member) -> bool {
@@ -1292,7 +1355,7 @@ impl<'db> SemanticModel<'db> {
         &self,
         prefix_type: &LuaType,
         key: &LuaMemberKey,
-    ) -> Vec<member::MemberInfo> {
+    ) -> Rc<[member::MemberInfo]> {
         member::member_infos_with_key(self, prefix_type, key)
     }
     /// Members with the given key of a prefix type under the given collection mode.
@@ -1449,15 +1512,17 @@ impl<'db> SemanticModel<'db> {
         member: Option<&SemanticId>,
         target: LuaType,
     ) -> LuaType {
-        let inferred = match member {
-            Some(SemanticId::Member(key)) => self.file_facts_of(key.file_id),
-            _ => None,
+        // What the other writes give such a field is not a promise about the next one.
+        if let Some(def) = self.member_def(member)
+            && self.only_sets_nil(def)
+            && self
+                .members_of_owner_key(&def.owner, &def.key)
+                .iter()
+                .all(|other| self.is_inferred_member(Some(&other.id)))
+        {
+            return LuaType::Unknown;
         }
-        .and_then(|facts| facts.member_by_id(member?))
-        .is_none_or(|member| {
-            member.doc_type_syntax.is_none() && !matches!(member.owner, SemanticId::TypeDef(_))
-        });
-        if inferred {
+        if self.is_inferred_member(member) {
             widen_assignment_type(target)
         } else {
             target

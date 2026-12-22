@@ -422,6 +422,7 @@ fn check_member_assign(
         Some(member_id),
         semantic_model.type_of_member_assign_target_at(member_id, target_offset),
     );
+    let mut inferred = semantic_model.is_inferred_member(Some(member_id));
     // `t.x = value`: resolve_member first returns the synthesized member for this assignment; prefer the same-named member on the prefix's declared type.
     if let Some(facts) = semantic_model.file_facts()
         && let Some(member) = facts.member_by_id(member_id)
@@ -434,15 +435,17 @@ fn check_member_assign(
                 .type_of_decl_assign_target_at(&SemanticId::Decl(owner.clone()), target_offset);
             let key = member.key.clone();
             let infos = semantic_model.member_infos_with_key(&prefix_ty, &key);
-            let declared_ty = infos
-                .into_iter()
+            let declared = infos
+                .iter()
                 .find(|info| info.id.as_ref() != Some(member_id))
-                .map(|info| match info.id {
+                .cloned();
+            if let Some(info) = declared {
+                inferred = info.id.is_some() && semantic_model.is_inferred_member(info.id.as_ref());
+                target = match info.id {
                     Some(id) => semantic_model.member_contract_type(Some(&id), info.typ),
                     None => info.typ,
-                })
-                .or_else(|| semantic_model.member_type(&prefix_ty, &key));
-            if let Some(declared_ty) = declared_ty {
+                };
+            } else if let Some(declared_ty) = semantic_model.member_type(&prefix_ty, &key) {
                 target = declared_ty;
             }
         }
@@ -451,6 +454,14 @@ fn check_member_assign(
         semantic_model.type_of_expr_at(value_expr.get_syntax_id(), value_expr.get_range().start());
     if matches!(value_ty, LuaType::Nil) || matches!(target, LuaType::Nil) {
         return;
+    }
+    // A field that is only known from its writes may be cleared, by `nil` or by a call that
+    // may return it; whatever else the value can be still has to fit.
+    if inferred && value_ty.is_nullable() {
+        let value_ty = value_ty.filter_components(|part| !part.is_nil());
+        if is_compatible(semantic_model, &value_ty, &target) {
+            return;
+        }
     }
     check_value_against_target(context, semantic_model, &target, value_expr);
 }

@@ -7,7 +7,7 @@ datastorage.lua:88:19 [param-type-mismatch] expected `(string|number)` but found
 frontend/apps/filemanager/filemanager.lua:1009:29 [undefined-field] Undefined field: `new`
 frontend/apps/filemanager/filemanager.lua:1017:42 [undefined-field] Undefined field: `new`
 frontend/apps/filemanager/filemanager.lua:1027:31 [undefined-field] Undefined field: `realpath`
-frontend/apps/filemanager/filemanager.lua:1029:28 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `nil`.
+frontend/apps/filemanager/filemanager.lua:1029:28 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `table?`.
 frontend/apps/filemanager/filemanager.lua:1030:35 [undefined-field] Undefined field: `basename`
 frontend/apps/filemanager/filemanager.lua:1031:35 [undefined-field] Undefined field: `joinPath`
 frontend/apps/filemanager/filemanager.lua:1032:20 [undefined-field] Undefined field: `realpath`
@@ -24,7 +24,7 @@ frontend/apps/filemanager/filemanager.lua:1158:38 [undefined-field] Undefined fi
 frontend/apps/filemanager/filemanager.lua:1180:28 [undefined-field] Undefined field: `purgeDir`
 frontend/apps/filemanager/filemanager.lua:1188:32 [undefined-field] Undefined field: `new`
 frontend/apps/filemanager/filemanager.lua:118:31 [undefined-field] Undefined field: `new`
-frontend/apps/filemanager/filemanager.lua:1196:28 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `nil`.
+frontend/apps/filemanager/filemanager.lua:1196:28 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `table?`.
 frontend/apps/filemanager/filemanager.lua:1197:39 [undefined-field] Undefined field: `realpath`
 frontend/apps/filemanager/filemanager.lua:1215:36 [undefined-field] Undefined field: `new`
 frontend/apps/filemanager/filemanager.lua:1226:26 [undefined-field] Undefined field: `new`
@@ -42,7 +42,7 @@ frontend/apps/filemanager/filemanager.lua:1342:20 [undefined-field] Undefined fi
 frontend/apps/filemanager/filemanager.lua:1348:20 [undefined-field] Undefined field: `execute`
 frontend/apps/filemanager/filemanager.lua:138:38 [undefined-field] Undefined field: `new`
 frontend/apps/filemanager/filemanager.lua:1430:34 [undefined-field] Undefined field: `new`
-frontend/apps/filemanager/filemanager.lua:1442:23 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `nil`.
+frontend/apps/filemanager/filemanager.lua:1442:23 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `table?`.
 frontend/apps/filemanager/filemanager.lua:1461:21 [undefined-field] Undefined field: `new`
 frontend/apps/filemanager/filemanager.lua:1499:31 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `(table|())`.
 frontend/apps/filemanager/filemanager.lua:1506:12 [unnecessary-if] Impossible `if` statement: this condition is always falsy
@@ -166,7 +166,6 @@ frontend/apps/filemanager/filemanagerbookinfo.lua:749:38 [assign-type-mismatch] 
 frontend/apps/filemanager/filemanagerbookinfo.lua:751:111 [param-type-mismatch] expected `any` but found `nil`.
 frontend/apps/filemanager/filemanagerbookinfo.lua:759:32 [undefined-field] Undefined field: `new`
 frontend/apps/filemanager/filemanagerbookinfo.lua:796:18 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
-frontend/apps/filemanager/filemanagerbookinfo.lua:80:27 [assign-type-mismatch] expected `boolean` but found `boolean?`. expected `boolean`, found `nil`
 frontend/apps/filemanager/filemanagerbookinfo.lua:810:41 [undefined-field] Undefined field: `realpath`
 frontend/apps/filemanager/filemanagerbookinfo.lua:857:97 [undefined-field] Undefined field: `SOURCE_ALWAYS_SHOW`
 frontend/apps/filemanager/filemanagerbookinfo.lua:876:97 [undefined-field] Undefined field: `SOURCE_ALWAYS_SHOW`
@@ -208,10 +207,9 @@ frontend/apps/filemanager/filemanagercollection.lua:286:15 [undefined-field] Und
 frontend/apps/filemanager/filemanagercollection.lua:309:8 [unnecessary-if] Unnecessary `if` statement: this condition is always truthy
 frontend/apps/filemanager/filemanagercollection.lua:337:37 [undefined-field] Undefined field: `new`
 frontend/apps/filemanager/filemanagercollection.lua:383:47 [undefined-field] Undefined field: `new`
-frontend/apps/filemanager/filemanagercollection.lua:389:47 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `nil`.
-frontend/apps/filemanager/filemanagercollection.lua:411:43 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `nil`.
-frontend/apps/filemanager/filemanagercollection.lua:444:40 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `nil`.
-frontend/apps/filemanager/filemanagercollection.lua:488:28 [unnecessary-if] Impossible `if` statement: this condition is always falsy
+frontend/apps/filemanager/filemanagercollection.lua:389:47 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `table?`.
+frontend/apps/filemanager/filemanagercollection.lua:411:43 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `table?`.
+frontend/apps/filemanager/filemanagercollection.lua:444:40 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `table?`.
 frontend/apps/filemanager/filemanagercollection.lua:498:34 [undefined-field] Undefined field: `new`
 frontend/apps/filemanager/filemanagercollection.lua:628:50 [undefined-field] Undefined field: `new`
 frontend/apps/filemanager/filemanagercollection.lua:665:32 [undefined-field] Undefined field: `new`
@@ -223,7 +221,6 @@ frontend/apps/filemanager/filemanagercollection.lua:807:35 [undefined-field] Und
 frontend/apps/filemanager/filemanagercollection.lua:817:38 [undefined-field] Undefined field: `new`
 frontend/apps/filemanager/filemanagercollection.lua:81:35 [undefined-field] Undefined field: `new`
 frontend/apps/filemanager/filemanagercollection.lua:832:40 [undefined-field] Undefined field: `new`
-frontend/apps/filemanager/filemanagercollection.lua:861:12 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/apps/filemanager/filemanagercollection.lua:868:27 [undefined-field] Undefined field: `new`
 frontend/apps/filemanager/filemanagercollection.lua:898:32 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `nil`.
 frontend/apps/filemanager/filemanagerconverter.lua:12:31 [undefined-field] Undefined field `template`.
@@ -254,7 +251,7 @@ frontend/apps/filemanager/filemanagerfilesearcher.lua:320:35 [undefined-field] U
 frontend/apps/filemanager/filemanagerfilesearcher.lua:348:35 [undefined-field] Undefined field: `new`
 frontend/apps/filemanager/filemanagerfilesearcher.lua:469:19 [undefined-field] Undefined field: `canExecuteScript`
 frontend/apps/filemanager/filemanagerfilesearcher.lua:536:37 [undefined-field] Undefined field: `new`
-frontend/apps/filemanager/filemanagerfilesearcher.lua:573:40 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `nil`.
+frontend/apps/filemanager/filemanagerfilesearcher.lua:573:40 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `table?`.
 frontend/apps/filemanager/filemanagerfilesearcher.lua:631:34 [undefined-field] Undefined field: `new`
 frontend/apps/filemanager/filemanagerfilesearcher.lua:87:33 [undefined-field] Undefined field: `new`
 frontend/apps/filemanager/filemanagerhistory.lua:105:24 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `nil`.
@@ -619,10 +616,6 @@ frontend/apps/reader/modules/readerdictionary.lua:833:27 [undefined-field] Undef
 frontend/apps/reader/modules/readerdictionary.lua:843:12 [undefined-field] Undefined field: `dbg`
 frontend/apps/reader/modules/readerdictionary.lua:846:12 [undefined-field] Undefined field: `dbg`
 frontend/apps/reader/modules/readerdictionary.lua:913:25 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `nil`.
-frontend/apps/reader/modules/readerdictionary.lua:932:58 [param-type-mismatch] expected `any` but found `nil`.
-frontend/apps/reader/modules/readerdictionary.lua:933:59 [param-type-mismatch] expected `any` but found `nil`.
-frontend/apps/reader/modules/readerdictionary.lua:935:61 [param-type-mismatch] expected `any` but found `nil`.
-frontend/apps/reader/modules/readerdictionary.lua:936:62 [param-type-mismatch] expected `any` but found `nil`.
 frontend/apps/reader/modules/readerdictionary.lua:954:13 [unused] k is never used, if this is intentional, prefix it with an underscore: _k
 frontend/apps/reader/modules/readerdictionary.lua:964:46 [undefined-field] Undefined field: `orderedPairs`
 frontend/apps/reader/modules/readerdictionary.lua:982:25 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `nil`.
@@ -820,6 +813,8 @@ frontend/apps/reader/modules/readerhighlight.lua:1905:26 [duplicate-set-field] D
 frontend/apps/reader/modules/readerhighlight.lua:1936:20 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/apps/reader/modules/readerhighlight.lua:1946:22 [duplicate-set-field] Duplicate field `restore_page_mode_func`.
 frontend/apps/reader/modules/readerhighlight.lua:1988:12 [undefined-field] Undefined field: `dbg`
+frontend/apps/reader/modules/readerhighlight.lua:2011:27 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `nil`.
+frontend/apps/reader/modules/readerhighlight.lua:2025:35 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `nil`.
 frontend/apps/reader/modules/readerhighlight.lua:2027:24 [undefined-field] Undefined field: `dbg`
 frontend/apps/reader/modules/readerhighlight.lua:2032:16 [undefined-field] Undefined field: `dbg`
 frontend/apps/reader/modules/readerhighlight.lua:2036:40 [undefined-field] Undefined field: `new`
@@ -951,7 +946,6 @@ frontend/apps/reader/modules/readerlink.lua:1245:24 [undefined-field] Undefined 
 frontend/apps/reader/modules/readerlink.lua:1248:24 [undefined-field] Undefined field: `dbg`
 frontend/apps/reader/modules/readerlink.lua:125:22 [unused] filename is never used, if this is intentional, prefix it with an underscore: _filename
 frontend/apps/reader/modules/readerlink.lua:1335:12 [undefined-field] Undefined field: `dbg`
-frontend/apps/reader/modules/readerlink.lua:1367:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/apps/reader/modules/readerlink.lua:1381:42 [unused] ges is never used, if this is intentional, prefix it with an underscore: _ges
 frontend/apps/reader/modules/readerlink.lua:147:24 [undefined-field] Undefined field: `input`
 frontend/apps/reader/modules/readerlink.lua:1500:12 [undefined-field] Undefined field: `dbg`
@@ -1043,14 +1037,14 @@ frontend/apps/reader/modules/readerpagemap.lua:217:44 [undefined-field] Undefine
 frontend/apps/reader/modules/readerpagemap.lua:21:23 [undefined-field] Undefined field: `screen`
 frontend/apps/reader/modules/readerpagemap.lua:227:38 [undefined-field] Undefined field: `new`
 frontend/apps/reader/modules/readerpagemap.lua:22:31 [undefined-field] Undefined field `template`.
-frontend/apps/reader/modules/readerpagemap.lua:247:22 [param-type-mismatch] expected `table` but found `nil`.
+frontend/apps/reader/modules/readerpagemap.lua:247:22 [param-type-mismatch] expected `table` but found `unknown?`.
 frontend/apps/reader/modules/readerpagemap.lua:24:39 [undefined-field] Undefined field: `extend`
 frontend/apps/reader/modules/readerpagemap.lua:281:26 [undefined-field] Undefined field: `new`
 frontend/apps/reader/modules/readerpagemap.lua:2:28 [unresolved-require] Cannot resolve module `ffi/blitbuffer`.
 frontend/apps/reader/modules/readerpagemap.lua:305:42 [undefined-field] Undefined field: `new`
 frontend/apps/reader/modules/readerpagemap.lua:313:21 [redefined-local] Redefined local variable `self`
 frontend/apps/reader/modules/readerpagemap.lua:313:21 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
-frontend/apps/reader/modules/readerpagemap.lua:392:36 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `nil`.
+frontend/apps/reader/modules/readerpagemap.lua:392:36 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `{ [1]: unknown }?`.
 frontend/apps/reader/modules/readerpagemap.lua:432:32 [undefined-field] Undefined field: `new`
 frontend/apps/reader/modules/readerpagemap.lua:470:31 [undefined-field] Undefined field: `new`
 frontend/apps/reader/modules/readerpagemap.lua:512:48 [undefined-field] Undefined field: `new`
@@ -1080,14 +1074,8 @@ frontend/apps/reader/modules/readerpaging.lua:30:37 [undefined-field] Undefined 
 frontend/apps/reader/modules/readerpaging.lua:50:22 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
 frontend/apps/reader/modules/readerpaging.lua:555:12 [undefined-field] Undefined field: `dbg`
 frontend/apps/reader/modules/readerpaging.lua:673:12 [undefined-field] Undefined field: `dbg`
-frontend/apps/reader/modules/readerpaging.lua:706:28 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `nil`.
-frontend/apps/reader/modules/readerpaging.lua:713:28 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `nil`.
-frontend/apps/reader/modules/readerpaging.lua:720:28 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `nil`.
 frontend/apps/reader/modules/readerpaging.lua:79:44 [undefined-field] Undefined field: `k3_alt_plus_key_kernel_translated`
 frontend/apps/reader/modules/readerpaging.lua:880:12 [undefined-field] Undefined field: `dbg`
-frontend/apps/reader/modules/readerpaging.lua:918:46 [param-type-mismatch] expected `(table<integer,V>|V[])` but found `nil`.
-frontend/apps/reader/modules/readerpaging.lua:922:26 [param-type-mismatch] expected `table` but found `nil`.
-frontend/apps/reader/modules/readerpaging.lua:940:47 [param-type-mismatch] expected `(table<integer,V>|V[])` but found `nil`.
 frontend/apps/reader/modules/readerpaging.lua:955:12 [undefined-field] Undefined field: `dbg`
 frontend/apps/reader/modules/readerpanning.lua:21:23 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
 frontend/apps/reader/modules/readerpanning.lua:5:38 [undefined-field] Undefined field: `extend`
@@ -1318,7 +1306,7 @@ frontend/apps/reader/modules/readerthumbnail.lua:406:12 [undefined-field] Undefi
 frontend/apps/reader/modules/readerthumbnail.lua:53:12 [unnecessary-if] Unnecessary `if` statement: this condition is always truthy
 frontend/apps/reader/modules/readerthumbnail.lua:95:34 [undefined-field] Undefined field: `new`
 frontend/apps/reader/modules/readertoc.lua:1025:44 [undefined-field] Undefined field: `new`
-frontend/apps/reader/modules/readertoc.lua:1114:24 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `nil`.
+frontend/apps/reader/modules/readertoc.lua:1114:24 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `unknown?`.
 frontend/apps/reader/modules/readertoc.lua:1182:49 [undefined-field] Undefined field: `new`
 frontend/apps/reader/modules/readertoc.lua:1220:43 [undefined-field] Undefined field: `new`
 frontend/apps/reader/modules/readertoc.lua:1264:27 [undefined-field] Undefined field: `new`
@@ -1345,10 +1333,10 @@ frontend/apps/reader/modules/readertoc.lua:294:28 [undefined-field] Undefined fi
 frontend/apps/reader/modules/readertoc.lua:2:28 [unresolved-require] Cannot resolve module `ffi/blitbuffer`.
 frontend/apps/reader/modules/readertoc.lua:300:28 [undefined-field] Undefined field: `dbg`
 frontend/apps/reader/modules/readertoc.lua:315:12 [undefined-field] Undefined field: `info`
-frontend/apps/reader/modules/readertoc.lua:392:25 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `nil`.
-frontend/apps/reader/modules/readertoc.lua:473:50 [param-type-mismatch] expected `integer` but found `nil`.
-frontend/apps/reader/modules/readertoc.lua:489:24 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `nil`.
-frontend/apps/reader/modules/readertoc.lua:526:28 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `nil`.
+frontend/apps/reader/modules/readertoc.lua:392:25 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `unknown?`.
+frontend/apps/reader/modules/readertoc.lua:473:50 [param-type-mismatch] expected `integer` but found `integer?`.
+frontend/apps/reader/modules/readertoc.lua:489:24 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `unknown?`.
+frontend/apps/reader/modules/readertoc.lua:526:28 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `unknown?`.
 frontend/apps/reader/modules/readertoc.lua:602:27 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `table?`.
 frontend/apps/reader/modules/readertoc.lua:614:27 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `table?`.
 frontend/apps/reader/modules/readertoc.lua:626:27 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `table?`.
@@ -2698,7 +2686,6 @@ frontend/dispatcher.lua:115:150 [undefined-field] Undefined field: `hasGSensor`
 frontend/dispatcher.lua:116:156 [undefined-field] Undefined field: `hasGSensor`
 frontend/dispatcher.lua:123:109 [undefined-field] Undefined field: `hasWifiToggle`
 frontend/dispatcher.lua:124:112 [undefined-field] Undefined field: `hasWifiToggle`
-frontend/dispatcher.lua:1255:42 [assign-type-mismatch] expected `boolean` but found `(true|unknown)?`. expected `boolean`, found `nil`
 frontend/dispatcher.lua:125:112 [undefined-field] Undefined field: `hasWifiToggle`
 frontend/dispatcher.lua:126:133 [undefined-field] Undefined field: `isAlwaysFullscreen`
 frontend/dispatcher.lua:131:135 [undefined-field] Undefined field: `hasFrontlight`
@@ -2747,8 +2734,6 @@ frontend/dispatcher.lua:55:14 [undefined-field] Undefined field: `pgettext`
 frontend/dispatcher.lua:56:15 [undefined-field] Undefined field: `npgettext`
 frontend/dispatcher.lua:57:31 [undefined-field] Undefined field `template`.
 frontend/dispatcher.lua:588:20 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
-frontend/dispatcher.lua:642:22 [param-type-mismatch] expected `unknown` but found `nil`.
-frontend/dispatcher.lua:645:22 [param-type-mismatch] expected `unknown` but found `nil`.
 frontend/dispatcher.lua:66:131 [undefined-field] Undefined field: `isTouchDevice`
 frontend/dispatcher.lua:676:20 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
 frontend/dispatcher.lua:689:20 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
@@ -2943,8 +2928,6 @@ frontend/document/credocument.lua:888:41 [unused] rect is never used, if this is
 frontend/document/credocument.lua:888:47 [unused] zoom is never used, if this is intentional, prefix it with an underscore: _zoom
 frontend/document/credocument.lua:888:53 [unused] rotation is never used, if this is intentional, prefix it with an underscore: _rotation
 frontend/document/credocument.lua:900:12 [undefined-field] Undefined field: `dbg`
-frontend/document/djvudocument.lua:173:33 [param-type-mismatch] expected `unknown` but found `nil`.
-frontend/document/djvudocument.lua:199:40 [param-type-mismatch] expected `unknown` but found `nil`.
 frontend/document/djvudocument.lua:1:28 [unresolved-require] Cannot resolve module `ffi/blitbuffer`.
 frontend/document/djvudocument.lua:28:26 [unresolved-require] Cannot resolve module `libs/libkoreader-djvu`.
 frontend/document/djvudocument.lua:3:29 [unresolved-require] Cannot resolve module `ffi/drawcontext`.
@@ -3041,15 +3024,9 @@ frontend/document/koptinterface.lua:1128:23 [unused] Implicit self is never used
 frontend/document/koptinterface.lua:1168:20 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/document/koptinterface.lua:117:16 [undefined-field] Undefined field: `dbg`
 frontend/document/koptinterface.lua:118:17 [undefined-field] Undefined field: `usleep`
-frontend/document/koptinterface.lua:1263:53 [param-type-mismatch] expected `unknown` but found `nil`.
-frontend/document/koptinterface.lua:1263:84 [param-type-mismatch] expected `unknown` but found `nil`.
 frontend/document/koptinterface.lua:1280:50 [unused] doc is never used, if this is intentional, prefix it with an underscore: _doc
 frontend/document/koptinterface.lua:133:23 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
 frontend/document/koptinterface.lua:13:29 [unresolved-require] Cannot resolve module `ffi/koptcontext`.
-frontend/document/koptinterface.lua:1469:54 [param-type-mismatch] expected `unknown` but found `nil`.
-frontend/document/koptinterface.lua:1469:86 [param-type-mismatch] expected `unknown` but found `nil`.
-frontend/document/koptinterface.lua:1471:54 [param-type-mismatch] expected `unknown` but found `nil`.
-frontend/document/koptinterface.lua:1471:86 [param-type-mismatch] expected `unknown` but found `nil`.
 frontend/document/koptinterface.lua:1491:51 [unused] doc is never used, if this is intentional, prefix it with an underscore: _doc
 frontend/document/koptinterface.lua:1513:20 [undefined-field] Undefined field: `warn`
 frontend/document/koptinterface.lua:1521:20 [undefined-field] Undefined field: `warn`
@@ -4060,16 +4037,11 @@ frontend/ui/network/networklistener.lua:101:25 [unused] Implicit self is never u
 frontend/ui/network/networklistener.lua:10:31 [undefined-field] Undefined field `template`.
 frontend/ui/network/networklistener.lua:115:25 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
 frontend/ui/network/networklistener.lua:116:12 [undefined-field] Undefined field: `dbg`
-frontend/ui/network/networklistener.lua:117:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/ui/network/networklistener.lua:120:16 [undefined-field] Undefined field: `dbg`
-frontend/ui/network/networklistener.lua:124:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
-frontend/ui/network/networklistener.lua:127:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/ui/network/networklistener.lua:133:25 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
 frontend/ui/network/networklistener.lua:134:12 [undefined-field] Undefined field: `dbg`
-frontend/ui/network/networklistener.lua:138:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/ui/network/networklistener.lua:145:20 [undefined-field] Undefined field: `dbg`
 frontend/ui/network/networklistener.lua:150:20 [undefined-field] Undefined field: `dbg`
-frontend/ui/network/networklistener.lua:163:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/ui/network/networklistener.lua:175:12 [undefined-field] Undefined field: `dbg`
 frontend/ui/network/networklistener.lua:178:25 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
 frontend/ui/network/networklistener.lua:179:12 [undefined-field] Undefined field: `dbg`
@@ -4376,16 +4348,12 @@ frontend/ui/translator.lua:801:36 [undefined-field] Undefined field: `input`
 frontend/ui/translator.lua:807:36 [undefined-field] Undefined field: `input`
 frontend/ui/translator.lua:815:29 [undefined-field] Undefined field: `new`
 frontend/ui/trapper.lua:128:16 [undefined-field] Undefined field: `info`
-frontend/ui/trapper.lua:132:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/ui/trapper.lua:149:21 [await-in-sync] Async function can only be called in async function.
 frontend/ui/trapper.lua:158:42 [undefined-field] Undefined field: `new`
 frontend/ui/trapper.lua:178:21 [await-in-sync] Async function can only be called in async function.
-frontend/ui/trapper.lua:199:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
-frontend/ui/trapper.lua:211:12 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/ui/trapper.lua:217:43 [undefined-field] Undefined field: `new`
 frontend/ui/trapper.lua:227:16 [undefined-field] Undefined field: `dbg`
 frontend/ui/trapper.lua:275:16 [undefined-field] Undefined field: `info`
-frontend/ui/trapper.lua:280:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/ui/trapper.lua:286:38 [undefined-field] Undefined field: `new`
 frontend/ui/trapper.lua:300:12 [undefined-field] Undefined field: `dbg`
 frontend/ui/trapper.lua:303:17 [await-in-sync] Async function can only be called in async function.
@@ -4431,10 +4399,7 @@ frontend/ui/trapper.lua:663:29 [undefined-field] Undefined field: `readAllFromFD
 frontend/ui/trapper.lua:668:20 [undefined-field] Undefined field: `dbg`
 frontend/ui/trapper.lua:66:17 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
 frontend/ui/trapper.lua:679:8 [unnecessary-if] Unnecessary `if` statement: this condition is always truthy
-frontend/ui/trapper.lua:76:12 [unnecessary-if] Impossible `if` statement: this condition is always falsy
-frontend/ui/uimanager.lua:1125:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/ui/uimanager.lua:112:16 [undefined-field] Undefined field: `info`
-frontend/ui/uimanager.lua:1146:32 [param-type-mismatch] expected `T` but found `nil`.
 frontend/ui/uimanager.lua:116:20 [undefined-field] Undefined field: `saveSettings`
 frontend/ui/uimanager.lua:117:20 [undefined-field] Undefined field: `reboot`
 frontend/ui/uimanager.lua:1183:36 [undefined-field] Undefined field: `total_standby_time`
@@ -4465,7 +4430,6 @@ frontend/ui/uimanager.lua:1536:12 [undefined-field] Undefined field: `dbg`
 frontend/ui/uimanager.lua:15:23 [undefined-field] Undefined field: `screen`
 frontend/ui/uimanager.lua:1620:20 [undefined-field] Undefined field: `info`
 frontend/ui/uimanager.lua:1645:8 [unnecessary-if] Unnecessary `if` statement: this condition is always truthy
-frontend/ui/uimanager.lua:1686:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/ui/uimanager.lua:1687:16 [undefined-field] Undefined field: `info`
 frontend/ui/uimanager.lua:168:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/ui/uimanager.lua:1708:9 [global-in-non-module] Global variable should only be defined in module scope.
@@ -4487,7 +4451,6 @@ frontend/ui/uimanager.lua:241:16 [undefined-field] Undefined field: `dbg`
 frontend/ui/uimanager.lua:244:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/ui/uimanager.lua:245:16 [undefined-field] Undefined field: `dbg`
 frontend/ui/uimanager.lua:248:12 [undefined-field] Undefined field: `dbg`
-frontend/ui/uimanager.lua:256:12 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/ui/uimanager.lua:274:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/ui/uimanager.lua:275:16 [undefined-field] Undefined field: `dbg`
 frontend/ui/uimanager.lua:296:12 [unnecessary-if] Impossible `if` statement: this condition is always falsy
@@ -4520,7 +4483,6 @@ frontend/ui/uimanager.lua:93:23 [undefined-field] Undefined field: `isKobo`
 frontend/ui/uimanager.lua:943:16 [undefined-field] Undefined field: `err`
 frontend/ui/uimanager.lua:951:20 [undefined-field] Undefined field: `info`
 frontend/ui/uimanager.lua:953:20 [undefined-field] Undefined field: `info`
-frontend/ui/uimanager.lua:963:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/ui/uimanager.lua:970:14 [unused] self is never used, if this is intentional, prefix it with an underscore: _self
 frontend/ui/viewhtml.lua:123:44 [undefined-field] Undefined field: `new`
 frontend/ui/viewhtml.lua:136:63 [undefined-field] Undefined field: `new`
@@ -4669,7 +4631,6 @@ frontend/ui/widget/bookmarkbrowser.lua:1377:40 [undefined-field] Undefined field
 frontend/ui/widget/bookmarkbrowser.lua:1380:36 [undefined-field] Undefined field: `new`
 frontend/ui/widget/bookmarkbrowser.lua:1419:33 [unused] self_menu is never used, if this is intentional, prefix it with an underscore: _self_menu
 frontend/ui/widget/bookmarkbrowser.lua:1422:38 [assign-type-mismatch] expected `table` but found `number`. expected `table`, found `number`
-frontend/ui/widget/bookmarkbrowser.lua:142:47 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `nil`.
 frontend/ui/widget/bookmarkbrowser.lua:1443:33 [unused] self_menu is never used, if this is intentional, prefix it with an underscore: _self_menu
 frontend/ui/widget/bookmarkbrowser.lua:1449:26 [undefined-field] Undefined field: `new`
 frontend/ui/widget/bookmarkbrowser.lua:1456:31 [unused] self_menu is never used, if this is intentional, prefix it with an underscore: _self_menu
@@ -5124,7 +5085,6 @@ frontend/ui/widget/dictquicklookup.lua:2235:34 [undefined-field] Undefined field
 frontend/ui/widget/dictquicklookup.lua:226:15 [undefined-field] Undefined field: `isTouchDevice`
 frontend/ui/widget/dictquicklookup.lua:2301:34 [undefined-field] Undefined field: `new`
 frontend/ui/widget/dictquicklookup.lua:296:28 [unnecessary-if] Impossible `if` statement: this condition is always falsy
-frontend/ui/widget/dictquicklookup.lua:330:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/ui/widget/dictquicklookup.lua:357:32 [undefined-field] Undefined field: `new`
 frontend/ui/widget/dictquicklookup.lua:402:43 [undefined-field] Undefined field: `new`
 frontend/ui/widget/dictquicklookup.lua:403:50 [undefined-field] Undefined field: `new`
@@ -5137,7 +5097,6 @@ frontend/ui/widget/dictquicklookup.lua:466:40 [undefined-field] Undefined field:
 frontend/ui/widget/dictquicklookup.lua:475:38 [undefined-field] Undefined field: `new`
 frontend/ui/widget/dictquicklookup.lua:491:37 [undefined-field] Undefined field: `new`
 frontend/ui/widget/dictquicklookup.lua:530:46 [undefined-field] Undefined field: `new`
-frontend/ui/widget/dictquicklookup.lua:541:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/ui/widget/dictquicklookup.lua:571:36 [preferred-local-alias] Prefer use local alias variable `box_top`
 frontend/ui/widget/dictquicklookup.lua:607:45 [undefined-field] Undefined field: `new`
 frontend/ui/widget/dictquicklookup.lua:616:38 [undefined-field] Undefined field: `new`
@@ -5480,7 +5439,6 @@ frontend/ui/widget/inputdialog.lua:981:53 [undefined-field] Undefined field: `ne
 frontend/ui/widget/inputdialog.lua:98:28 [unresolved-require] Cannot resolve module `ffi/blitbuffer`.
 frontend/ui/widget/inputdialog.lua:994:48 [undefined-field] Undefined field: `new`
 frontend/ui/widget/inputtext.lua:1027:12 [undefined-field] Undefined field: `stopTextInput`
-frontend/ui/widget/inputtext.lua:1124:51 [param-type-mismatch] expected `any` but found `nil`.
 frontend/ui/widget/inputtext.lua:1132:14 [unused] self is never used, if this is intentional, prefix it with an underscore: _self
 frontend/ui/widget/inputtext.lua:1171:77 [param-type-mismatch] expected `integer?` but found `number`.
 frontend/ui/widget/inputtext.lua:1218:77 [param-type-mismatch] expected `integer?` but found `number`.
@@ -5642,7 +5600,6 @@ frontend/ui/widget/menu.lua:1273:39 [undefined-field] Undefined field: `new`
 frontend/ui/widget/menu.lua:1279:42 [undefined-field] Undefined field `getTextWidth`.
 frontend/ui/widget/menu.lua:1293:40 [undefined-field] Undefined field `getTextWidth`.
 frontend/ui/widget/menu.lua:1314:30 [unused] dimen is never used, if this is intentional, prefix it with an underscore: _dimen
-frontend/ui/widget/menu.lua:1351:23 [assign-type-mismatch] expected `integer` but found `number`. expected `integer`, found `number`
 frontend/ui/widget/menu.lua:135:35 [undefined-field] Undefined field: `new`
 frontend/ui/widget/menu.lua:137:28 [undefined-field] Undefined field: `new`
 frontend/ui/widget/menu.lua:1408:14 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
@@ -5651,7 +5608,6 @@ frontend/ui/widget/menu.lua:1418:26 [unused] item is never used, if this is inte
 frontend/ui/widget/menu.lua:142:30 [undefined-field] Undefined field: `new`
 frontend/ui/widget/menu.lua:1470:14 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
 frontend/ui/widget/menu.lua:147:36 [undefined-field] Undefined field: `new`
-frontend/ui/widget/menu.lua:1496:30 [param-type-mismatch] expected `any` but found `nil`.
 frontend/ui/widget/menu.lua:1509:34 [unused] arg is never used, if this is intentional, prefix it with an underscore: _arg
 frontend/ui/widget/menu.lua:1516:23 [unused] arg is never used, if this is intentional, prefix it with an underscore: _arg
 frontend/ui/widget/menu.lua:1539:21 [unused] arg is never used, if this is intentional, prefix it with an underscore: _arg
@@ -6080,7 +6036,6 @@ frontend/ui/widget/screensaverwidget.lua:20:15 [undefined-field] Undefined field
 frontend/ui/widget/screensaverwidget.lua:26:30 [undefined-field] Undefined field: `new`
 frontend/ui/widget/screensaverwidget.lua:40:52 [undefined-field] Undefined field: `input`
 frontend/ui/widget/screensaverwidget.lua:67:27 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
-frontend/ui/widget/screensaverwidget.lua:69:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/ui/widget/screensaverwidget.lua:86:27 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
 frontend/ui/widget/screensaverwidget.lua:8:23 [undefined-field] Undefined field: `screen`
 frontend/ui/widget/screensaverwidget.lua:94:27 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
@@ -6143,9 +6098,7 @@ frontend/ui/widget/skimtowidget.lua:35:15 [undefined-field] Undefined field: `is
 frontend/ui/widget/skimtowidget.lua:360:23 [undefined-field] Undefined field: `new`
 frontend/ui/widget/skimtowidget.lua:369:37 [undefined-field] Undefined field: `new`
 frontend/ui/widget/skimtowidget.lua:372:31 [undefined-field] Undefined field: `new`
-frontend/ui/widget/skimtowidget.lua:397:35 [param-type-mismatch] expected `any` but found `nil`.
 frontend/ui/widget/skimtowidget.lua:398:35 [param-type-mismatch] expected `any` but found `nil`.
-frontend/ui/widget/skimtowidget.lua:400:35 [param-type-mismatch] expected `any` but found `nil`.
 frontend/ui/widget/skimtowidget.lua:422:44 [undefined-field] Undefined field: `input`
 frontend/ui/widget/skimtowidget.lua:493:37 [unused] arg is never used, if this is intentional, prefix it with an underscore: _arg
 frontend/ui/widget/skimtowidget.lua:85:40 [undefined-field] Undefined field: `new`
@@ -6227,8 +6180,6 @@ frontend/ui/widget/spinwidget.lua:310:34 [undefined-field] Undefined field: `new
 frontend/ui/widget/spinwidget.lua:356:32 [unused] arg is never used, if this is intentional, prefix it with an underscore: _arg
 frontend/ui/widget/spinwidget.lua:68:15 [undefined-field] Undefined field: `isTouchDevice`
 frontend/ui/widget/spinwidget.lua:86:104 [undefined-field] Undefined field: `isTouchDevice`
-frontend/ui/widget/textboxwidget.lua:1010:12 [unnecessary-if] Impossible `if` statement: this condition is always falsy
-frontend/ui/widget/textboxwidget.lua:1023:12 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/ui/widget/textboxwidget.lua:1024:27 [assign-type-mismatch] expected `nil` but found `"⚠"`. expected `nil`, found `"⚠"`
 frontend/ui/widget/textboxwidget.lua:1030:31 [assign-type-mismatch] expected `nil` but found `"♲"`. expected `nil`, found `"♲"`
 frontend/ui/widget/textboxwidget.lua:1068:42 [undefined-field] Undefined field: `new`
@@ -6248,7 +6199,6 @@ frontend/ui/widget/textboxwidget.lua:1866:20 [unnecessary-if] Impossible `if` st
 frontend/ui/widget/textboxwidget.lua:1913:20 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/ui/widget/textboxwidget.lua:1930:34 [preferred-local-alias] Prefer use local alias variable `old_virtual_line_num`
 frontend/ui/widget/textboxwidget.lua:1978:37 [assign-type-mismatch] expected `integer` but found `number`. expected `integer`, found `number`
-frontend/ui/widget/textboxwidget.lua:2103:8 [unnecessary-if] Unnecessary `if` statement: this condition is always truthy
 frontend/ui/widget/textboxwidget.lua:2157:23 [preferred-local-alias] Prefer use local alias variable `match_chars`
 frontend/ui/widget/textboxwidget.lua:216:20 [assign-type-mismatch] expected `table` but found `nil`. expected `table`, found `nil`
 frontend/ui/widget/textboxwidget.lua:2197:16 [unnecessary-if] Impossible `if` statement: this condition is always falsy
@@ -6539,7 +6489,6 @@ frontend/ui/widget/virtualkeyboard.lua:609:53 [undefined-field] Undefined field:
 frontend/ui/widget/virtualkeyboard.lua:610:53 [undefined-field] Undefined field: `new`
 frontend/ui/widget/virtualkeyboard.lua:63:14 [duplicate-set-field] Duplicate field `callback`.
 frontend/ui/widget/virtualkeyboard.lua:648:29 [duplicate-set-field] Duplicate field `onHoldReleaseKey`.
-frontend/ui/widget/virtualkeyboard.lua:650:24 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 frontend/ui/widget/virtualkeyboard.lua:654:28 [undefined-field] Undefined field: `performHapticFeedback`
 frontend/ui/widget/virtualkeyboard.lua:664:29 [duplicate-set-field] Duplicate field `onPanReleaseKey`.
 frontend/ui/widget/virtualkeyboard.lua:671:37 [duplicate-set-field] Duplicate field `onHoldReleaseKey`.
@@ -6884,7 +6833,6 @@ plugins/autowarmth.koplugin/main.lua:1240:75 [param-type-mismatch] expected `int
 plugins/autowarmth.koplugin/main.lua:124:20 [undefined-field] Undefined field: `warn`
 plugins/autowarmth.koplugin/main.lua:1252:23 [undefined-field] Undefined field: `hasNaturalLight`
 plugins/autowarmth.koplugin/main.lua:1285:32 [undefined-field] Undefined field: `new`
-plugins/autowarmth.koplugin/main.lua:1289:48 [param-type-mismatch] expected `unknown` but found `nil`.
 plugins/autowarmth.koplugin/main.lua:1291:44 [param-type-mismatch] expected `unknown` but found `nil`.
 plugins/autowarmth.koplugin/main.lua:1292:42 [param-type-mismatch] expected `unknown` but found `nil`.
 plugins/autowarmth.koplugin/main.lua:1294:65 [param-type-mismatch] expected `unknown` but found `nil`.
@@ -6894,7 +6842,6 @@ plugins/autowarmth.koplugin/main.lua:1300:40 [param-type-mismatch] expected `unk
 plugins/autowarmth.koplugin/main.lua:1303:65 [param-type-mismatch] expected `unknown` but found `nil`.
 plugins/autowarmth.koplugin/main.lua:1304:42 [param-type-mismatch] expected `unknown` but found `nil`.
 plugins/autowarmth.koplugin/main.lua:1305:44 [param-type-mismatch] expected `unknown` but found `nil`.
-plugins/autowarmth.koplugin/main.lua:1307:48 [param-type-mismatch] expected `unknown` but found `nil`.
 plugins/autowarmth.koplugin/main.lua:139:20 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
 plugins/autowarmth.koplugin/main.lua:194:12 [undefined-field] Undefined field: `dbg`
 plugins/autowarmth.koplugin/main.lua:224:12 [undefined-field] Undefined field: `dbg`
@@ -7109,8 +7056,8 @@ plugins/calibre.koplugin/wireless.lua:987:40 [undefined-field] Undefined field: 
 plugins/calibre.koplugin/wireless.lua:999:24 [undefined-field] Undefined field: `warn`
 plugins/cloudstorage.koplugin/cloudstorage.lua:1004:36 [undefined-field] Undefined field: `new`
 plugins/cloudstorage.koplugin/cloudstorage.lua:1010:40 [undefined-field] Undefined field: `new`
-plugins/cloudstorage.koplugin/cloudstorage.lua:1027:35 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `nil`.
-plugins/cloudstorage.koplugin/cloudstorage.lua:1044:33 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `nil`.
+plugins/cloudstorage.koplugin/cloudstorage.lua:1027:35 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `table?`.
+plugins/cloudstorage.koplugin/cloudstorage.lua:1044:33 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `table?`.
 plugins/cloudstorage.koplugin/cloudstorage.lua:1054:44 [undefined-field] Undefined field: `new`
 plugins/cloudstorage.koplugin/cloudstorage.lua:1064:32 [undefined-field] Undefined field: `new`
 plugins/cloudstorage.koplugin/cloudstorage.lua:1091:52 [undefined-field] Undefined field: `new`
@@ -7128,7 +7075,7 @@ plugins/cloudstorage.koplugin/cloudstorage.lua:306:32 [undefined-field] Undefine
 plugins/cloudstorage.koplugin/cloudstorage.lua:316:51 [undefined-field] Undefined field: `new`
 plugins/cloudstorage.koplugin/cloudstorage.lua:325:64 [undefined-field] Undefined field: `new`
 plugins/cloudstorage.koplugin/cloudstorage.lua:351:34 [undefined-field] Undefined field: `new`
-plugins/cloudstorage.koplugin/cloudstorage.lua:381:43 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `nil`.
+plugins/cloudstorage.koplugin/cloudstorage.lua:381:43 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `table?`.
 plugins/cloudstorage.koplugin/cloudstorage.lua:453:47 [undefined-field] Undefined field: `new`
 plugins/cloudstorage.koplugin/cloudstorage.lua:508:34 [undefined-field] Undefined field: `new`
 plugins/cloudstorage.koplugin/cloudstorage.lua:555:42 [undefined-field] Undefined field: `new`
@@ -7163,8 +7110,8 @@ plugins/cloudstorage.koplugin/cloudstorage.lua:914:32 [undefined-field] Undefine
 plugins/cloudstorage.koplugin/cloudstorage.lua:940:56 [undefined-field] Undefined field: `new`
 plugins/cloudstorage.koplugin/cloudstorage.lua:947:45 [undefined-field] Undefined field: `new`
 plugins/cloudstorage.koplugin/cloudstorage.lua:960:31 [undefined-field] Undefined field: `new`
-plugins/cloudstorage.koplugin/cloudstorage.lua:967:35 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `nil`.
-plugins/cloudstorage.koplugin/cloudstorage.lua:983:33 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `nil`.
+plugins/cloudstorage.koplugin/cloudstorage.lua:967:35 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `table?`.
+plugins/cloudstorage.koplugin/cloudstorage.lua:983:33 [param-type-mismatch] expected `(table<K,V>|V[]|table)` but found `table?`.
 plugins/cloudstorage.koplugin/cloudstorage.lua:993:44 [undefined-field] Undefined field: `new`
 plugins/cloudstorage.koplugin/main.lua:106:25 [undefined-field] Undefined field: `new`
 plugins/cloudstorage.koplugin/main.lua:14:31 [undefined-field] Undefined field: `extend`
@@ -7285,8 +7232,6 @@ plugins/coverbrowser.koplugin/bookinfomanager.lua:171:16 [undefined-field] Undef
 plugins/coverbrowser.koplugin/bookinfomanager.lua:18:14 [undefined-field] Undefined field: `ngettext`
 plugins/coverbrowser.koplugin/bookinfomanager.lua:195:36 [undefined-field] Undefined field: `new`
 plugins/coverbrowser.koplugin/bookinfomanager.lua:19:19 [undefined-field] Undefined field: `template`
-plugins/coverbrowser.koplugin/bookinfomanager.lua:202:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
-plugins/coverbrowser.koplugin/bookinfomanager.lua:218:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 plugins/coverbrowser.koplugin/bookinfomanager.lua:2:28 [unresolved-require] Cannot resolve module `ffi/blitbuffer`.
 plugins/coverbrowser.koplugin/bookinfomanager.lua:381:16 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 plugins/coverbrowser.koplugin/bookinfomanager.lua:430:53 [undefined-field] Undefined field `engineInit`.
@@ -7329,7 +7274,6 @@ plugins/coverbrowser.koplugin/bookinfomanager.lua:983:32 [undefined-field] Undef
 plugins/coverbrowser.koplugin/bookinfomanager.lua:996:24 [undefined-field] Undefined field: `new`
 plugins/coverbrowser.koplugin/covermenu.lua:100:13 [undefined-field] Undefined field: `path_items`
 plugins/coverbrowser.koplugin/covermenu.lua:100:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
-plugins/coverbrowser.koplugin/covermenu.lua:119:20 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 plugins/coverbrowser.koplugin/covermenu.lua:123:44 [undefined-field] Undefined field: `new`
 plugins/coverbrowser.koplugin/covermenu.lua:131:20 [undefined-field] Undefined field: `dbg`
 plugins/coverbrowser.koplugin/covermenu.lua:138:28 [undefined-field] Undefined field: `dbg`
@@ -7348,7 +7292,6 @@ plugins/coverbrowser.koplugin/covermenu.lua:44:14 [undefined-field] Undefined fi
 plugins/coverbrowser.koplugin/covermenu.lua:46:10 [undefined-field] Undefined field: `page_info`
 plugins/coverbrowser.koplugin/covermenu.lua:47:10 [undefined-field] Undefined field: `return_button`
 plugins/coverbrowser.koplugin/covermenu.lua:48:10 [undefined-field] Undefined field: `content_group`
-plugins/coverbrowser.koplugin/covermenu.lua:54:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 plugins/coverbrowser.koplugin/covermenu.lua:85:26 [undefined-field] Undefined field: `_updateItemsBuildUI`
 plugins/coverbrowser.koplugin/covermenu.lua:88:10 [undefined-field] Undefined field: `updatePageInfo`
 plugins/coverbrowser.koplugin/covermenu.lua:92:29 [undefined-field] Undefined field: `show_parent`
@@ -7439,7 +7382,7 @@ plugins/coverbrowser.koplugin/listmenu.lua:859:39 [undefined-field] Undefined fi
 plugins/coverbrowser.koplugin/listmenu.lua:861:35 [undefined-field] Undefined field: `inner_dimen`
 plugins/coverbrowser.koplugin/listmenu.lua:880:37 [undefined-field] Undefined field: `item_table`
 plugins/coverbrowser.koplugin/listmenu.lua:887:28 [undefined-field] Undefined field: `inner_dimen`
-plugins/coverbrowser.koplugin/listmenu.lua:894:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
+plugins/coverbrowser.koplugin/listmenu.lua:897:18 [undefined-field] Undefined field: `item_table`
 plugins/coverbrowser.koplugin/listmenu.lua:900:12 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 plugins/coverbrowser.koplugin/listmenu.lua:921:36 [undefined-field] Undefined field: `new`
 plugins/coverbrowser.koplugin/listmenu.lua:922:36 [undefined-field] Undefined field: `width`
@@ -7814,7 +7757,9 @@ plugins/externalkeyboard.koplugin/main.lua:206:12 [undefined-field] Undefined fi
 plugins/externalkeyboard.koplugin/main.lua:20:9 [unresolved-require] Cannot resolve module `ffi/fbink_input_h`.
 plugins/externalkeyboard.koplugin/main.lua:210:12 [undefined-field] Undefined field: `input`
 plugins/externalkeyboard.koplugin/main.lua:214:12 [undefined-field] Undefined field: `dbg`
-plugins/externalkeyboard.koplugin/main.lua:216:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
+plugins/externalkeyboard.koplugin/main.lua:220:16 [duplicate-set-field] Duplicate field `hasKeyboard`.
+plugins/externalkeyboard.koplugin/main.lua:221:16 [duplicate-set-field] Duplicate field `hasKeys`.
+plugins/externalkeyboard.koplugin/main.lua:223:16 [duplicate-set-field] Duplicate field `hasDPad`.
 plugins/externalkeyboard.koplugin/main.lua:230:36 [undefined-field] Undefined field: `new`
 plugins/externalkeyboard.koplugin/main.lua:256:28 [undefined-field] Undefined field: `loadlib`
 plugins/externalkeyboard.koplugin/main.lua:265:27 [undefined-field] Undefined field: `isKindle`
@@ -7839,7 +7784,10 @@ plugins/externalkeyboard.koplugin/main.lua:376:37 [undefined-field] Undefined fi
 plugins/externalkeyboard.koplugin/main.lua:381:23 [preferred-local-alias] Prefer use local alias variable `has_dpad_func`
 plugins/externalkeyboard.koplugin/main.lua:388:39 [undefined-field] Undefined field: `input`
 plugins/externalkeyboard.koplugin/main.lua:395:16 [undefined-field] Undefined field: `dbg`
+plugins/externalkeyboard.koplugin/main.lua:398:12 [duplicate-set-field] Duplicate field `hasKeyboard`.
+plugins/externalkeyboard.koplugin/main.lua:399:12 [duplicate-set-field] Duplicate field `hasKeys`.
 plugins/externalkeyboard.koplugin/main.lua:3:15 [undefined-field] Undefined field: `supportsExternalKeyboard`
+plugins/externalkeyboard.koplugin/main.lua:401:12 [duplicate-set-field] Duplicate field `hasDPad`.
 plugins/externalkeyboard.koplugin/main.lua:402:12 [undefined-field] Undefined field: `setUseDPadAsActionKeys`
 plugins/externalkeyboard.koplugin/main.lua:406:36 [undefined-field] Undefined field: `new`
 plugins/externalkeyboard.koplugin/main.lua:419:26 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
@@ -7976,7 +7924,6 @@ plugins/httpinspector.koplugin/main.lua:1040:46 [param-type-mismatch] expected `
 plugins/httpinspector.koplugin/main.lua:1049:46 [param-type-mismatch] expected `function` but found `nil`.
 plugins/httpinspector.koplugin/main.lua:106:16 [undefined-field] Undefined field: `dbg`
 plugins/httpinspector.koplugin/main.lua:1071:28 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `any?`.
-plugins/httpinspector.koplugin/main.lua:1073:46 [param-type-mismatch] expected `any` but found `nil`.
 plugins/httpinspector.koplugin/main.lua:108:16 [undefined-field] Undefined field: `err`
 plugins/httpinspector.koplugin/main.lua:111:36 [undefined-field] Undefined field: `new`
 plugins/httpinspector.koplugin/main.lua:1128:29 [param-type-mismatch] expected `(V[]|table<integer,V>|table)` but found `table?`.
@@ -7997,7 +7944,6 @@ plugins/httpinspector.koplugin/main.lua:1435:61 [undefined-field] Undefined fiel
 plugins/httpinspector.koplugin/main.lua:15:39 [undefined-field] Undefined field: `extend`
 plugins/httpinspector.koplugin/main.lua:197:47 [undefined-field] Undefined field: `new`
 plugins/httpinspector.koplugin/main.lua:215:48 [undefined-field] Undefined field: `warn`
-plugins/httpinspector.koplugin/main.lua:26:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 plugins/httpinspector.koplugin/main.lua:286:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 plugins/httpinspector.koplugin/main.lua:294:16 [assign-type-mismatch] expected `table` but found `string`. expected `table`, found `string`
 plugins/httpinspector.koplugin/main.lua:295:12 [undefined-field] Undefined field: `dbg`
@@ -8023,10 +7969,8 @@ plugins/httpinspector.koplugin/main.lua:593:12 [undefined-field] Undefined field
 plugins/httpinspector.koplugin/main.lua:61:12 [undefined-field] Undefined field: `dbg`
 plugins/httpinspector.koplugin/main.lua:664:12 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 plugins/httpinspector.koplugin/main.lua:68:12 [undefined-field] Undefined field: `dbg`
-plugins/httpinspector.koplugin/main.lua:69:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 plugins/httpinspector.koplugin/main.lua:755:28 [assign-type-mismatch] expected `table` but found `string`. expected `table`, found `string`
 plugins/httpinspector.koplugin/main.lua:75:12 [undefined-field] Undefined field: `dbg`
-plugins/httpinspector.koplugin/main.lua:76:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 plugins/httpinspector.koplugin/main.lua:794:47 [param-type-mismatch] expected `unknown` but found `function`.
 plugins/httpinspector.koplugin/main.lua:82:12 [undefined-field] Undefined field: `dbg`
 plugins/httpinspector.koplugin/main.lua:847:35 [undefined-field] Undefined field: `orderedPairs`
@@ -8082,9 +8026,7 @@ plugins/keepalive.koplugin/main.lua:64:35 [undefined-field] Undefined field: `ex
 plugins/keepalive.koplugin/main.lua:72:19 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
 plugins/kosync.koplugin/KOSyncClient.lua:101:16 [undefined-field] Undefined field: `dbg`
 plugins/kosync.koplugin/KOSyncClient.lua:139:20 [undefined-field] Undefined field: `dbg`
-plugins/kosync.koplugin/KOSyncClient.lua:145:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 plugins/kosync.koplugin/KOSyncClient.lua:171:20 [undefined-field] Undefined field: `dbg`
-plugins/kosync.koplugin/KOSyncClient.lua:177:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 plugins/kosync.koplugin/KOSyncClient.lua:24:27 [unresolved-require] Cannot resolve module `Spore`.
 plugins/kosync.koplugin/KOSyncClient.lua:29:13 [unresolved-require] Cannot resolve module `Spore.Middleware.GinClient`.
 plugins/kosync.koplugin/KOSyncClient.lua:33:13 [unresolved-require] Cannot resolve module `Spore.Middleware.KOSyncAuth`.
@@ -8363,7 +8305,6 @@ plugins/newsdownloader.koplugin/main.lua:546:20 [undefined-field] Undefined fiel
 plugins/newsdownloader.koplugin/main.lua:647:24 [undefined-field] Undefined field: `err`
 plugins/newsdownloader.koplugin/main.lua:662:24 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
 plugins/newsdownloader.koplugin/main.lua:718:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
-plugins/newsdownloader.koplugin/main.lua:719:47 [param-type-mismatch] expected `unknown` but found `nil`.
 plugins/newsdownloader.koplugin/main.lua:739:12 [unnecessary-if] Unnecessary `if` statement: this condition is always truthy
 plugins/newsdownloader.koplugin/main.lua:791:24 [undefined-field] Undefined field: `warn`
 plugins/newsdownloader.koplugin/main.lua:826:16 [undefined-field] Undefined field: `dbg`
@@ -8479,7 +8420,6 @@ plugins/opds.koplugin/opdsbrowser.lua:663:8 [unnecessary-if] Impossible `if` sta
 plugins/opds.koplugin/opdsbrowser.lua:689:16 [undefined-field] Undefined field: `info`
 plugins/opds.koplugin/opdsbrowser.lua:690:36 [undefined-field] Undefined field: `new`
 plugins/opds.koplugin/opdsbrowser.lua:741:17 [unused] i is never used, if this is intentional, prefix it with an underscore: _i
-plugins/opds.koplugin/opdsbrowser.lua:758:34 [param-type-mismatch] expected `table` but found `nil`.
 plugins/opds.koplugin/opdsbrowser.lua:995:28 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 plugins/opds.koplugin/opdsclient.lua:1:22 [unresolved-require] Cannot resolve module `socket.http`.
 plugins/opds.koplugin/opdsclient.lua:2:24 [unresolved-require] Cannot resolve module `socket`.
@@ -8578,7 +8518,6 @@ plugins/qrclipboard.koplugin/main.lua:76:35 [undefined-field] Undefined field: `
 plugins/qrclipboard.koplugin/main.lua:79:36 [undefined-field] Undefined field: `new`
 plugins/qrclipboard.koplugin/main.lua:83:30 [undefined-field] Undefined field: `new`
 plugins/qrclipboard.koplugin/main.lua:89:21 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
-plugins/readtimer.koplugin/main.lua:106:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 plugins/readtimer.koplugin/main.lua:110:16 [undefined-field] Undefined field: `dbg`
 plugins/readtimer.koplugin/main.lua:118:35 [unused] dummy is never used, if this is intentional, prefix it with an underscore: _dummy
 plugins/readtimer.koplugin/main.lua:128:35 [unused] dummy is never used, if this is intentional, prefix it with an underscore: _dummy
@@ -8658,7 +8597,6 @@ plugins/statistics.koplugin/calendarview.lua:1542:31 [unused] arg is never used,
 plugins/statistics.koplugin/calendarview.lua:1565:36 [unused] arg is never used, if this is intentional, prefix it with an underscore: _arg
 plugins/statistics.koplugin/calendarview.lua:1565:41 [unused] ges_ev is never used, if this is intentional, prefix it with an underscore: _ges_ev
 plugins/statistics.koplugin/calendarview.lua:175:37 [undefined-field] Undefined field: `extend`
-plugins/statistics.koplugin/calendarview.lua:214:12 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 plugins/statistics.koplugin/calendarview.lua:275:42 [undefined-field] Undefined field: `new`
 plugins/statistics.koplugin/calendarview.lua:281:61 [undefined-field] Undefined field: `new`
 plugins/statistics.koplugin/calendarview.lua:285:35 [undefined-field] Undefined field: `new`
@@ -8737,14 +8675,12 @@ plugins/statistics.koplugin/main.lua:114:26 [unused] Implicit self is never used
 plugins/statistics.koplugin/main.lua:1154:55 [undefined-field] Undefined field: `new`
 plugins/statistics.koplugin/main.lua:115:19 [undefined-field] Undefined field: `hasColorScreen`
 plugins/statistics.koplugin/main.lua:1195:72 [undefined-field] Undefined field: `new`
-plugins/statistics.koplugin/main.lua:124:17 [assign-type-mismatch] expected `{ authors: "N/A", highlights: 0, language: "N/A", notes: 0, ... }` but found `{ authors: "N/A", highlights: 0, language: "N/A", notes: 0, ... }?`. expected `{ authors: "N/A", highlights: 0, language: "N/A", notes: 0, ... }`, found `nil`
 plugins/statistics.koplugin/main.lua:1262:44 [undefined-field] Undefined field: `new`
 plugins/statistics.koplugin/main.lua:1305:28 [undefined-field] Undefined field: `new`
 plugins/statistics.koplugin/main.lua:1314:44 [undefined-field] Undefined field: `new`
 plugins/statistics.koplugin/main.lua:1331:44 [undefined-field] Undefined field: `new`
 plugins/statistics.koplugin/main.lua:1348:44 [undefined-field] Undefined field: `new`
 plugins/statistics.koplugin/main.lua:1366:44 [undefined-field] Undefined field: `new`
-plugins/statistics.koplugin/main.lua:137:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 plugins/statistics.koplugin/main.lua:1383:44 [undefined-field] Undefined field: `new`
 plugins/statistics.koplugin/main.lua:13:21 [unresolved-require] Cannot resolve module `lua-ljsqlite3/init`.
 plugins/statistics.koplugin/main.lua:1400:44 [undefined-field] Undefined field: `new`
@@ -9190,7 +9126,6 @@ plugins/vocabbuilder.koplugin/main.lua:1530:52 [undefined-field] Undefined field
 plugins/vocabbuilder.koplugin/main.lua:1570:22 [assign-type-mismatch] expected `integer` but found `(1|number)`. expected `integer`, found `number`
 plugins/vocabbuilder.koplugin/main.lua:1576:22 [assign-type-mismatch] expected `integer` but found `boolean`. expected `integer`, found `true`
 plugins/vocabbuilder.koplugin/main.lua:1616:54 [undefined-field] Undefined field: `new`
-plugins/vocabbuilder.koplugin/main.lua:1633:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 plugins/vocabbuilder.koplugin/main.lua:1637:56 [undefined-field] Undefined field: `new`
 plugins/vocabbuilder.koplugin/main.lua:1704:12 [unused] item is never used, if this is intentional, prefix it with an underscore: _item
 plugins/vocabbuilder.koplugin/main.lua:1738:33 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
@@ -9205,10 +9140,7 @@ plugins/vocabbuilder.koplugin/main.lua:1900:37 [undefined-field] Undefined field
 plugins/vocabbuilder.koplugin/main.lua:200:39 [undefined-field] Undefined field: `new`
 plugins/vocabbuilder.koplugin/main.lua:2017:43 [undefined-field] Undefined field: `new`
 plugins/vocabbuilder.koplugin/main.lua:2077:22 [unused] Implicit self is never used, if this is intentional, please use '.' instead of ':' to define the method
-plugins/vocabbuilder.koplugin/main.lua:2098:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 plugins/vocabbuilder.koplugin/main.lua:2104:44 [undefined-field] Undefined field: `new`
-plugins/vocabbuilder.koplugin/main.lua:233:32 [unnecessary-if] Impossible `if` statement: this condition is always falsy
-plugins/vocabbuilder.koplugin/main.lua:251:12 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 plugins/vocabbuilder.koplugin/main.lua:255:43 [undefined-field] Undefined field: `new`
 plugins/vocabbuilder.koplugin/main.lua:277:33 [undefined-field] Undefined field: `new`
 plugins/vocabbuilder.koplugin/main.lua:291:31 [undefined-field] Undefined field: `new`

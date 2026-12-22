@@ -348,6 +348,13 @@ impl<'db> AnalysisView<'db> {
         Some(member_type(self.db, file_id, self.db.config()?, member))
     }
 
+    /// Whether an expression is the literal `nil`; `value` must be a literal.
+    pub fn is_nil_literal(&self, file_id: FileId, value: LuaSyntaxId) -> bool {
+        self.db.config().is_some_and(|config| {
+            query::is_nil_literal(value, &query::expr_type_of(self.db, file_id, config, value))
+        })
+    }
+
     pub fn member_use(&self, file_id: FileId, index_syntax: LuaSyntaxId) -> Option<&'db MemberUse> {
         self.db.file_facts_of(file_id)?.member_use(index_syntax)
     }

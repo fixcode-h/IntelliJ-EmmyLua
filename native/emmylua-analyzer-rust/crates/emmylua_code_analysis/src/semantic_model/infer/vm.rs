@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use emmylua_parser::{
     BinaryOperator, LuaAstNode, LuaCallExpr, LuaClosureExpr, LuaDocFuncType, LuaDocType, LuaExpr,
-    LuaIndexKey, LuaReturnStat, LuaSyntaxId,
+    LuaIndexKey, LuaReturnStat, LuaSyntaxId, LuaSyntaxKind,
 };
 
 use hashbrown::HashMap;
@@ -996,11 +996,18 @@ impl<'a> InferVm<'a> {
                             && self
                                 .model
                                 .file_facts_of(table.file_id)
-                                .and_then(|facts| facts.decl_by_value_range(table.value))
-                                .is_some()
+                                .is_some_and(|facts| {
+                                    let empty = LuaSyntaxId::new(
+                                        LuaSyntaxKind::TableEmptyExpr.into(),
+                                        table.value,
+                                    );
+                                    facts.decl_by_value_range(table.value).is_some()
+                                        || facts.member_by_value_syntax(empty).is_some()
+                                })
                         {
-                            // An empty literal bound to a variable (`local seen = {}`,
-                            // not `setmetatable({}, mt)`) is filled later,
+                            // An empty literal bound to a variable or a field
+                            // (`local seen = {}`, `self.seen = {}`, not
+                            // `setmetatable({}, mt)`) is filled later,
                             // e.g. through `table.insert`; as for named keys (issue
                             // 600), a missing key is unknown, not nil.
                             return Value::plain(LuaType::Unknown);
@@ -1248,24 +1255,12 @@ impl<'a> InferVm<'a> {
             // and hidden in this runtime; then the choice follows member-index order
             // (workspace/discovery order) and keeps a type so the call still reports
             // Unknown instead of dropping the member entirely.
-            let members = self.model.members_of_owner(&owner_id);
-            let matching: Vec<_> = members
-                .into_iter()
-                .filter(|m| match key {
-                    LuaMemberKey::Name(name) => &m.name == name,
-                    LuaMemberKey::Integer(_) => self
-                        .model
-                        .file_facts_of(m.file_id)
-                        .and_then(|facts| facts.member_by_id(&m.id))
-                        .is_some_and(|member| &member.key == key),
-                    _ => false,
-                })
-                .collect();
+            let matching = self.model.members_of_owner_key(&owner_id, key);
             let member = matching
                 .iter()
                 .find(|m| self.model.member_ref_versions_visible(m))
-                .cloned()
-                .or_else(|| matching.into_iter().next());
+                .or_else(|| matching.first())
+                .cloned();
             if let Some(member) = member {
                 if self.computing.contains(&member.id) {
                     return Value::plain(LuaType::Unknown);
@@ -1424,18 +1419,7 @@ impl<'a> InferVm<'a> {
             && let Some(decl) = facts.decl_by_id(&SemanticId::Decl(decl_key.clone()))
         {
             let name_owner = SemanticId::Name(decl.name.clone());
-            let members = self.model.members_of_owner(&name_owner);
-            let member = match key {
-                LuaMemberKey::Name(name) => members.into_iter().find(|m| &m.name == name),
-                LuaMemberKey::Integer(_) => members.into_iter().find(|m| {
-                    self.model
-                        .file_facts_of(m.file_id)
-                        .and_then(|facts| facts.member_by_id(&m.id))
-                        .is_some_and(|member| &member.key == key)
-                }),
-                _ => None,
-            };
-            if let Some(member) = member {
+            if let Some(member) = self.model.members_of_owner_key(&name_owner, key).first() {
                 let mut ty = self
                     .model
                     .type_of_member(&member.id)
@@ -3279,8 +3263,8 @@ fn constructor_candidate(
     let key = LuaMemberKey::Name(attribute.name.clone());
     let member_info = model
         .member_infos_with_key(class_ty, &key)
-        .into_iter()
-        .next()
+        .first()
+        .cloned()
         .or_else(|| {
             // Methods on a global class table (`function ClassB:init`) hang on
             // `Name("ClassB")`, while member-type collection only covers TypeDef/runtime Decl
