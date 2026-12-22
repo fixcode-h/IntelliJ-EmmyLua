@@ -5196,10 +5196,7 @@ fn return_cast_for_call_uncached(
         _ => return None,
     };
     let facts = model.file_facts_of(callee_file)?;
-    let signature = facts
-        .signatures
-        .iter()
-        .find(|signature| signature.closure_syntax == closure_syntax)?;
+    let signature = facts.signature_by_closure(closure_syntax)?;
     let docs = signature.docs.as_ref()?;
     let return_cast = docs.return_cast.as_ref()?;
     // In a colon call `obj:m(x)`, self is the implicit receiver and is not in the args list;

@@ -980,10 +980,9 @@ impl SemanticDatabase {
             return Vec::new();
         };
         facts
-            .members
-            .iter()
-            .filter(|declared| &declared.id() == member)
+            .member_by_id(member)
             .map(|_| (key.file_id, key.key_range))
+            .into_iter()
             .collect()
     }
 

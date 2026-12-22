@@ -20,12 +20,12 @@ impl Checker for LocalConstReassignChecker {
     ];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let (Some(decls), Some(uses)) = (semantic_model.decls(), semantic_model.name_uses()) else {
+        let Some(facts) = semantic_model.file_facts() else {
             return;
         };
         let tree = semantic_model.syntax_tree();
         let root = tree.map(|t| t.get_red_root());
-        for decl in decls {
+        for decl in &facts.decls {
             let (is_const, is_iter) = match decl.kind {
                 DeclKind::Local { is_const, is_iter } => (is_const, is_iter),
                 _ => continue,
@@ -33,12 +33,9 @@ impl Checker for LocalConstReassignChecker {
             if !is_const && !is_iter {
                 continue;
             }
-            for use_ in uses {
-                if use_.name != decl.name {
-                    continue;
-                }
+            for use_syntax in facts.references_to(decl) {
                 let Some(root) = &root else { continue };
-                let Some(node) = use_.syntax.to_node_from_root(root) else {
+                let Some(node) = use_syntax.to_node_from_root(root) else {
                     continue;
                 };
                 let is_write = node
@@ -53,19 +50,19 @@ impl Checker for LocalConstReassignChecker {
                 }
                 // The write position resolves to this const declaration -> reassignment.
                 if semantic_model
-                    .resolve_name(use_.syntax.get_range().start())
+                    .resolve_name(use_syntax.get_range().start())
                     .is_some_and(|decl_id| decl_id == decl.id())
                 {
                     if is_iter {
                         context.add_diagnostic(
                             DiagnosticCode::IterVariableReassign,
-                            use_.syntax.get_range(),
+                            use_syntax.get_range(),
                             t!("Should not reassign to iter variable."),
                         );
                     } else {
                         context.add_diagnostic(
                             DiagnosticCode::LocalConstReassign,
-                            use_.syntax.get_range(),
+                            use_syntax.get_range(),
                             t!("Cannot reassign to a constant variable."),
                         );
                     }

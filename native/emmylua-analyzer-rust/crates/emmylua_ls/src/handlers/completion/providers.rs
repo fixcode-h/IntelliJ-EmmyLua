@@ -1,9 +1,5 @@
 //! # providers — Completion provider pipeline (pure semantic)
 //!
-//! The directory structure mirrors `providers_legacy/`: the old provider set is a migration
-//! reference, and old files are not deleted until each provider is rewritten on the semantic
-//! semantic model and passes its corresponding tests.
-//!
 //! Pipeline:
 //! 1. Context providers (doc tag / doc name / doc type / module path / file path);
 //! 2. General primary providers (array append / postfix / function / equality / table field);

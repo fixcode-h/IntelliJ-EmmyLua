@@ -56,8 +56,7 @@ pub fn build_signature_helper(
         _ => match &prefix_expr {
             LuaExpr::NameExpr(name_expr) => {
                 let decl = model.resolve_name(name_expr.get_position())?;
-                let decls = model.decls()?;
-                let decl_info = decls.iter().find(|d| d.id() == decl)?;
+                let decl_info = model.file_facts()?.decl_by_id(&decl)?;
                 let closure = decl_info.value_expr_syntax?;
                 let candidates = signature_candidates(model, closure);
                 build_signature_help_candidates(
@@ -113,10 +112,8 @@ fn signature_candidates(
     if let Some(main) = model.type_of_signature(closure_syntax) {
         out.push(main);
     }
-    if let Some(signatures) = model.signatures()
-        && let Some(sig) = signatures
-            .iter()
-            .find(|s| s.closure_syntax == closure_syntax)
+    if let Some(facts) = model.file_facts()
+        && let Some(sig) = facts.signature_by_closure(closure_syntax)
         && let Some(docs) = sig.docs.as_ref()
     {
         for syntax in &docs.overloads {

@@ -605,10 +605,9 @@ impl<'db> SemanticModel<'db> {
         let owner_ty = if let SemanticId::Decl(decl_id) = &owner_value {
             if let Some(facts) = self.file_facts_of(decl_id.file_id)
                 && let Some(decl) = facts.decl_by_id(&SemanticId::Decl(decl_id.clone()))
-                && let Some(def) = facts
-                    .type_defs
-                    .iter()
-                    .find(|def| def.owner_syntax.is_some() && def.owner_syntax == decl.owner_syntax)
+                && let Some(def) = decl
+                    .owner_syntax
+                    .and_then(|owner| facts.type_def_by_owner_syntax(owner))
             {
                 self.type_def_ref(def)
             } else {
@@ -799,10 +798,7 @@ impl<'db> SemanticModel<'db> {
         {
             return Some(docs_out);
         }
-        let member = facts
-            .members
-            .iter()
-            .find(|member| member.value_syntax == Some(closure_syntax))?;
+        let member = facts.member_by_value_syntax(closure_syntax)?;
         // 0. Inline `---@type` on a table field (`{ ---@type test A = function(a, b) ... }`) directly gives the function type.
         if let Some(doc_syntax) = member.doc_type_syntax
             && let Some(docs_out) = self.doc_function_signatures(member_file, doc_syntax)
@@ -920,10 +916,7 @@ impl<'db> SemanticModel<'db> {
         mut ret: LuaType,
     ) -> Option<(Vec<(String, Option<LuaType>)>, LuaType)> {
         let facts = self.file_facts_of(file_id)?;
-        facts
-            .members
-            .iter()
-            .find(|member| member.value_syntax == Some(closure_syntax))?;
+        facts.member_by_value_syntax(closure_syntax)?;
         let tree = self.syntax_tree_of(file_id)?;
         let node = closure_syntax.to_node_from_root(&tree.get_red_root())?;
         let field = node.ancestors().find_map(LuaTableField::cast)?;

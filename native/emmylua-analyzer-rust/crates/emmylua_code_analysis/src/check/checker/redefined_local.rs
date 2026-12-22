@@ -4,8 +4,9 @@ use std::collections::HashMap;
 
 use emmylua_parser::LuaAstNode;
 use rowan::TextRange;
+use smol_str::SmolStr;
 
-use crate::semantic_db::def::{DeclKind, Scope, ScopeKind, SemanticId};
+use crate::semantic_db::def::{DeclKind, Scope, ScopeKind};
 use crate::semantic_model::SemanticModel;
 use crate::{DiagnosticCode, FileFacts};
 
@@ -31,15 +32,33 @@ impl Checker for RedefinedLocalChecker {
                 facts.decl_scopes().iter().copied().map(Some),
             ),
         };
-        let mut parent_locals: HashMap<String, SemanticId> = HashMap::new();
-        check_scope(
-            context,
-            semantic_model,
-            facts,
-            &scopes,
-            0,
-            &mut parent_locals,
-        );
+        let mut locals = VisibleLocals::default();
+        check_scope(context, semantic_model, facts, &scopes, 0, &mut locals);
+    }
+}
+
+/// The locals visible where the check is, by name, as positions in
+/// `FileFacts::decls`. Leaving a scope takes back what it declared.
+#[derive(Default)]
+struct VisibleLocals {
+    by_name: HashMap<SmolStr, u32>,
+    /// What each declaration since the start of the file hid.
+    hidden: Vec<(SmolStr, Option<u32>)>,
+}
+
+impl VisibleLocals {
+    fn declare(&mut self, name: SmolStr, decl: u32) {
+        let hidden = self.by_name.insert(name.clone(), decl);
+        self.hidden.push((name, hidden));
+    }
+
+    fn leave_scope(&mut self, declared_before: usize) {
+        for (name, hidden) in self.hidden.drain(declared_before..).rev() {
+            match hidden {
+                Some(decl) => self.by_name.insert(name, decl),
+                None => self.by_name.remove(&name),
+            };
+        }
     }
 }
 
@@ -89,7 +108,7 @@ fn check_scope(
     facts: &FileFacts,
     tree: &ScopeTree<'_>,
     scope_idx: u32,
-    parent_locals: &mut HashMap<String, SemanticId>,
+    locals: &mut VisibleLocals,
 ) {
     if crate::crash_context::stack_exhausted() {
         return;
@@ -97,78 +116,60 @@ fn check_scope(
     let Some(scope) = tree.scopes.get(scope_idx as usize) else {
         return;
     };
-    let should_merge = matches!(
+    let declared_before = locals.hidden.len();
+    check_decls(
+        context,
+        semantic_model,
+        facts,
+        tree.decls.of(scope_idx),
+        locals,
+    );
+    for child in tree.children.of(scope_idx) {
+        check_scope(context, semantic_model, facts, tree, *child, locals);
+    }
+
+    // What these declare stays visible in the scope around them.
+    let is_open = matches!(
         scope.kind,
         ScopeKind::FuncStat | ScopeKind::LocalStat | ScopeKind::AssignStat | ScopeKind::Repeat
     );
-
-    let decls = tree.decls.of(scope_idx);
-    let children = tree.children.of(scope_idx);
-
-    // Leaf scope that merges into its parent (the usual `local x = ...` case):
-    // mutate the parent map directly instead of cloning it per `local` statement.
-    // A flat file with N locals would otherwise copy O(N) entries N times.
-    if should_merge && children.is_empty() {
-        check_decls(context, semantic_model, facts, decls, parent_locals);
-        return;
-    }
-
-    let mut current_locals = parent_locals.clone();
-    check_decls(context, semantic_model, facts, decls, &mut current_locals);
-
-    for child in children {
-        check_scope(
-            context,
-            semantic_model,
-            facts,
-            tree,
-            *child,
-            &mut current_locals,
-        );
-    }
-
-    if should_merge {
-        for (name, decl_id) in current_locals {
-            parent_locals.insert(name, decl_id);
-        }
+    if !is_open {
+        locals.leave_scope(declared_before);
     }
 }
 
-/// Report redefined locals and insert declarations into the visible-locals map.
+/// Report redefined locals and make the declarations visible.
 fn check_decls(
     context: &mut CheckContext<'_>,
     semantic_model: &SemanticModel<'_>,
     facts: &FileFacts,
     decls: &[u32],
-    locals: &mut HashMap<String, SemanticId>,
+    locals: &mut VisibleLocals,
 ) {
     for index in decls {
-        if let Some(decl) = facts.decl(*index as usize)
-            && decl.kind.is_local()
-            && decl.name != "..."
-            && !decl.name.starts_with('_')
-        {
-            let name = decl.name.to_string();
-            if locals.contains_key(&name) {
-                // issue 481: `local a = function(a)` - parameter a does not conflict with the local a of its own initializing closure;
-                // `local a; a = function(a)` - the local a has no initializing closure, so report the error.
-                let conflicts_with_param_of_own_closure = decl.kind == DeclKind::Param
-                    && locals.get(&name).is_some_and(|old_id| {
-                        facts.decl_by_id(old_id).is_some_and(|old_decl| {
-                            old_decl.value_expr_syntax
-                                == enclosing_closure_of_param(semantic_model, decl.name_range)
-                        })
-                    });
-                if !conflicts_with_param_of_own_closure {
-                    context.add_diagnostic(
-                        DiagnosticCode::RedefinedLocal,
-                        decl.name_range,
-                        t!("Redefined local variable `%{name}`", name = name),
-                    );
-                }
-            }
-            locals.insert(name, decl.id());
+        let Some(decl) = facts.decl(*index as usize) else {
+            continue;
+        };
+        if !decl.kind.is_local() || decl.name == "..." || decl.name.starts_with('_') {
+            continue;
         }
+        if let Some(hidden) = locals.by_name.get(&decl.name) {
+            // issue 481: `local a = function(a)` - parameter a does not conflict with the local a of its own initializing closure;
+            // `local a; a = function(a)` - the local a has no initializing closure, so report the error.
+            let is_param_of_own_closure = decl.kind == DeclKind::Param
+                && facts.decl(*hidden as usize).is_some_and(|hidden| {
+                    hidden.value_expr_syntax
+                        == enclosing_closure_of_param(semantic_model, decl.name_range)
+                });
+            if !is_param_of_own_closure {
+                context.add_diagnostic(
+                    DiagnosticCode::RedefinedLocal,
+                    decl.name_range,
+                    t!("Redefined local variable `%{name}`", name = decl.name),
+                );
+            }
+        }
+        locals.declare(decl.name.clone(), *index);
     }
 }
 

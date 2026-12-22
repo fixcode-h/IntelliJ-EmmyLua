@@ -24,7 +24,7 @@ use crate::FileId;
 use crate::semantic_db::def::SignatureReturnCast;
 use crate::semantic_db::types::exact_integer;
 
-use super::position_index::{PositionIndex, StartIndex, VisibleEntry, key_hash};
+use super::position_index::{MultiIndex, PositionIndex, StartIndex, VisibleEntry, key_hash};
 
 use super::def::operator::is_operator_name;
 use super::def::{
@@ -129,20 +129,26 @@ pub struct FileFacts {
     visible_decls_by_name: Box<[VisibleEntry]>,
     /// Where each name hash's run starts in `visible_decls_by_name`.
     visible_decl_runs: PositionIndex,
-    decls_by_value_range: PositionIndex,
-    decls_by_owner_syntax: PositionIndex,
+    decls_by_value_range: MultiIndex,
+    decls_by_owner_syntax: MultiIndex,
     member_by_value_syntax: PositionIndex,
     /// Direct members only (`Member::is_direct`).
-    members_by_owner: PositionIndex,
+    members_by_owner: MultiIndex,
     /// Direct members by `(owner, key)`, those without a key left out.
-    members_by_owner_key: PositionIndex,
+    members_by_owner_key: MultiIndex,
     /// Runtime members with a `nested_receiver`, by `(receiver, key)`.
-    members_by_nested_receiver: PositionIndex,
+    members_by_nested_receiver: MultiIndex,
+    /// Members written on a declaration called `self` (`self.x = 1` in
+    /// `function T.f(self)`), by name. A method's implicit `self` stands for the
+    /// receiver, so its members are the receiver's and mostly not in here.
+    members_of_selves: MultiIndex,
+    /// The first member of each name that is not public.
+    non_public_member_by_name: PositionIndex,
     type_def_by_id: PositionIndex,
     type_def_by_full_name: PositionIndex,
     type_def_by_name: PositionIndex,
     type_defs_by_name_end: Vec<(TextSize, u32)>,
-    type_defs_by_owner_syntax: PositionIndex,
+    type_defs_by_owner_syntax: MultiIndex,
     /// `setmetatable(table, meta)` calls in declaration or member initializers:
     /// `(first-arg range, first-arg syntax, metatable-value syntax)`.
     setmetatable_calls: Vec<(TextRange, LuaSyntaxId, LuaSyntaxId)>,
@@ -268,7 +274,7 @@ impl FileFacts {
     /// Finds the declaration whose name range contains `offset`.
     pub fn decl_at_offset(&self, offset: TextSize) -> Option<&Decl> {
         self.decl_starts
-            .starting_until(offset)
+            .around(offset)
             .map(|index| &self.decls[index])
             .find(|decl| decl.name_range.contains(offset))
     }
@@ -276,7 +282,7 @@ impl FileFacts {
     /// Finds the member whose key range contains `offset`.
     pub fn member_at_offset(&self, offset: TextSize) -> Option<&Member> {
         self.member_starts
-            .starting_until(offset)
+            .around(offset)
             .map(|index| &self.members[index])
             .find(|member| member.key_range.contains(offset))
     }
@@ -511,6 +517,16 @@ impl FileFacts {
         Some(&self.members[index])
     }
 
+    /// The first member called `name` that has a visibility annotation.
+    pub fn non_public_member_named(&self, name: &str) -> Option<&Member> {
+        let index = self
+            .non_public_member_by_name
+            .find(key_hash(name), |index| {
+                self.members[index].key.name() == Some(name)
+            })?;
+        Some(&self.members[index])
+    }
+
     /// Members whose owner is `SemanticId` (in this file).
     pub fn members_of_owner(&self, owner: &SemanticId) -> impl Iterator<Item = &Member> {
         self.members_by_owner
@@ -529,7 +545,7 @@ impl FileFacts {
     }
 
     /// Members of a specific owner with a specific key.
-    fn members_of_owner_key(
+    pub(crate) fn members_of_owner_key(
         &self,
         owner: &SemanticId,
         key: LuaMemberKey,
@@ -538,6 +554,27 @@ impl FileFacts {
             .candidates(key_hash(&(owner, &key)))
             .map(|index| &self.members[index])
             .filter(move |member| member.owner == *owner && member.key == key)
+    }
+
+    /// Whether some function of this file may have a [`Self::self_member_of_closure`]
+    /// called `name`.
+    pub fn has_self_member(&self, name: &str) -> bool {
+        self.members_of_selves
+            .candidates(key_hash(name))
+            .next()
+            .is_some()
+    }
+
+    /// The field `name` that the function `closure` writes on its own `self`
+    /// declaration (`T.f = function(self) self.name = 1 end`).
+    pub fn self_member_of_closure(&self, closure: LuaSyntaxId, name: &str) -> Option<&Member> {
+        if !self.has_self_member(name) {
+            return None;
+        }
+        let self_decl = self
+            .decls_by_owner_syntax(closure)
+            .find(|decl| decl.name == "self")?;
+        self.members_of_owner_named(&self_decl.id(), name).next()
     }
 
     /// Type operator overloads (by owner + operator name).
@@ -610,15 +647,16 @@ impl FileFacts {
             .filter(move |def| def.owner_syntax == Some(owner_syntax))
     }
 
+    /// The declaration initialized with `value_syntax`: in `local a, b = f()`,
+    /// `a`.
     pub fn decl_by_value_syntax(&self, value_syntax: LuaSyntaxId) -> Option<&Decl> {
         self.decls_by_value_range(value_syntax.get_range())
-            .filter(|decl| decl.value_expr_syntax == Some(value_syntax))
-            .last()
+            .find(|decl| decl.value_expr_syntax == Some(value_syntax))
     }
 
     /// Declaration whose initializer value has `range` (table-literal identity lookup).
     pub fn decl_by_value_range(&self, range: TextRange) -> Option<&Decl> {
-        self.decls_by_value_range(range).last()
+        self.decls_by_value_range(range).next()
     }
 
     fn decls_by_value_range(&self, range: TextRange) -> impl Iterator<Item = &Decl> {
@@ -647,7 +685,7 @@ impl FileFacts {
     /// Finds the first declaration by name (any kind, in this file).
     pub fn decl_named(&self, name: &str) -> Option<&Decl> {
         let hash = key_hash(name);
-        let start = self.visible_decl_runs.candidates(hash).next()?;
+        let start = self.visible_decl_runs.get(hash)?;
         let first = self.visible_decls_by_name[start..]
             .iter()
             .take_while(|entry| entry.name_hash == hash)
@@ -706,6 +744,12 @@ impl FileFacts {
         })
     }
 
+    /// Whether a function of this file has a generic parameter called `name`.
+    pub(crate) fn is_generic_name(&self, name: &str) -> bool {
+        self.unconstrained_generic_names.contains(name)
+            || self.generic_param_constraints_by_name.contains_key(name)
+    }
+
     /// Whether `name` is a generic parameter declared without a constraint in this file.
     pub fn is_unconstrained_generic_name(&self, name: &str) -> bool {
         self.unconstrained_generic_names.contains(name)
@@ -746,7 +790,7 @@ impl FileFacts {
     pub fn find_visible_decl_before_offset(&self, name: &str, offset: TextSize) -> Option<&Decl> {
         let hash = key_hash(name);
         let entries = &self.visible_decls_by_name;
-        let start = self.visible_decl_runs.candidates(hash).next()?;
+        let start = self.visible_decl_runs.get(hash)?;
         let end = start
             + entries[start..].partition_point(|entry| {
                 entry.name_hash == hash && entry.visible_from <= u32::from(offset)
@@ -785,7 +829,7 @@ impl FileFacts {
     /// Where `decl`, one of `decls`, is visible.
     fn visible_range(&self, decl: &Decl) -> Option<(TextSize, TextSize)> {
         let hash = key_hash(decl.name.as_str());
-        let start = self.visible_decl_runs.candidates(hash).next()?;
+        let start = self.visible_decl_runs.get(hash)?;
         self.visible_decls_by_name[start..]
             .iter()
             .take_while(|entry| entry.name_hash == hash)
@@ -859,23 +903,58 @@ fn visibility_end(scopes: &[Scope], scope_id: u32) -> TextSize {
 struct CollectedNames {
     /// One for each of `FactsBuilder::decls`.
     entries: Vec<VisibleEntry>,
-    /// The declaration before each one with the same name hash.
-    previous: Vec<Option<u32>>,
+    links: Vec<NameLinks>,
     last_by_name: HashMap<u32, u32>,
 }
 
+/// Earlier declarations with the same name hash as one in `CollectedNames`.
+struct NameLinks {
+    declared_at: u32,
+    previous: Option<u32>,
+    /// The nearest one still visible at `declared_at`. Every method has a
+    /// `self` of its own, and none of them is visible in the next method.
+    open: Option<u32>,
+}
+
 impl CollectedNames {
-    fn push(&mut self, name: &str, visible_from: TextSize, visibility_end: TextSize) {
+    fn push(
+        &mut self,
+        name: &str,
+        declared_at: TextSize,
+        visible_from: TextSize,
+        visibility_end: TextSize,
+    ) {
         let index = self.entries.len() as u32;
         let name_hash = key_hash(name);
+        let declared_at = u32::from(declared_at);
+        let previous = self.last_by_name.insert(name_hash, index);
+        let mut open = previous;
+        while let Some(earlier) = open
+            && self.entries[earlier as usize].visibility_end < declared_at
+        {
+            open = self.before(earlier, declared_at);
+        }
+        self.links.push(NameLinks {
+            declared_at,
+            previous,
+            open,
+        });
         self.entries.push(VisibleEntry {
             name_hash,
             visible_from: visible_from.into(),
             index,
             visibility_end: visibility_end.into(),
         });
-        self.previous
-            .push(self.last_by_name.insert(name_hash, index));
+    }
+
+    /// The declaration before `index` that may be visible at `offset`.
+    fn before(&self, index: u32, offset: u32) -> Option<u32> {
+        let links = &self.links[index as usize];
+        if links.declared_at <= offset {
+            links.open
+        } else {
+            links.previous
+        }
     }
 
     /// Of the declarations called `name` that are visible at `offset`, the one
@@ -893,7 +972,7 @@ impl CollectedNames {
             {
                 best = Some(entry);
             }
-            next = self.previous[index as usize];
+            next = self.before(index, offset);
         }
         best.map(|entry| &decls[entry.index as usize])
     }
@@ -1415,8 +1494,8 @@ impl FactsBuilder {
         let decls = &self.decls;
         let members = &self.members;
         let type_defs = &self.type_defs;
-        let decl_starts = StartIndex::build(decls.iter().map(Decl::name_offset));
-        let member_starts = StartIndex::build(members.iter().map(|m| m.key_range.start()));
+        let decl_starts = StartIndex::build(decls.iter().map(|decl| decl.name_range));
+        let member_starts = StartIndex::build(members.iter().map(|member| member.key_range));
 
         let mut visible_decls_by_name = std::mem::take(&mut self.names.entries);
         visible_decls_by_name.sort_unstable();
@@ -1437,6 +1516,15 @@ impl FactsBuilder {
                 .enumerate()
                 .filter_map(|(i, member)| member.value_syntax.map(|syntax| (key_hash(&syntax), i))),
             |a, b| members[a].value_syntax == members[b].value_syntax,
+            false,
+        );
+        let non_public_member_by_name = PositionIndex::build_unique(
+            members
+                .iter()
+                .enumerate()
+                .filter(|(_, member)| member.visibility != VisibilityKind::Public)
+                .filter_map(|(i, member)| Some((key_hash(member.key.name()?), i))),
+            |a, b| members[a].key == members[b].key,
             false,
         );
         let type_def_by_id = PositionIndex::build_unique(
@@ -1491,18 +1579,18 @@ impl FactsBuilder {
                 }
             }
         }
-        let type_defs_by_owner_syntax = PositionIndex::build(
+        let type_defs_by_owner_syntax = MultiIndex::build(
             type_defs
                 .iter()
                 .enumerate()
                 .filter_map(|(i, def)| def.owner_syntax.map(|syntax| (key_hash(&syntax), i))),
         );
         let decls_by_value_range =
-            PositionIndex::build(decls.iter().enumerate().filter_map(|(i, decl)| {
+            MultiIndex::build(decls.iter().enumerate().filter_map(|(i, decl)| {
                 decl.value_expr_syntax
                     .map(|syntax| (key_hash(&syntax.get_range()), i))
             }));
-        let decls_by_owner_syntax = PositionIndex::build(
+        let decls_by_owner_syntax = MultiIndex::build(
             self.decls
                 .iter()
                 .enumerate()
@@ -1544,9 +1632,11 @@ impl FactsBuilder {
             decls_by_value_range,
             decls_by_owner_syntax,
             member_by_value_syntax,
-            members_by_owner: PositionIndex::default(),
-            members_by_owner_key: PositionIndex::default(),
-            members_by_nested_receiver: PositionIndex::default(),
+            non_public_member_by_name,
+            members_by_owner: MultiIndex::default(),
+            members_by_owner_key: MultiIndex::default(),
+            members_by_nested_receiver: MultiIndex::default(),
+            members_of_selves: MultiIndex::default(),
             type_def_by_id,
             type_def_by_full_name,
             type_def_by_name,
@@ -1558,11 +1648,19 @@ impl FactsBuilder {
         let mut by_owner = Vec::new();
         let mut by_owner_key = Vec::new();
         let mut by_nested_receiver = Vec::new();
+        let mut of_selves = Vec::new();
         for (index, member) in facts.members.iter().enumerate() {
             if member.is_direct() {
                 by_owner.push((key_hash(&member.owner), index));
                 if !member.key.is_none() {
                     by_owner_key.push((key_hash(&(&member.owner, &member.key)), index));
+                }
+                if let LuaMemberKey::Name(name) = &member.key
+                    && facts
+                        .decl_by_id(&member.owner)
+                        .is_some_and(|decl| decl.name == "self")
+                {
+                    of_selves.push((key_hash(name.as_str()), index));
                 }
             }
             if let Some(receiver) = &member.nested_receiver
@@ -1573,9 +1671,10 @@ impl FactsBuilder {
                 by_nested_receiver.push((hash, index));
             }
         }
-        facts.members_by_owner = PositionIndex::build(by_owner);
-        facts.members_by_owner_key = PositionIndex::build(by_owner_key);
-        facts.members_by_nested_receiver = PositionIndex::build(by_nested_receiver);
+        facts.members_by_owner = MultiIndex::build(by_owner);
+        facts.members_by_owner_key = MultiIndex::build(by_owner_key);
+        facts.members_by_nested_receiver = MultiIndex::build(by_nested_receiver);
+        facts.members_of_selves = MultiIndex::build(of_selves);
         facts.shrink_to_fit();
         facts
     }
@@ -2715,6 +2814,7 @@ impl FactsBuilder {
         let decl_id = decl.id();
         self.names.push(
             &decl.name,
+            decl.name_offset(),
             visible_from(&self.scopes, scope_id, decl.name_offset()),
             visibility_end(&self.scopes, scope_id),
         );

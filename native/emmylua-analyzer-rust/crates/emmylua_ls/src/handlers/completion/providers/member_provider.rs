@@ -332,10 +332,9 @@ fn associated_type_member_infos(
         && let Some(decl_info) = facts.decl_by_id(decl)
     {
         is_global_runtime = matches!(decl_info.kind, DeclKind::Global);
-        if let Some(def) = facts
-            .type_defs
-            .iter()
-            .find(|def| def.owner_syntax.is_some() && def.owner_syntax == decl_info.owner_syntax)
+        if let Some(def) = decl_info
+            .owner_syntax
+            .and_then(|owner| facts.type_def_by_owner_syntax(owner))
         {
             push_type_and_bases(model, def, &mut owners);
             owners.push(decl.clone());

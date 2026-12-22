@@ -10,7 +10,7 @@
 
 use std::hash::{Hash, Hasher};
 
-use rowan::TextSize;
+use rowan::{TextRange, TextSize};
 
 pub(crate) fn key_hash<K: Hash + ?Sized>(key: &K) -> u32 {
     let mut hasher = rustc_hash::FxHasher::default();
@@ -31,10 +31,9 @@ pub(crate) struct PositionIndex {
 const EMPTY: u32 = u32::MAX;
 
 impl PositionIndex {
-    /// Positions are inserted in the given order, and `candidates` yields the
-    /// ones of one key in that order: a later entry probes past the earlier.
-    pub(crate) fn build(keys: impl IntoIterator<Item = (u32, usize)>) -> Self {
-        Self::insert_all(keys.into_iter().collect(), |_, _| false, false)
+    /// For hashes that are all different.
+    pub(crate) fn build(hashes: impl IntoIterator<Item = (u32, usize)>) -> Self {
+        Self::insert_all(hashes.into_iter().collect(), |_, _| false, false)
     }
 
     /// One position per key, for `find`: `same(a, b)` tells whether the
@@ -76,15 +75,18 @@ impl PositionIndex {
         Self { slots }
     }
 
-    /// The position kept for a key (`build_unique`): `matches` compares the
-    /// element there, since different keys can share a hash.
+    /// The position kept for a key: `matches` compares the element there, since
+    /// different keys can share a hash.
     pub(crate) fn find(&self, hash: u32, matches: impl Fn(usize) -> bool) -> Option<usize> {
         self.candidates(hash).find(|&position| matches(position))
     }
 
-    /// Positions whose key hashes to `hash`, in insertion order. Callers
-    /// compare the elements: different keys can share a hash.
-    pub(crate) fn candidates(&self, hash: u32) -> impl Iterator<Item = usize> + '_ {
+    /// The value of a table built with `build`.
+    pub(crate) fn get(&self, hash: u32) -> Option<usize> {
+        self.candidates(hash).next()
+    }
+
+    fn candidates(&self, hash: u32) -> impl Iterator<Item = usize> + '_ {
         let capacity = self.slots.len();
         let mut slot = home_slot(hash, capacity);
         let mut done = capacity == 0;
@@ -105,6 +107,63 @@ impl PositionIndex {
     }
 }
 
+/// Any number of positions per key. The positions of one hash are a run in
+/// `positions`, or, when there is only one, stand in the table itself: a table
+/// with thousands of fields is one owner, and as many slots with the same hash
+/// would make every key around them probe past all of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct MultiIndex {
+    /// The start of the hash's run, or with `ONLY` its one position.
+    runs: PositionIndex,
+    /// The last position of a run is marked with `LAST`.
+    positions: Box<[u32]>,
+}
+
+const ONLY: u32 = 1 << 31;
+const LAST: u32 = 1 << 31;
+
+impl MultiIndex {
+    pub(crate) fn build(keys: impl IntoIterator<Item = (u32, usize)>) -> Self {
+        let mut keys: Vec<(u32, usize)> = keys.into_iter().collect();
+        keys.sort_unstable();
+        let mut positions = Vec::new();
+        let mut runs = Vec::new();
+        for run in keys.chunk_by(|a, b| a.0 == b.0) {
+            let hash = run[0].0;
+            if let [(_, position)] = run {
+                runs.push((hash, *position | ONLY as usize));
+                continue;
+            }
+            runs.push((hash, positions.len()));
+            positions.extend(run.iter().map(|(_, position)| *position as u32));
+            if let Some(last) = positions.last_mut() {
+                *last |= LAST;
+            }
+        }
+        Self {
+            runs: PositionIndex::build(runs),
+            positions: positions.into_boxed_slice(),
+        }
+    }
+
+    /// Positions whose key hashes to `hash`, in ascending order. Callers
+    /// compare the elements: different keys can share a hash.
+    pub(crate) fn candidates(&self, hash: u32) -> impl Iterator<Item = usize> + '_ {
+        let mut next = self.runs.get(hash).map(|value| value as u32);
+        std::iter::from_fn(move || {
+            let value = next.take()?;
+            if value & ONLY != 0 {
+                return Some((value & !ONLY) as usize);
+            }
+            let position = self.positions[value as usize];
+            if position & LAST == 0 {
+                next = Some(value + 1);
+            }
+            Some((position & !LAST) as usize)
+        })
+    }
+}
+
 fn home_slot(hash: u32, capacity: usize) -> usize {
     ((hash as u64 * capacity as u64) >> 32) as usize
 }
@@ -113,24 +172,36 @@ fn next_slot(slot: usize, capacity: usize) -> usize {
     if slot + 1 == capacity { 0 } else { slot + 1 }
 }
 
-/// Positions by where the element starts, for elements that are mostly but not
+/// Positions by the text range of the elements, which are mostly but not
 /// always collected in source order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct StartIndex {
     starts: Box<[(TextSize, u32)]>,
+    /// Whether a range starts inside another one (`[{ x = 1 }]` as a table key).
+    nested: bool,
 }
 
 impl StartIndex {
-    pub(crate) fn build(starts: impl Iterator<Item = TextSize>) -> Self {
-        let mut starts: Box<[_]> = starts.zip(0..).collect();
+    pub(crate) fn build(ranges: impl Iterator<Item = TextRange> + Clone) -> Self {
+        let mut starts: Box<[_]> = ranges.clone().map(|range| range.start()).zip(0..).collect();
         starts.sort_by_key(|(start, _)| *start);
-        Self { starts }
+        let mut ranges: Vec<_> = ranges.collect();
+        ranges.sort_by_key(|range| range.start());
+        let mut end = TextSize::new(0);
+        let nested = ranges.iter().any(|range| {
+            let inside = range.start() < end;
+            end = end.max(range.end());
+            inside
+        });
+        Self { starts, nested }
     }
 
-    /// The positions of the elements that start at or before `offset`, the
+    /// The positions of the elements whose range may contain `offset`: the
     /// nearest first, and of those that start together the last one first.
-    pub(crate) fn starting_until(&self, offset: TextSize) -> impl Iterator<Item = usize> + '_ {
+    pub(crate) fn around(&self, offset: TextSize) -> impl Iterator<Item = usize> + '_ {
+        let nearest = self.entries_until(offset).next().map(|(start, _)| *start);
         self.entries_until(offset)
+            .take_while(move |(start, _)| self.nested || Some(*start) == nearest)
             .map(|&(_, position)| position as usize)
     }
 
@@ -161,25 +232,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn start_index_lists_the_last_of_equal_starts_first() {
-        let index = StartIndex::build([5, 1, 9, 5].into_iter().map(TextSize::new));
-        let at = |start| index.starting_at(TextSize::new(start)).collect::<Vec<_>>();
-        assert_eq!(at(5), vec![3, 0]);
-        assert_eq!(at(1), vec![1]);
-        assert_eq!(at(6), Vec::<usize>::new());
-        let until = index.starting_until(TextSize::new(8)).collect::<Vec<_>>();
-        assert_eq!(until, vec![3, 0, 1]);
+    fn start_index_finds_the_ranges_around_an_offset() {
+        let range = |(start, end)| TextRange::new(start, end);
+        let build = |ranges: &[(u32, u32)]| {
+            let ranges = ranges.iter().map(|&(a, b)| (a.into(), b.into()));
+            StartIndex::build(ranges.map(range))
+        };
+        let around =
+            |index: &StartIndex, offset: u32| index.around(offset.into()).collect::<Vec<_>>();
+        let apart = build(&[(5, 7), (1, 3), (9, 10)]);
+        assert_eq!(around(&apart, 8), vec![0]);
+        assert_eq!(around(&apart, 9), vec![2]);
+        assert_eq!(around(&apart, 0), Vec::<usize>::new());
+        let nested = build(&[(5, 20), (1, 3), (6, 8), (5, 20)]);
+        assert_eq!(around(&nested, 10), vec![2, 3, 0, 1]);
+        let at = nested.starting_at(5.into()).collect::<Vec<_>>();
+        assert_eq!(at, vec![3, 0]);
+        assert_eq!(nested.starting_at(7.into()).count(), 0);
     }
 
     #[test]
-    fn candidates_are_the_positions_with_that_hash_in_insertion_order() {
-        let index = PositionIndex::build([(7, 3), (2, 0), (7, 1), (9, 2), (15, 4)]);
-        assert_eq!(index.candidates(7).collect::<Vec<_>>(), vec![3, 1]);
+    fn candidates_are_the_positions_with_that_hash_in_order() {
+        let index = MultiIndex::build([(7, 1), (2, 0), (7, 3), (9, 2), (15, 4), (7, 5)]);
+        assert_eq!(index.candidates(7).collect::<Vec<_>>(), vec![1, 3, 5]);
         assert_eq!(index.candidates(15).collect::<Vec<_>>(), vec![4]);
         assert_eq!(index.candidates(5).count(), 0);
         assert_eq!(index.candidates(9).collect::<Vec<_>>(), vec![2]);
-        assert_eq!(PositionIndex::default().candidates(9).count(), 0);
+        assert_eq!(MultiIndex::default().candidates(9).count(), 0);
+    }
 
+    #[test]
+    fn the_first_or_the_last_position_of_a_key_is_kept() {
         let keys = ["a", "b", "a", "c", "b"];
         let entries = keys.iter().enumerate().map(|(i, k)| (key_hash(*k), i));
         let same = |a: usize, b: usize| keys[a] == keys[b];

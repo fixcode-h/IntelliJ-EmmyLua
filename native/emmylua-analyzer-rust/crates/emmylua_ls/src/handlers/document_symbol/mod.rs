@@ -162,8 +162,8 @@ fn decl_kind(
     decl: &emmylua_code_analysis::SemanticId,
 ) -> Option<DeclKind> {
     model
-        .decls()
-        .and_then(|decls| decls.iter().find(|d| &d.id() == decl))
+        .file_facts()
+        .and_then(|facts| facts.decl_by_id(decl))
         .map(|d| d.kind)
 }
 

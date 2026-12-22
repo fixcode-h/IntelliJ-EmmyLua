@@ -561,6 +561,9 @@ fn merge_canonical_members(
         return raw;
     };
     let mut extra: Vec<MemberRef> = Vec::new();
+    // A module that returns a data table has tens of thousands of members.
+    // Most lists are short, and comparing a few ids is cheaper than hashing them.
+    let mut known: Option<HashSet<SemanticId>> = None;
     for &ws_id in db.all_workspace_ids.iter() {
         let index = workspace_member_index_for(db, ws_id);
         let members = match named {
@@ -571,13 +574,18 @@ fn merge_canonical_members(
             continue;
         };
         for member in members.iter() {
-            let already_known = raw
-                .iter()
-                .any(|existing| existing.id == member.id && existing.file_id == member.file_id)
-                || extra
+            if known.is_none() && raw.len() + extra.len() > 16 {
+                let ids = raw.iter().chain(&extra).map(|existing| existing.id.clone());
+                known = Some(ids.collect());
+            }
+            let is_new = match &mut known {
+                Some(known) => known.insert(member.id.clone()),
+                None => !raw
                     .iter()
-                    .any(|existing| existing.id == member.id && existing.file_id == member.file_id);
-            if !already_known {
+                    .chain(&extra)
+                    .any(|existing| existing.id == member.id),
+            };
+            if is_new {
                 extra.push(member.clone());
             }
         }
@@ -2008,14 +2016,8 @@ pub(crate) fn decl_type(
         if !shell.is_unknown() {
             // Globals cannot carry generic parameters not instantiated inside the function body (the `a` in `function f(x) a = x end` is unknown outside).
             if matches!(decl.kind, DeclKind::Global) {
-                let generic_names: HashSet<&str> = facts
-                    .signatures
-                    .iter()
-                    .filter_map(|sig| sig.docs.as_ref())
-                    .flat_map(|docs| docs.generic_params.iter().map(|g| g.name.as_str()))
-                    .collect();
                 if let TypeShell::Generic(name) = &shell
-                    && generic_names.contains(name.as_str())
+                    && facts.is_generic_name(name)
                 {
                     return TypeShell::None;
                 }
@@ -2540,9 +2542,8 @@ fn collect_type_keys(
     }
     visited.push(type_def.clone());
     for member in facts
-        .members
-        .iter()
-        .filter(|member| member.owner == type_def && member.index_key_syntax().is_none())
+        .members_of_owner(&type_def)
+        .filter(|member| member.index_key_syntax().is_none())
     {
         out.push(member.key.to_path().into());
     }
@@ -2788,16 +2789,15 @@ fn member_expected_returns(
     config: &Emmyrc,
     closure_syntax: LuaSyntaxId,
 ) -> Option<Vec<TypeShell>> {
-    let member = facts
-        .members
+    let member = facts.member_by_value_syntax(closure_syntax)?;
+    let mut fields: Vec<&Member> = facts
+        .type_defs
         .iter()
-        .find(|member| member.value_syntax == Some(closure_syntax))?;
-    for field in facts
-        .members
-        .iter()
-        .filter(|field| field.key == member.key && field.owner != member.owner)
-        .filter(|field| matches!(&field.owner, SemanticId::TypeDef(_)))
-    {
+        .filter(|def| def.id != member.owner)
+        .flat_map(|def| facts.members_of_owner_key(&def.id, member.key.clone()))
+        .collect();
+    fields.sort_by_key(|field| field.key_range.start());
+    for field in fields {
         let shell = member_type(db, file, config, field.id());
 
         if let TypeShell::Function(fun) = shell {

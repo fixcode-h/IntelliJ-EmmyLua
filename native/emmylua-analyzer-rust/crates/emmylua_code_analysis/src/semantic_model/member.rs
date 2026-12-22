@@ -4,7 +4,7 @@ use std::rc::Rc;
 use emmylua_parser::{LuaAstNode, LuaExpr, LuaTableExpr, LuaTableField};
 use hashbrown::{HashMap, HashSet};
 
-use crate::semantic_db::def::{DeclKind, MemberRef, SemanticId, TypeDef, TypeDefKind};
+use crate::semantic_db::def::{Decl, DeclKind, MemberRef, SemanticId, TypeDef, TypeDefKind};
 use crate::semantic_model::infer::unify::{self, TplBindings};
 use crate::semantic_model::type_eval::{substitute_named_refs, with_expanded_alias};
 use crate::{FileId, GenericTplId, InFiled, LuaMemberKey, LuaObjectType, LuaType};
@@ -1017,31 +1017,23 @@ fn is_class_table_member(
             let Some(decl) = facts.decl_by_id(&SemanticId::Decl(decl_key.clone())) else {
                 return false;
             };
-            facts
-                .type_defs
-                .iter()
-                .any(|def| def.name == decl.name && def.owner_syntax == decl.owner_syntax)
+            is_class_table(facts, decl)
         }
-        SemanticId::Name(name) => facts
-            .type_defs
-            .iter()
-            .any(|def| def.name.as_str() == name.as_str()),
+        SemanticId::Name(name) => facts.type_def_by_name(name).is_some(),
         SemanticId::Member(table_key) => facts
-            .decls
-            .iter()
-            .find(|decl| {
-                decl.value_expr_syntax
-                    .map(|syntax| syntax.get_range())
-                    .is_some_and(|range| range == table_key.key_range)
-            })
-            .is_some_and(|decl| {
-                facts
-                    .type_defs
-                    .iter()
-                    .any(|def| def.name == decl.name && def.owner_syntax == decl.owner_syntax)
-            }),
+            .decl_by_value_range(table_key.key_range)
+            .is_some_and(|decl| is_class_table(facts, decl)),
         _ => false,
     }
+}
+
+/// `---@class Foo` + `local Foo = {}`.
+fn is_class_table(facts: &FileFacts, decl: &Decl) -> bool {
+    decl.owner_syntax.is_some_and(|owner| {
+        facts
+            .type_defs_by_owner_syntax(owner)
+            .any(|def| def.name == decl.name)
+    })
 }
 
 /// Member ref → `MemberInfo` (type projection + generic substitution).

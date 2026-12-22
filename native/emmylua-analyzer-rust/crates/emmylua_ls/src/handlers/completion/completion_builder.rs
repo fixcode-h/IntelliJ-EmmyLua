@@ -278,10 +278,9 @@ impl<'a> CompletionBuilder<'a> {
         let decl = self.semantic_model.resolve_name(name_expr.get_position())?;
         let facts = self.semantic_model.file_facts()?;
         let decl_info = facts.decl_by_id(&decl)?;
-        let def = facts
-            .type_defs
-            .iter()
-            .find(|def| def.owner_syntax.is_some() && def.owner_syntax == decl_info.owner_syntax)?;
+        let def = decl_info
+            .owner_syntax
+            .and_then(|owner| facts.type_def_by_owner_syntax(owner))?;
 
         // Members from the inheritance chain (`set` from `MHandler : ProxyHandler` is defined on the parent type).
         for info in self

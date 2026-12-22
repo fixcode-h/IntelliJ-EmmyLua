@@ -39,10 +39,7 @@ impl HoverDescription {
 }
 
 pub fn decl_description(model: &SemanticModel<'_>, decl: &SemanticId) -> HoverDescription {
-    let Some(decls) = model.decls() else {
-        return HoverDescription::empty();
-    };
-    let Some(decl_info) = decls.iter().find(|d| &d.id() == decl) else {
+    let Some(decl_info) = model.file_facts().and_then(|facts| facts.decl_by_id(decl)) else {
         return HoverDescription::empty();
     };
     let decl_info = decl_info.clone();
@@ -256,10 +253,7 @@ pub(crate) fn signature_tags_from_comments(comments: &[LuaComment]) -> Vec<Strin
 }
 
 pub(crate) fn decl_signature_tags(model: &SemanticModel<'_>, decl: &SemanticId) -> Vec<String> {
-    let Some(decls) = model.decls() else {
-        return Vec::new();
-    };
-    let Some(decl_info) = decls.iter().find(|d| &d.id() == decl) else {
+    let Some(decl_info) = model.file_facts().and_then(|facts| facts.decl_by_id(decl)) else {
         return Vec::new();
     };
     let Some(comments) = comments_of_syntax(model, decl_info.owner_syntax) else {
@@ -409,7 +403,7 @@ fn field_tag_description(
                     .unwrap_or_default();
                 let matches_owner = model
                     .file_facts_of(file_id)
-                    .and_then(|facts| facts.type_defs.iter().find(|def| def.id == *owner))
+                    .and_then(|facts| facts.type_def_by_id(owner))
                     .is_some();
                 let matches_range = member_key_range.is_none_or(|range| {
                     field

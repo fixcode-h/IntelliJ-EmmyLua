@@ -220,11 +220,8 @@ fn member_key_text(db: &SemanticDatabase, member: &SemanticId) -> Option<String>
         return None;
     };
     let model = SemanticModel::new(db, key.file_id);
-    let members = model.members()?;
-    members
-        .iter()
-        .find(|m| &m.id() == member)
-        .map(|m| m.key.to_path())
+    let member = model.file_facts()?.member_by_id(member)?;
+    Some(member.key.to_path())
 }
 
 fn make_location(

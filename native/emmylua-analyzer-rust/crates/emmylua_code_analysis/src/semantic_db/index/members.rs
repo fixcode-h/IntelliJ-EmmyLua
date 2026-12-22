@@ -16,7 +16,7 @@ use std::sync::{Arc, OnceLock};
 use crate::semantic_db::SemanticDatabase;
 use crate::semantic_db::def::{LuaMemberKey, Member, MemberRef, OwnerId, SemanticId};
 use crate::semantic_db::exports::FileSurface;
-use crate::semantic_db::position_index::{PositionIndex, key_hash};
+use crate::semantic_db::position_index::{MultiIndex, key_hash};
 use crate::semantic_db::query::file_matches_workspace_id;
 use crate::{FileId, WorkspaceId};
 
@@ -55,7 +55,7 @@ impl Entry {
 pub(crate) struct OwnerMembers {
     entries: Vec<Entry>,
     /// Entries by key, for buckets larger than [`SMALL_BUCKET`].
-    by_key: Option<PositionIndex>,
+    by_key: Option<MultiIndex>,
     /// All members, built on first query and shared by the ones after it.
     all: OnceLock<Arc<[MemberRef]>>,
 }
@@ -97,7 +97,7 @@ impl OwnerMembers {
         self.entries.shrink_to_fit();
         self.all = OnceLock::new();
         self.by_key = (self.entries.len() > SMALL_BUCKET).then(|| {
-            PositionIndex::build(
+            MultiIndex::build(
                 self.entries
                     .iter()
                     .enumerate()

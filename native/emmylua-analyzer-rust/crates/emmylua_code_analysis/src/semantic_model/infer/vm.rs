@@ -629,12 +629,9 @@ impl<'a> InferVm<'a> {
                 && info.value_expr_syntax.is_none()
                 && info.doc_type_syntax.is_none()
                 && info.module_path().is_none()
-                && !info.owner_syntax.is_some_and(|owner| {
-                    facts
-                        .type_defs
-                        .iter()
-                        .any(|def| def.owner_syntax == Some(owner))
-                })
+                && !info
+                    .owner_syntax
+                    .is_some_and(|owner| facts.type_def_by_owner_syntax(owner).is_some())
             {
                 ty = LuaType::Nil;
             }
@@ -728,10 +725,9 @@ impl<'a> InferVm<'a> {
             let mut resolved = (owner_ty, owner_value.clone());
             if let Some(facts) = self.model.file_facts_of(decl_id.file_id)
                 && let Some(decl) = facts.decl_by_id(&SemanticId::Decl(decl_id.clone()))
-                && let Some(def) = facts
-                    .type_defs
-                    .iter()
-                    .find(|def| def.owner_syntax.is_some() && def.owner_syntax == decl.owner_syntax)
+                && let Some(def) = decl
+                    .owner_syntax
+                    .and_then(|owner| facts.type_def_by_owner_syntax(owner))
             {
                 resolved = (self.model.type_def_ref(def), def.id.clone());
             }
@@ -3413,14 +3409,8 @@ fn receiver_class_type(model: &SemanticModel, ty: &LuaType) -> Option<LuaType> {
         return None;
     };
     let facts = model.file_facts_of(table.file_id)?;
-    let decl = facts
-        .decls
-        .iter()
-        .find(|d| d.value_expr_syntax.map(|s| s.get_range()) == Some(table.value))?;
-    let def = facts
-        .type_defs
-        .iter()
-        .find(|def| def.owner_syntax.is_some() && def.owner_syntax == decl.owner_syntax)?;
+    let decl = facts.decl_by_value_range(table.value)?;
+    let def = facts.type_def_by_owner_syntax(decl.owner_syntax?)?;
     Some(model.type_def_ref(def))
 }
 

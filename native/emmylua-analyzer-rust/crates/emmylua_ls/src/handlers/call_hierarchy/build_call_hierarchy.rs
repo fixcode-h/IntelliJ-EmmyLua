@@ -66,11 +66,7 @@ pub fn build_call_hierarchy_item(
     match semantic_decl {
         SemanticId::Decl(key) => {
             let decl_model = model_of(db, key.file_id);
-            let decl = decl_model
-                .decls()?
-                .iter()
-                .find(|d| d.id() == *semantic_decl)?
-                .clone();
+            let decl = decl_model.file_facts()?.decl_by_id(semantic_decl)?.clone();
             let document = db.document(key.file_id)?;
             let uri = document.get_uri()?;
             let lsp_range = document.to_lsp_range(decl.name_range)?;
@@ -88,9 +84,8 @@ pub fn build_call_hierarchy_item(
         SemanticId::Member(key) => {
             let decl_model = model_of(db, key.file_id);
             let member = decl_model
-                .members()?
-                .iter()
-                .find(|m| m.id() == *semantic_decl)?
+                .file_facts()?
+                .member_by_id(semantic_decl)?
                 .clone();
             let document = db.document(key.file_id)?;
             let uri = document.get_uri()?;

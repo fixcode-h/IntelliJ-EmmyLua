@@ -730,10 +730,7 @@ impl<'db> SemanticModel<'db> {
             return None;
         }
         let closure_syntax = decl_info.owner_syntax?;
-        let signature = facts
-            .signatures
-            .iter()
-            .find(|sig| sig.closure_syntax == closure_syntax)?;
+        let signature = facts.signature_by_closure(closure_syntax)?;
         let param_index = signature
             .param_names
             .iter()
@@ -1073,6 +1070,37 @@ impl<'db> SemanticModel<'db> {
         let ty = self.type_of_member(&member_id)?;
         (!matches!(ty, LuaType::Unknown | LuaType::Any)).then_some(ty)
     }
+    /// The field `name` that one of the functions in `owner`'s fields writes on its own
+    /// `self` declaration (`T.f = function(self) self.name = 1 end`).
+    fn self_member_of_functions(
+        &self,
+        owner: &SemanticId,
+        name: &str,
+        methods_only: bool,
+    ) -> Option<&'db Member> {
+        // The members of one owner are mostly of one file, and there are few
+        // files with such a field at all.
+        let mut file: Option<(FileId, Option<&'db FileFacts>)> = None;
+        for function in self.members_of_owner(owner).iter() {
+            if file.is_none_or(|(file_id, _)| file_id != function.file_id) {
+                let facts = self.file_facts_of(function.file_id);
+                let facts = facts.filter(|facts| facts.has_self_member(name));
+                file = Some((function.file_id, facts));
+            }
+            let Some((_, Some(facts))) = file else {
+                continue;
+            };
+            if let Some(function) = facts.member_by_id(&function.id)
+                && (function.is_method || !methods_only)
+                && let Some(closure) = function.value_syntax
+                && let Some(member) = facts.self_member_of_closure(closure, name)
+            {
+                return Some(member);
+            }
+        }
+        None
+    }
+
     pub(crate) fn resolve_member_impl(&self, index_expr: &LuaIndexExpr) -> Option<ResolvedMember> {
         let member_use = self.member_use(index_expr.get_syntax_id())?;
         let owner = member_use.owner.clone()?;
@@ -1188,34 +1216,13 @@ impl<'db> SemanticModel<'db> {
                     // Runtime members from `self.x = ...` in method bodies: attach members on the implicit self parameter
                     // to the class/runtime owner of that method (fields assigned in `function T:init`,
                     // then `p.x` from a `T` instance should resolve).
-                    for method_ref in self.members_of_owner(&resolved).iter() {
-                        let Some(method_facts) = self.file_facts_of(method_ref.file_id) else {
-                            continue;
-                        };
-                        let Some(method_member) = method_facts.member_by_id(&method_ref.id) else {
-                            continue;
-                        };
-                        let Some(closure_syntax) = method_member.value_syntax else {
-                            continue;
-                        };
-                        let Some(self_decl) = method_facts
-                            .decls
-                            .iter()
-                            .find(|d| d.name == "self" && d.owner_syntax == Some(closure_syntax))
-                        else {
-                            continue;
-                        };
-                        let self_members = method_facts
-                            .members_of_owner_named(&self_decl.id(), name.as_str())
-                            .collect::<Vec<_>>();
-                        if let Some(self_member_ref) = self_members.into_iter().next() {
-                            return Some(self.resolved_member(
-                                Some(self_member_ref.id()),
-                                Some(self_member_ref.file_id),
-                                owner,
-                                member_use,
-                            ));
-                        }
+                    if let Some(member) = self.self_member_of_functions(&resolved, &name, false) {
+                        return Some(self.resolved_member(
+                            Some(member.id()),
+                            Some(member.file_id),
+                            owner,
+                            member_use,
+                        ));
                     }
                 }
                 // Alias types have no `@field` surface of their own. Resolve through the alias
@@ -1259,37 +1266,13 @@ impl<'db> SemanticModel<'db> {
                     ));
                 }
                 // Runtime members defined by `self.x = ...` in that table's method bodies are also attached to the table.
-                for method_ref in self.members_of_owner(&table_owner).iter() {
-                    let Some(method_facts) = self.file_facts_of(method_ref.file_id) else {
-                        continue;
-                    };
-                    let Some(method_member) = method_facts.member_by_id(&method_ref.id) else {
-                        continue;
-                    };
-                    if !method_member.is_method {
-                        continue;
-                    }
-                    let Some(closure_syntax) = method_member.value_syntax else {
-                        continue;
-                    };
-                    let Some(self_decl) = method_facts
-                        .decls
-                        .iter()
-                        .find(|d| d.name == "self" && d.owner_syntax == Some(closure_syntax))
-                    else {
-                        continue;
-                    };
-                    let self_members = method_facts
-                        .members_of_owner_named(&self_decl.id(), name.as_str())
-                        .collect::<Vec<_>>();
-                    if let Some(self_member_ref) = self_members.into_iter().next() {
-                        return Some(self.resolved_member(
-                            Some(self_member_ref.id()),
-                            Some(self_member_ref.file_id),
-                            owner,
-                            member_use,
-                        ));
-                    }
+                if let Some(member) = self.self_member_of_functions(&table_owner, &name, true) {
+                    return Some(self.resolved_member(
+                        Some(member.id()),
+                        Some(member.file_id),
+                        owner,
+                        member_use,
+                    ));
                 }
             }
         }

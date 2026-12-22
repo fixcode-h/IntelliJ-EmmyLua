@@ -56,15 +56,7 @@ impl Checker for AccessInvisibleChecker {
                         .file_id
                         .and_then(|file_id| {
                             let facts = semantic_model.file_facts_of(file_id)?;
-                            facts
-                                .members
-                                .iter()
-                                .find(|member| {
-                                    member.key.name() == Some(resolved.name.as_str())
-                                        && member.visibility
-                                            != emmylua_parser::VisibilityKind::Public
-                                })
-                                .map(|member| member.id())
+                            Some(facts.non_public_member_named(&resolved.name)?.id())
                         })
                         .or_else(|| {
                             let prefix_expr = index_expr.get_prefix_expr()?;
@@ -111,12 +103,5 @@ fn module_private_member(
     };
     let module_file = semantic_model.module_file_of(&module_name)?;
     let module_facts = semantic_model.file_facts_of(module_file)?;
-    module_facts
-        .members
-        .iter()
-        .find(|member| {
-            member.key.name() == Some(name)
-                && member.visibility != emmylua_parser::VisibilityKind::Public
-        })
-        .map(|member| member.id())
+    Some(module_facts.non_public_member_named(name)?.id())
 }

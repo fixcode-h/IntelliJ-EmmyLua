@@ -97,20 +97,16 @@ fn member_constructor(
         return None;
     };
     let model = SemanticModel::new(db, key.file_id);
-    let members = model.members()?;
-    let member_def = members.iter().find(|m| &m.id() == member)?;
-    let member_name = member_def.key.to_path();
     let facts = model.file_facts()?;
+    let member_def = facts.member_by_id(member)?;
+    let member_name = member_def.key.to_path();
 
     let (def, runtime_owner) = match &member_def.owner {
         SemanticId::Decl(_) => {
             let owner_decl = facts.decl_by_id(&member_def.owner)?;
-            let def = facts
-                .type_defs
-                .iter()
-                .find(|def| {
-                    def.owner_syntax.is_some() && def.owner_syntax == owner_decl.owner_syntax
-                })?
+            let def = owner_decl
+                .owner_syntax
+                .and_then(|owner| facts.type_def_by_owner_syntax(owner))?
                 .clone();
             (def, Some(member_def.owner.clone()))
         }
@@ -482,11 +478,8 @@ fn member_key_text_of(db: &SemanticDatabase, member: &SemanticId) -> Option<Stri
         return None;
     };
     let model = SemanticModel::new(db, key.file_id);
-    let members = model.members()?;
-    members
-        .iter()
-        .find(|m| &m.id() == member)
-        .map(|m| m.key.to_path())
+    let member = model.file_facts()?.member_by_id(member)?;
+    Some(member.key.to_path())
 }
 
 fn replace_last_segment(name: &str, new_name: &str) -> String {
