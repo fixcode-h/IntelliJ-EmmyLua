@@ -104,6 +104,10 @@ pub enum Instr {
         /// Right expression syntax (kept for future extension).
         right_syntax: Option<LuaSyntaxId>,
     },
+    /// The value of a call that was evaluated before, see [`KnownCalls`].
+    PushKnown(Rc<Value>),
+    /// The call on top of the stack is finished: keep its value if it is reusable.
+    CallDone(LuaSyntaxId),
     /// Top of stack is the result.
     Result,
 }
@@ -132,7 +136,16 @@ impl Value {
     }
 }
 
+/// Values of calls that queries of their own have evaluated.
+///
+/// An expression is compiled as a whole, so in `a:b():c():d()` the type of every prefix
+/// used to be worked out again from the start of the chain, and a checker asks for each.
+/// Only the outermost query reads and writes them: inside another one, a call can depend on
+/// what is still being inferred.
+pub(crate) type KnownCalls = HashMap<(FileId, LuaSyntaxId), Rc<Value>>;
+
 enum CTask {
+    CallDone(LuaSyntaxId),
     Expr(LuaExpr),
     AdjustToOne,
     Index(IndexKey),
@@ -160,11 +173,24 @@ enum CTask {
 }
 
 /// Compile an expression -> linear bytecode.
-pub fn compile(expr: LuaExpr, file_id: FileId, out: &mut Vec<Instr>) {
+fn compile(expr: LuaExpr, file_id: FileId, known: Option<&KnownCalls>, out: &mut Vec<Instr>) {
     let mut stack = vec![CTask::Expr(expr)];
     while let Some(task) = stack.pop() {
         match task {
-            CTask::Expr(expr) => compile_expr(&expr, file_id, out, &mut stack),
+            CTask::Expr(expr) => {
+                if let (LuaExpr::CallExpr(call), Some(known)) = (&expr, known) {
+                    let syntax = call.get_syntax_id();
+                    // The arguments of a call before this one can bind closure parameters.
+                    let is_first = !out.iter().any(|instr| matches!(instr, Instr::Call { .. }));
+                    if is_first && let Some(value) = known.get(&(file_id, syntax)) {
+                        out.push(Instr::PushKnown(Rc::clone(value)));
+                        continue;
+                    }
+                    stack.push(CTask::CallDone(syntax));
+                }
+                compile_expr(&expr, file_id, out, &mut stack)
+            }
+            CTask::CallDone(syntax) => out.push(Instr::CallDone(syntax)),
             CTask::AdjustToOne => out.push(Instr::AdjustToOne),
             CTask::Index(key) => out.push(Instr::IndexMember(key)),
             CTask::Call {
@@ -411,6 +437,9 @@ pub struct InferVm<'a> {
     /// Recursion depth for callback-call back-inference (prevents infinite expansion of
     /// self-referential calls like `wrap(wrap, ...)`).
     callback_call_depth: usize,
+    /// Set when finished calls are kept for later queries: the state of the cache at the
+    /// start. Whatever has read an unfinished result since is not kept.
+    reusable_since: Option<(u64, u64)>,
 }
 
 impl<'a> InferVm<'a> {
@@ -423,6 +452,7 @@ impl<'a> InferVm<'a> {
             computing: HashSet::new(),
             closure_params: HashMap::new(),
             callback_call_depth: 0,
+            reusable_since: None,
         }
     }
 
@@ -439,6 +469,21 @@ impl<'a> InferVm<'a> {
             .last()
             .map(|value| value.ty.clone())
             .unwrap_or(LuaType::Unknown)
+    }
+
+    fn keep_call(&self, syntax: LuaSyntaxId) {
+        let (Some(since), Some(value)) = (self.reusable_since, self.stack.last()) else {
+            return;
+        };
+        // Parameters bound by this chain are only known to this evaluation.
+        if !self.closure_params.is_empty() {
+            return;
+        }
+        let mut cache = self.model.cache.borrow_mut();
+        if cache.dependency_revision() == since {
+            let key = (self.model.file_id(), syntax);
+            cache.known_calls.insert(key, Rc::new(value.clone()));
+        }
     }
 
     /// Evaluate a sub-expression in a child VM that inherits the current cyclone
@@ -458,7 +503,7 @@ impl<'a> InferVm<'a> {
             return LuaType::Unknown;
         };
         let mut code = Vec::new();
-        compile(expr, self.model.file_id(), &mut code);
+        compile(expr, self.model.file_id(), None, &mut code);
         code.push(Instr::Result);
         let mut vm = InferVm::new(self.model, &code);
         vm.computing = self.computing.clone();
@@ -475,6 +520,8 @@ impl<'a> InferVm<'a> {
             }
             Instr::PushValue(ty) => self.stack.push(Value::plain(ty)),
             Instr::PushUnknown => self.stack.push(Value::plain(LuaType::Unknown)),
+            Instr::PushKnown(value) => self.stack.push(Value::clone(&value)),
+            Instr::CallDone(syntax) => self.keep_call(syntax),
             Instr::AdjustToOne => {
                 if let Some(value) = self.stack.last_mut() {
                     value.ty = value.ty.get_result_slot_type(0).unwrap_or(LuaType::Nil);
@@ -4187,9 +4234,16 @@ pub fn infer_expr_vm(model: &SemanticModel, expr_syntax: LuaSyntaxId) -> LuaType
 /// Infer an already resolved expression without another walk from the syntax root.
 pub(crate) fn infer_expr_node(model: &SemanticModel, expr: LuaExpr) -> LuaType {
     let mut code = Vec::new();
-    compile(expr, model.file_id(), &mut code);
+    let reuses_calls = {
+        let cache = model.cache.borrow();
+        let known = cache.is_outermost_query().then_some(&cache.known_calls);
+        compile(expr, model.file_id(), known, &mut code);
+        known.is_some()
+    };
     code.push(Instr::Result);
-    InferVm::new(model, &code).run()
+    let mut vm = InferVm::new(model, &code);
+    vm.reusable_since = reuses_calls.then(|| model.cache.borrow().dependency_revision());
+    vm.run()
 }
 
 /// Extract the callback function type from a param type, supporting `fun(...)` and unions
@@ -4257,7 +4311,12 @@ pub fn closure_param_vm(
         return LuaType::Unknown;
     }
     let mut code = Vec::new();
-    compile(LuaExpr::CallExpr(call_expr), model.file_id(), &mut code);
+    compile(
+        LuaExpr::CallExpr(call_expr),
+        model.file_id(),
+        None,
+        &mut code,
+    );
     code.push(Instr::Result);
     let mut vm = InferVm::new(model, &code);
     let _ = vm.run();

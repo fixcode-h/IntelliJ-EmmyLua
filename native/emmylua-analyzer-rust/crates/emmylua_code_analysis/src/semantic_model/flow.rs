@@ -21,6 +21,7 @@ mod callable_tests;
 mod guards;
 mod metatable;
 mod receiver;
+mod shared_access;
 
 pub(crate) use metatable::metatable_type_at;
 
@@ -55,6 +56,8 @@ use crate::signature::LuaSignatureId;
 use guards::{guarded_on_all_paths, literal_comparison, normalize_condition, unparenthesized};
 pub(super) use receiver::LocalTableFlow;
 use receiver::{member_type_after_receiver_assignment, receiver_assignment_keeps_value};
+pub(super) use shared_access::LocalAliases;
+use shared_access::shared_access;
 
 /// Backtracking mode: point queries (within a path) versus branch-merge contributions (unreachable branches do not merge).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2615,6 +2618,15 @@ fn guard_narrowing(
     narrowing
 }
 
+/// Whether the type of `decl` is what an outer query is working out right now.
+fn decl_type_in_progress(model: &SemanticModel, decl: &SemanticId) -> bool {
+    let cache = model.cache.borrow();
+    matches!(
+        cache.decl_type.get(&(model.file_id(), decl.clone())),
+        Some(cache::CacheEntry::InProgress)
+    )
+}
+
 fn trace_decl_uncached(
     model: &SemanticModel,
     decl: &SemanticId,
@@ -2633,7 +2645,18 @@ fn trace_decl_uncached(
     // Set when the walk skipped a merge whose branches leave `decl` alone (below), and
     // consumed on the very next iteration, where the walk lands on the merge's predecessor.
     let mut just_skipped_merge = false;
+    let skips_statements = matches!(
+        purpose,
+        DeclTracePurpose::ReadValue | DeclTracePurpose::ReadContract(_)
+    );
+    let mut declared_at = None;
     let result = 'trace: loop {
+        // Outside a merge, only writes, guards and casts matter: go straight to the next one.
+        if skips_statements && mode == TraceMode::Point && !tree.is_in_cycle(current) {
+            let declared_at =
+                *declared_at.get_or_insert_with(|| decl_owner_syntax_start(model, decl));
+            current = tree.skip_statements(current, decl, declared_at);
+        }
         // A value read that lands here after skipping a merge, or that reaches a write of
         // `decl`, uses and fills the memo, as `trace_decl` does at its start: the memo holds
         // the state for an empty incoming path, and the guards collected so far narrow it.
@@ -2674,6 +2697,24 @@ fn trace_decl_uncached(
                     key,
                     revision: model.cache.borrow().revision(),
                 });
+            } else if absent
+                && !decl_type_in_progress(model, decl)
+                && !crate::crash_context::stack_exhausted()
+            {
+                // Otherwise every read behind a guard walks back to the start on its own.
+                // While the declaration's own type is being worked out, reads see it as
+                // unknown, and that must not end up in the memo.
+                let state = trace_decl(
+                    model,
+                    decl,
+                    tree,
+                    current,
+                    purpose,
+                    mode,
+                    visited,
+                    &mut PathState::default(),
+                );
+                break 'trace state.map(|state| finalize(model, state, path));
             }
         }
         // trace_decl owns the starting node's cache entry. Save intermediate
@@ -3040,7 +3081,7 @@ fn trace_member(
         file_id: model.file_id(),
         subject: cache::TraceSubject::Member {
             member: member.clone(),
-            access: access.map(|access| access.get_syntax_id()),
+            access: access.map(|access| shared_access(model, access)),
             ignore_guards: path.ignore_guards,
         },
         flow_id: flow_id.0,

@@ -17,7 +17,7 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use emmylua_code_analysis::{
     EmmyLuaAnalysis, WorkspaceFolder, build_workspace_folders, collect_workspace_files,
-    load_configs,
+    crash_context, load_configs,
 };
 
 #[global_allocator]
@@ -45,6 +45,17 @@ fn collect_this_thread() {
 }
 
 fn main() {
+    // The same stacks as in emmylua_ls, so that the same amount of analysis is measured.
+    crash_context::set_up_analysis_threads();
+    std::thread::Builder::new()
+        .stack_size(crash_context::THREAD_STACK_SIZE)
+        .spawn(run)
+        .expect("start the thread")
+        .join()
+        .expect("the benchmark panicked");
+}
+
+fn run() {
     let mut root = None;
     let mut edit = None;
     let mut edits = 20usize;

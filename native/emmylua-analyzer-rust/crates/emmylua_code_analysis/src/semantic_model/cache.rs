@@ -18,11 +18,12 @@ use smol_str::SmolStr;
 
 use crate::member_key::LuaMemberKey;
 use crate::semantic_db::MemberList;
-use crate::semantic_db::def::SemanticId;
+use crate::semantic_db::def::{AccessPath, SemanticId};
 use crate::semantic_db::flow::FlowId;
 use crate::{FileId, LuaFunctionType, LuaType, LuaTypeDeclId, LuaTypeNode};
 
 use super::infer::unify::TplBindings;
+use super::infer::vm::KnownCalls;
 use super::member::MemberInfo;
 use super::{CallSiteAnalysis, ResolvedMember};
 use crate::IndexInfo;
@@ -190,6 +191,7 @@ impl<T> CacheEntry<T> {
     /// propagating provisional results from dependent semantic queries.
     pub(crate) fn get_inference_seed<'a>(&'a self, cache: &SemanticLocalCache) -> Option<&'a T> {
         if matches!(self, Self::InProgress) {
+            cache.mark_seed_read();
             None
         } else {
             self.get(cache)
@@ -236,6 +238,7 @@ pub(crate) enum TraceSubject {
     },
     Member {
         member: SemanticId,
+        /// See `flow::shared_access`.
         access: Option<LuaSyntaxId>,
         ignore_guards: bool,
     },
@@ -275,6 +278,9 @@ pub(crate) struct SemanticLocalCache {
     /// use this to decide whether a result can be cached. Type comparisons
     /// track completeness in their result, including discarded alternatives.
     incomplete_revision: Cell<u64>,
+    /// Changes whenever a query uses an empty answer for something that is being inferred
+    /// (`get_inference_seed`). The result counts as finished, but only at that place.
+    seed_revision: Cell<u64>,
     query_depth: usize,
     evaluation_depth: usize,
     evaluation_work: usize,
@@ -286,6 +292,7 @@ pub(crate) struct SemanticLocalCache {
     /// Closures whose parameters are being inferred from their wrapping call.
     pub(crate) closure_param_in_progress: HashSet<(FileId, LuaSyntaxId)>,
     pub(crate) expr_type: HashMap<(FileId, LuaSyntaxId), CacheEntry<LuaType>>,
+    pub(super) known_calls: KnownCalls,
     pub(crate) decl_type: HashMap<(FileId, SemanticId), CacheEntry<Option<LuaType>>>,
     pub(crate) member_type: HashMap<(FileId, SemanticId), CacheEntry<Option<LuaType>>>,
     pub(crate) resolve_member: HashMap<(FileId, LuaSyntaxId), Option<ResolvedMember>>,
@@ -313,6 +320,10 @@ pub(crate) struct SemanticLocalCache {
     /// Memoized declaration/member-trace states for flow nodes outside a cycle. See
     /// [`TraceStateKey`] for why the path may be omitted from the key.
     pub(crate) trace_state: HashMap<TraceStateKey, CacheEntry<Option<LuaType>>>,
+    /// The read whose member traces a read shares, see `flow::shared_access`.
+    pub(crate) shared_access: HashMap<(FileId, LuaSyntaxId), LuaSyntaxId>,
+    pub(crate) first_access: HashMap<(FileId, AccessPath), LuaSyntaxId>,
+    pub(super) local_aliases: HashMap<FileId, Rc<flow::LocalAliases>>,
     /// What a guard node says about a declaration; complete results only.
     pub(crate) guard_narrowing: HashMap<(FileId, FlowId, SemanticId), Option<flow::Narrowing>>,
     pub(crate) correlated_narrowing:
@@ -331,7 +342,7 @@ pub(crate) struct SemanticLocalCache {
     pub(crate) index_infos: HashMap<(FileId, LuaType), CacheEntry<Vec<IndexInfo>>>,
     pub(crate) member_infos: HashMap<(FileId, LuaType), Vec<MemberInfo>>,
     pub(crate) members_of_owner: HashMap<SemanticId, MemberList>,
-    pub(crate) members_of_owner_named: HashMap<(SemanticId, SmolStr), MemberList>,
+    pub(crate) members_of_owner_key: HashMap<(SemanticId, LuaMemberKey), MemberList>,
     pub(crate) member_info: HashMap<(FileId, LuaType, LuaMemberKey), Option<MemberInfo>>,
     pub(crate) type_check: HashMap<(FileId, LuaType, LuaType, bool), CacheEntry<bool>>,
     pub(crate) callable_functions: HashMap<(FileId, LuaType), Vec<LuaFunctionType>>,
@@ -376,6 +387,21 @@ impl SemanticLocalCache {
     pub(crate) fn mark_incomplete(&self) {
         self.incomplete_revision
             .set(self.incomplete_revision.get().wrapping_add(1));
+    }
+
+    pub(crate) fn mark_seed_read(&self) {
+        self.seed_revision
+            .set(self.seed_revision.get().wrapping_add(1));
+    }
+
+    /// Unchanged as long as no query reads something unfinished, seeds included.
+    pub(super) fn dependency_revision(&self) -> (u64, u64) {
+        (self.revision(), self.seed_revision.get())
+    }
+
+    /// Nothing but the query asking is being answered.
+    pub(super) fn is_outermost_query(&self) -> bool {
+        self.query_depth <= 1
     }
 
     pub(crate) fn is_complete(&self, revision: u64) -> bool {

@@ -432,11 +432,11 @@ pub(crate) fn resolve_member_id(
         return Some(member.id());
     }
     for resolved in resolve_owner_set(db, owner.clone()) {
-        // A name key reads the by-name bucket: the same members, in the same order, as the whole
-        // list filtered by that key, without a scan of every member per use.
+        // A key reads its own bucket: the same members, in the same order, as the whole list
+        // filtered by that key, without a scan of every member per use.
         let members = match &member_use.key {
-            LuaMemberKey::Name(name) => members_of_owner_named(db, resolved, name.clone()),
-            _ => members_of_owner(db, resolved),
+            LuaMemberKey::None => members_of_owner(db, resolved),
+            key => members_of_owner_key(db, &resolved, key),
         };
         for member in members.iter() {
             let member_facts = if member.file_id == facts.file_id {
@@ -555,7 +555,7 @@ fn merge_canonical_members(
     db: &SemanticDatabase,
     owner: &SemanticId,
     raw: Arc<[MemberRef]>,
-    named: Option<&str>,
+    key: Option<&LuaMemberKey>,
 ) -> Arc<[MemberRef]> {
     let Some(owner_id) = logical_module_owner_id(db, owner) else {
         return raw;
@@ -566,8 +566,8 @@ fn merge_canonical_members(
     let mut known: Option<HashSet<SemanticId>> = None;
     for &ws_id in db.all_workspace_ids.iter() {
         let index = workspace_member_index_for(db, ws_id);
-        let members = match named {
-            Some(name) => index.members_of_owner_id_named(&owner_id, name),
+        let members = match key {
+            Some(key) => index.members_of_owner_id_key(&owner_id, key),
             None => index.members_of_owner_id(&owner_id),
         };
         let Some(members) = members else {
@@ -598,20 +598,20 @@ fn merge_canonical_members(
     out.extend(extra);
     Arc::from(out)
 }
-/// Read the raw (non-canonical) members of an owner, all or the ones with a name.
+/// Read the raw (non-canonical) members of an owner, all or the ones with a key.
 ///
 /// A declaration or table has them in its own file's facts; for named types and
 /// global names they are collected from the workspaces.
 fn raw_owner_members(
     db: &SemanticDatabase,
     owner: &SemanticId,
-    named: Option<&str>,
+    key: Option<&LuaMemberKey>,
 ) -> Arc<[MemberRef]> {
     if owner.file_id().is_some() {
-        return match named {
-            Some(name) => {
-                file_members(db, owner, |facts| facts.members_of_owner_named(owner, name))
-            }
+        return match key {
+            Some(key) => file_members(db, owner, |facts| {
+                facts.members_of_owner_key(owner, key.clone())
+            }),
             None => file_members(db, owner, |facts| facts.members_of_owner(owner)),
         };
     }
@@ -620,10 +620,11 @@ fn raw_owner_members(
     }
     // Buckets that more than one workspace contributes to are merged beforehand.
     let cache = db.workspace_index_cache();
-    let merged = match named {
-        Some(name) => cache
+    let merged = match key {
+        Some(LuaMemberKey::Name(name)) => cache
             .owner_members_named
-            .get(&(owner.clone(), SmolStr::new(name))),
+            .get(&(owner.clone(), name.clone())),
+        Some(_) => None,
         None => cache.owner_members.get(owner),
     };
     if let Some(merged) = merged {
@@ -631,8 +632,8 @@ fn raw_owner_members(
     }
     merge_buckets(db.all_workspace_ids().iter().filter_map(|&ws_id| {
         let index = workspace_member_index_for(db, ws_id);
-        match named {
-            Some(name) => index.members_of_owner_named(owner, name),
+        match key {
+            Some(key) => index.members_of_owner_key(owner, key),
             None => index.members_of_owner(owner),
         }
     }))
@@ -645,17 +646,20 @@ pub(crate) fn members_of_owner(db: &SemanticDatabase, owner: SemanticId) -> Arc<
     merge_canonical_members(db, &owner, raw, None)
 }
 
-/// Members of an owner with a specific name.
+/// Members of an owner with a specific key.
 ///
 /// Read from the workspace member index, or for a file-local owner from its
-/// file's facts; both look a name up directly.
-pub(crate) fn members_of_owner_named(
+/// file's facts; both look a key up directly.
+pub(crate) fn members_of_owner_key(
     db: &SemanticDatabase,
-    owner: SemanticId,
-    name: SmolStr,
+    owner: &SemanticId,
+    key: &LuaMemberKey,
 ) -> Arc<[MemberRef]> {
-    let raw = raw_owner_members(db, &owner, Some(name.as_str()));
-    merge_canonical_members(db, &owner, raw, Some(name.as_str()))
+    if key.is_none() {
+        return Arc::default();
+    }
+    let raw = raw_owner_members(db, owner, Some(key));
+    merge_canonical_members(db, owner, raw, Some(key))
 }
 
 /// Member keys of an owner `SemanticId` (cross-file, completion candidates).
@@ -1763,13 +1767,14 @@ pub(crate) fn members_of_owner_id_named_all(
     owner_id: &OwnerId,
     name: &str,
 ) -> Vec<MemberRef> {
+    let key = LuaMemberKey::Name(SmolStr::new(name));
     if let Some(owner) = owner_id.file_local() {
-        return raw_owner_members(db, &owner, Some(name)).to_vec();
+        return raw_owner_members(db, &owner, Some(&key)).to_vec();
     }
     let mut out: Vec<MemberRef> = Vec::new();
     for &ws_id in db.workspace_lookup_order() {
         let index = workspace_member_index_for(db, ws_id);
-        let Some(members) = index.members_of_owner_id_named(owner_id, name) else {
+        let Some(members) = index.members_of_owner_id_key(owner_id, &key) else {
             continue;
         };
         for member in members.iter() {

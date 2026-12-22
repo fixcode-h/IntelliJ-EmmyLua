@@ -137,10 +137,6 @@ impl OwnerMembers {
         (!members.is_empty()).then(|| Arc::from(members))
     }
 
-    fn named(&self, name: &str) -> Option<Arc<[MemberRef]>> {
-        self.keyed(&LuaMemberKey::Name(SmolStr::new(name)), false)
-    }
-
     /// Names of this bucket's members, repeated as often as they are declared.
     fn names(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().filter_map(|entry| entry.key.name())
@@ -321,24 +317,24 @@ impl WorkspaceMemberIndex {
         self.raw_bucket(owner).map(OwnerMembers::all)
     }
 
-    pub(crate) fn members_of_owner_named(
+    pub(crate) fn members_of_owner_key(
         &self,
         owner: &SemanticId,
-        name: &str,
+        key: &LuaMemberKey,
     ) -> Option<Arc<[MemberRef]>> {
-        self.raw_bucket(owner)?.named(name)
+        self.raw_bucket(owner)?.keyed(key, false)
     }
 
     pub(crate) fn members_of_owner_id(&self, owner: &OwnerId) -> Option<Arc<[MemberRef]>> {
         self.by_owner.get(owner).map(OwnerMembers::all)
     }
 
-    pub(crate) fn members_of_owner_id_named(
+    pub(crate) fn members_of_owner_id_key(
         &self,
         owner: &OwnerId,
-        name: &str,
+        key: &LuaMemberKey,
     ) -> Option<Arc<[MemberRef]>> {
-        self.by_owner.get(owner)?.named(name)
+        self.by_owner.get(owner)?.keyed(key, false)
     }
 
     /// Removes what `add_file` added for the same surface.
@@ -432,14 +428,15 @@ pub(crate) fn aggregate_member_bucket(
     owner: &SemanticId,
     named: Option<&str>,
 ) -> Option<Arc<[MemberRef]>> {
+    let key = named.map(|name| LuaMemberKey::Name(SmolStr::new(name)));
     let mut merged: Vec<MemberRef> = Vec::new();
     let mut contributing = 0;
     for &ws_id in ws_ids {
         let Some(index) = members.get(&ws_id) else {
             continue;
         };
-        let bucket = match named {
-            Some(name) => index.members_of_owner_named(owner, name),
+        let bucket = match &key {
+            Some(key) => index.members_of_owner_key(owner, key),
             None => index.members_of_owner(owner),
         };
         let Some(bucket) = bucket else {
@@ -563,11 +560,20 @@ mod tests {
             assert_eq!(bucket.by_key.is_some(), count > SMALL_BUCKET);
             assert_eq!(bucket.all().len(), count);
             let len = |members: Option<Arc<[MemberRef]>>| members.map(|members| members.len());
-            assert_eq!(len(bucket.named("declared")), Some(count.div_ceil(2)));
-            assert_eq!(len(bucket.named("runtime")), Some(count / 2));
+            assert_eq!(
+                len(bucket.keyed(&LuaMemberKey::Name(SmolStr::new("declared")), false)),
+                Some(count.div_ceil(2))
+            );
+            assert_eq!(
+                len(bucket.keyed(&LuaMemberKey::Name(SmolStr::new("runtime")), false)),
+                Some(count / 2)
+            );
             assert_eq!(len(bucket.keyed(&"runtime".into(), true)), Some(count / 2));
             assert_eq!(len(bucket.keyed(&"declared".into(), true)), None);
-            assert_eq!(len(bucket.named("missing")), None);
+            assert_eq!(
+                len(bucket.keyed(&LuaMemberKey::Name(SmolStr::new("missing")), false)),
+                None
+            );
         }
     }
 

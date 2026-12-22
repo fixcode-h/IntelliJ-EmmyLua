@@ -1,4 +1,5 @@
 use clap::Parser;
+use emmylua_code_analysis::crash_context;
 use emmylua_ls::cmd_args::CmdArgs;
 use mimalloc::MiMalloc;
 use std::alloc::{GlobalAlloc, Layout};
@@ -139,8 +140,6 @@ fn process_memory() -> emmylua_ls::ProcessMemory {
     }
 }
 
-const STACK_SIZE: usize = 64 * 1024 * 1024;
-
 /// IntelliJ-EmmyLua: the runtime only prints "thread 'x' has overflowed its
 /// stack", which says nothing about the Lua file that caused it. This handler
 /// runs first and writes the file the crashing thread was analysing to stderr
@@ -237,20 +236,16 @@ fn main() -> Result<(), Box<dyn Error + Sync + Send>> {
     // 64 MB instead of the 2 MB default; it is only reserved, not committed.
     // Analysis gives up (unknown type) once a thread has used 48 MB, well
     // before the 64 MB stack runs out (crash_context::stack_exhausted).
-    emmylua_code_analysis::crash_context::set_stack_budget(STACK_SIZE / 4 * 3);
+    crash_context::set_up_analysis_threads();
     emmylua_code_analysis::set_memory_released_hook(return_freed_memory);
     emmylua_code_analysis::set_allocation_meter(allocated_by_this_thread, set_counting);
     if std::env::var_os("EMMYLUA_NO_RESIDENT_HEAP").is_none() {
         emmylua_code_analysis::set_resident_allocator(set_resident);
     }
     emmylua_ls::set_process_memory_reader(process_memory);
-    let _ = rayon::ThreadPoolBuilder::new()
-        .stack_size(STACK_SIZE)
-        .thread_name(|index| format!("emmylua-worker-{index}"))
-        .build_global();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .thread_stack_size(STACK_SIZE)
+        .thread_stack_size(crash_context::THREAD_STACK_SIZE)
         .build()?;
     let result = runtime.block_on(emmylua_ls::run_ls(cmd_args));
     // IntelliJ-EmmyLua: exit now. Returning drops the runtime, which waits for

@@ -420,12 +420,12 @@ impl<'db> AnalysisView<'db> {
         MemberList::from(query::members_of_owner(self.db, owner))
     }
 
-    /// Members of an owner with a specific name.
-    pub fn members_of_owner_named(&self, owner: SemanticId, name: SmolStr) -> MemberList {
+    /// Members of an owner with a specific key.
+    pub fn members_of_owner_key(&self, owner: &SemanticId, key: &LuaMemberKey) -> MemberList {
         if self.db.config().is_none() {
             return MemberList::default();
         }
-        MemberList::from(query::members_of_owner_named(self.db, owner, name))
+        MemberList::from(query::members_of_owner_key(self.db, owner, key))
     }
 
     /// Constructor attribute for a type definition (from `meta("Class")` factory `---@[constructor("init")]`).

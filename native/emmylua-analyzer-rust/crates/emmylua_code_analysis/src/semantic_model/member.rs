@@ -7,7 +7,9 @@ use hashbrown::{HashMap, HashSet};
 use crate::semantic_db::def::{Decl, DeclKind, MemberRef, SemanticId, TypeDef, TypeDefKind};
 use crate::semantic_model::infer::unify::{self, TplBindings};
 use crate::semantic_model::type_eval::{substitute_named_refs, with_expanded_alias};
-use crate::{FileId, GenericTplId, InFiled, LuaMemberKey, LuaObjectType, LuaType};
+use crate::{
+    FileId, GenericTplId, InFiled, LuaMemberKey, LuaObjectType, LuaType, MemberList, UnionFold,
+};
 use crate::{Member, semantic_db::facts::FileFacts};
 use smol_str::SmolStr;
 
@@ -98,19 +100,6 @@ pub fn member_info(
     member_info_impl(model, prefix_type, key)
 }
 
-fn member_ref_matches_key(
-    model: &SemanticModel,
-    member_ref: &MemberRef,
-    key: &LuaMemberKey,
-) -> bool {
-    let Some(facts) = model.file_facts_of(member_ref.file_id) else {
-        return false;
-    };
-    facts
-        .member_by_id(&member_ref.id)
-        .is_some_and(|member| &member.key == key)
-}
-
 fn find_member_in_owner(
     model: &SemanticModel,
     owner: &SemanticId,
@@ -118,24 +107,10 @@ fn find_member_in_owner(
     bindings: Option<&TplBindings>,
     name_bindings: Option<&HashMap<String, LuaType>>,
 ) -> Option<MemberInfo> {
-    if let Some(name) = key.name() {
-        for member_ref in model.members_of_owner_named(owner, name).iter() {
-            if member_ref_matches_key(model, &member_ref, key) {
-                if let Some(info) = member_info_of(model, &member_ref, bindings, name_bindings) {
-                    return Some(info);
-                }
-            }
-        }
-        return None;
-    }
-    for member_ref in model.members_of_owner(owner).iter() {
-        if member_ref_matches_key(model, &member_ref, key) {
-            if let Some(info) = member_info_of(model, &member_ref, bindings, name_bindings) {
-                return Some(info);
-            }
-        }
-    }
-    None
+    model
+        .members_of_owner_key(owner, key)
+        .iter()
+        .find_map(|member_ref| member_info_of(model, member_ref, bindings, name_bindings))
 }
 
 fn find_type_def_member(
@@ -541,15 +516,31 @@ fn owner_member_refs(
     model: &SemanticModel,
     owner: &SemanticId,
     filter: Option<&LuaMemberKey>,
-) -> Vec<MemberRef> {
+) -> MemberList {
     match filter {
-        Some(LuaMemberKey::Name(name)) => model
-            .members_of_owner_named(owner, name.as_str())
-            .iter()
-            .cloned()
-            .collect(),
-        _ => model.members_of_owner(owner).iter().cloned().collect(),
+        Some(key) => model.members_of_owner_key(owner, key),
+        None => model.members_of_owner(owner),
     }
+}
+
+/// The last field of a table literal, when it can stand for other integer keys than its
+/// own as well: the results of `{ f() }` are `[1]`, `[2]`, ...
+fn table_tail_member(
+    model: &SemanticModel,
+    table: &InFiled<rowan::TextRange>,
+    owner: &SemanticId,
+) -> Option<MemberRef> {
+    let facts = model.file_facts_of(table.file_id)?;
+    let members = model.members_of_owner(owner);
+    let (member_ref, member) = members.iter().rev().find_map(|member_ref| {
+        let member = facts.member_by_id(&member_ref.id)?;
+        let value = member.value_syntax?.get_range();
+        table
+            .value
+            .contains_range(value)
+            .then_some((member_ref, member))
+    })?;
+    member.key.is_integer().then(|| member_ref.clone())
 }
 
 fn push_member_info(out: &mut Vec<MemberInfo>, filter: Option<&LuaMemberKey>, info: MemberInfo) {
@@ -698,10 +689,15 @@ fn collect_members(
         // Anonymous table literal: field members of the synthesized owner (file, range).
         LuaType::TableConst(table) => {
             let owner = SemanticId::member(table.file_id, table.value);
-            for member_ref in owner_member_refs(model, &owner, filter) {
-                if let Some(info) = member_info_of(model, &member_ref, bindings, name_bindings) {
+            let members = owner_member_refs(model, &owner, filter);
+            let tail = filter
+                .filter(|key| key.is_integer())
+                .and_then(|_| table_tail_member(model, table, &owner))
+                .filter(|tail| members.iter().all(|member| member.id != tail.id));
+            for member_ref in members.iter().chain(&tail) {
+                if let Some(info) = member_info_of(model, member_ref, bindings, name_bindings) {
                     if let Some(expanded) =
-                        expand_table_multi_return_member(model, table, &member_ref, &info, filter)
+                        expand_table_multi_return_member(model, table, member_ref, &info, filter)
                     {
                         for info in expanded {
                             push_member_info(out, filter, info);
@@ -723,9 +719,9 @@ fn collect_members(
                     owners.push(SemanticId::name(decl.name.clone()));
                 }
                 for decl_owner in owners {
-                    for member_ref in owner_member_refs(model, &decl_owner, filter) {
+                    for member_ref in owner_member_refs(model, &decl_owner, filter).iter() {
                         if let Some(info) =
-                            member_info_of(model, &member_ref, bindings, name_bindings)
+                            member_info_of(model, member_ref, bindings, name_bindings)
                         {
                             push_member_info(out, filter, info);
                         }
@@ -735,25 +731,24 @@ fn collect_members(
         }
         // Rich projection object: access field members directly (`{ foo: number }`'s `.foo`).
         LuaType::Object(object) => {
-            for (key, ty) in object.get_fields() {
-                push_member_info(
-                    out,
-                    filter,
-                    MemberInfo {
-                        key: key.clone(),
-                        typ: ty.clone(),
-                        id: None,
-                        file_id: None,
-                        is_method: false,
-                    },
-                );
+            let field = |(key, ty): (&LuaMemberKey, &LuaType)| MemberInfo {
+                key: key.clone(),
+                typ: ty.clone(),
+                id: None,
+                file_id: None,
+                is_method: false,
+            };
+            let fields = object.get_fields();
+            match filter {
+                Some(key) => out.extend(fields.get_key_value(key).map(field)),
+                None => out.extend(fields.iter().map(field)),
             }
         }
         // String value: complete members through the string library (`s.sub` / `s:sub`).
         LuaType::String | LuaType::StringConst(_) | LuaType::DocStringConst(_) => {
             let string_owner = SemanticId::name(SmolStr::new("string"));
-            for member_ref in owner_member_refs(model, &string_owner, filter) {
-                if let Some(info) = member_info_of(model, &member_ref, bindings, name_bindings) {
+            for member_ref in owner_member_refs(model, &string_owner, filter).iter() {
+                if let Some(info) = member_info_of(model, member_ref, bindings, name_bindings) {
                     push_member_info(out, filter, info);
                 }
             }
@@ -775,6 +770,8 @@ fn collect_members(
         }
         // Union: union of component members; same-key member types merge (`(A|B).x` = `A.x | B.x`).
         LuaType::Union(union) => {
+            // Where the merged member of a key is in `out`, and its type so far.
+            let mut merged: HashMap<LuaMemberKey, (usize, UnionFold)> = HashMap::new();
             for component in union.iter() {
                 let mut component_members = Vec::new();
                 let mut component_visited = visited.clone();
@@ -793,15 +790,24 @@ fn collect_members(
                         push_declaration_info(out, filter, info);
                         continue;
                     }
-                    if let Some(existing) = out.iter_mut().find(|existing| existing.key == info.key)
-                    {
-                        if existing.typ != info.typ {
-                            existing.typ = LuaType::from_vec(vec![existing.typ.clone(), info.typ]);
-                        }
-                    } else {
-                        push_member_info(out, filter, info);
+                    if let Some((_, typ)) = merged.get_mut(&info.key) {
+                        typ.add(info.typ);
+                        continue;
                     }
+                    let index = match out.iter().position(|existing| existing.key == info.key) {
+                        Some(index) => index,
+                        None => {
+                            push_member_info(out, filter, info);
+                            continue;
+                        }
+                    };
+                    let mut typ = UnionFold::new(out[index].typ.clone());
+                    typ.add(info.typ);
+                    merged.insert(info.key, (index, typ));
                 }
+            }
+            for (index, typ) in merged.into_values() {
+                out[index].typ = typ.finish();
             }
         }
         _ => {}
@@ -903,8 +909,8 @@ fn collect_type_def_members(
     let mut layer = Vec::new();
 
     // 1. This class's `@field` (workspace member index, cross-file).
-    for member_ref in owner_member_refs(model, &def.id, filter) {
-        if let Some(info) = member_info_of(model, &member_ref, bindings, name_bindings) {
+    for member_ref in owner_member_refs(model, &def.id, filter).iter() {
+        if let Some(info) = member_info_of(model, member_ref, bindings, name_bindings) {
             push_member_info(&mut layer, filter, info);
         }
     }
@@ -932,8 +938,8 @@ fn collect_type_def_members(
             continue;
         }
         let mut layer = Vec::new();
-        for member_ref in owner_member_refs(model, &owner, filter) {
-            if let Some(info) = member_info_of(model, &member_ref, bindings, name_bindings) {
+        for member_ref in owner_member_refs(model, &owner, filter).iter() {
+            if let Some(info) = member_info_of(model, member_ref, bindings, name_bindings) {
                 push_member_info(&mut layer, filter, info);
             }
         }

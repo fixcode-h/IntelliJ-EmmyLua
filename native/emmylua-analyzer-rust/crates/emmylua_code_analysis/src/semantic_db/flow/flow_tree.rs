@@ -54,6 +54,10 @@ pub struct FlowTree {
     /// A backward walk from any other node never returns to a node it came from,
     /// so unmarked nodes can memoize trace states even inside or after a loop.
     in_cycle: Vec<bool>,
+    /// Per node: the first node of its run of plain statements, see `skip_statements`.
+    run_heads: Vec<FlowId>,
+    /// The nodes assigning a declaration, by id.
+    decl_assignment_nodes: HashMap<SemanticId, Vec<FlowId>>,
 }
 
 impl FlowTree {
@@ -193,6 +197,15 @@ impl FlowTree {
         for entries in member_assignments.values_mut() {
             entries.sort_by_key(|(pos, _)| *pos);
         }
+        let decl_assignment_nodes = decl_assignments
+            .iter()
+            .map(|(decl, entries)| {
+                let mut nodes: Vec<FlowId> = entries.iter().map(|(_, flow_id)| *flow_id).collect();
+                nodes.sort_unstable();
+                (decl.clone(), nodes)
+            })
+            .collect();
+        let run_heads = Self::compute_run_heads(&flow_nodes);
         assignments.sort_by_key(|(range, _)| range.start());
         decl_positions.sort_by_key(|(pos, _)| *pos);
         condition_nodes.sort_by_key(|(pos, _)| *pos);
@@ -230,7 +243,70 @@ impl FlowTree {
             has_complex_control,
             loop_reachable,
             in_cycle,
+            run_heads,
+            decl_assignment_nodes,
         }
+    }
+
+    /// Splits the nodes into runs: statements that follow each other, each with the one
+    /// before as its only way in. Conditions, casts, merges and labels start a run, and so
+    /// does every further way out of a node, so that ids grow along a run.
+    fn compute_run_heads(flow_nodes: &[FlowNode]) -> Vec<FlowId> {
+        let mut heads: Vec<FlowId> = Vec::with_capacity(flow_nodes.len());
+        let mut continued = vec![false; flow_nodes.len()];
+        for (index, node) in flow_nodes.iter().enumerate() {
+            let is_statement = matches!(
+                node.kind,
+                FlowNodeKind::DeclPosition(_)
+                    | FlowNodeKind::Assignment(_)
+                    | FlowNodeKind::ImplFunc(_)
+                    | FlowNodeKind::CallExprStat(_)
+                    | FlowNodeKind::Return
+            );
+            let head = match node.antecedent {
+                Some(FlowAntecedent::Single(previous)) if is_statement => {
+                    let previous = previous.0 as usize;
+                    (previous < index && !std::mem::replace(&mut continued[previous], true))
+                        .then(|| heads[previous])
+                }
+                _ => None,
+            };
+            heads.push(head.unwrap_or(node.id));
+        }
+        heads
+    }
+
+    /// The nearest node at or before `from` that can say anything about `decl`: a write of
+    /// it, its declaration (at `declared_at`), or the start of the run of plain statements
+    /// that `from` is in. Without it, every read in a file with thousands of `X = 1` lines
+    /// walks back over all of them.
+    pub fn skip_statements(
+        &self,
+        from: FlowId,
+        decl: &SemanticId,
+        declared_at: Option<TextSize>,
+    ) -> FlowId {
+        let Some(&head) = self.run_heads.get(from.0 as usize) else {
+            return from;
+        };
+        if head == from {
+            return from;
+        }
+        let in_run = |node: &FlowId| {
+            *node > head && *node <= from && self.run_heads[node.0 as usize] == head
+        };
+        let written = self.decl_assignment_nodes.get(decl).and_then(|nodes| {
+            let end = nodes.partition_point(|node| *node <= from);
+            nodes[..end]
+                .iter()
+                .rev()
+                .take_while(|node| **node > head)
+                .find(|node| in_run(node))
+        });
+        let declared = declared_at
+            .and_then(|position| self.decl_position_flow(position))
+            .filter(in_run);
+        written.copied().max(declared).unwrap_or(head)
     }
 
     /// Successor edges of every node, the reverse of its antecedent edges.

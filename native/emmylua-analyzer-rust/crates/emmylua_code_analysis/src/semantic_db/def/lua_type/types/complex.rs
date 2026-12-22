@@ -716,6 +716,58 @@ impl LuaType {
     }
 }
 
+/// Adds types to a union one after another. The result is the one of
+/// `LuaType::from_vec([so_far, next])` at every step, without copying the list
+/// of a growing union each time: the rows of a data table are a union of
+/// thousands of table literals.
+#[derive(Debug)]
+pub(crate) struct UnionFold {
+    so_far: LuaType,
+    /// The members of `so_far` once it has many, written back by `finish`.
+    members: Option<(Vec<LuaType>, HashSet<LuaType>)>,
+}
+
+impl UnionFold {
+    const MANY: usize = 16;
+
+    pub(crate) fn new(first: LuaType) -> Self {
+        Self {
+            so_far: first,
+            members: None,
+        }
+    }
+
+    pub(crate) fn add(&mut self, ty: LuaType) {
+        if let Some((members, seen)) = &mut self.members {
+            // Once a union needs a member list, whatever is added goes to its end.
+            for component in ty.components().filter(|component| !component.is_never()) {
+                if seen.insert(component.clone()) {
+                    members.push(component.clone());
+                }
+            }
+            return;
+        }
+        if self.so_far == ty {
+            return;
+        }
+        let so_far = std::mem::replace(&mut self.so_far, LuaType::Never);
+        self.so_far = LuaType::union_vec(vec![so_far, ty]);
+        if let LuaType::Union(union) = &self.so_far
+            && let LuaUnionRepr::Members(members) = &union.repr
+            && members.len() > Self::MANY
+        {
+            self.members = Some((union.into_vec(), union.into_set()));
+        }
+    }
+
+    pub(crate) fn finish(self) -> LuaType {
+        match self.members {
+            Some((members, _)) => LuaType::Union(Rc::new(LuaUnionType::members(members))),
+            None => self.so_far,
+        }
+    }
+}
+
 fn union_from_basic(basic: BasicTypeUnion) -> LuaType {
     let mut iter = basic.iter();
     let Some(first) = iter.next() else {

@@ -299,36 +299,21 @@ impl<'db> SemanticModel<'db> {
 
     /// Members of an owner with a specific name.
     pub fn members_of_owner_named(&self, owner: &SemanticId, name: &str) -> MemberList {
-        let key = (owner.clone(), SmolStr::new(name));
-        if let Some(cached) = self.cache.borrow().members_of_owner_named.get(&key) {
-            return cached.clone();
-        }
-        let result = self
-            .analysis()
-            .members_of_owner_named(owner.clone(), SmolStr::new(name));
-        self.cache
-            .borrow_mut()
-            .members_of_owner_named
-            .insert(key, result.clone());
-        result
+        self.members_of_owner_key(owner, &LuaMemberKey::Name(SmolStr::new(name)))
     }
 
+    /// Members of an owner with a specific key.
     pub fn members_of_owner_key(&self, owner: &SemanticId, key: &LuaMemberKey) -> MemberList {
-        match key {
-            LuaMemberKey::Name(name) => self.members_of_owner_named(owner, name),
-            LuaMemberKey::None => MemberList::default(),
-            LuaMemberKey::Integer(_) => self
-                .members_of_owner(owner)
-                .iter()
-                .filter(|member| {
-                    self.file_facts_of(member.file_id)
-                        .and_then(|facts| facts.member_by_id(&member.id))
-                        .is_some_and(|member| &member.key == key)
-                })
-                .cloned()
-                .collect::<Vec<_>>()
-                .into(),
+        let cache_key = (owner.clone(), key.clone());
+        if let Some(cached) = self.cache.borrow().members_of_owner_key.get(&cache_key) {
+            return cached.clone();
         }
+        let result = self.analysis().members_of_owner_key(owner, key);
+        self.cache
+            .borrow_mut()
+            .members_of_owner_key
+            .insert(cache_key, result.clone());
+        result
     }
 
     pub fn self_cast_member(&self, name: &str) -> Option<SemanticId> {

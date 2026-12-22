@@ -14,7 +14,7 @@ use crate::{
     GenericParam, GenericTpl, GenericTplId, LuaAliasCallKind, LuaAliasCallType, LuaArrayType,
     LuaConditionalType, LuaFunctionType, LuaGenericType, LuaIntersectionType, LuaMappedType,
     LuaMemberKey, LuaObjectType, LuaTupleStatus, LuaTupleType, LuaType, LuaTypeNode, TypeDef,
-    TypeDefKind, VariadicType,
+    TypeDefKind, UnionFold, VariadicType,
 };
 
 use super::SemanticModel;
@@ -832,19 +832,17 @@ impl InferVariance {
 
 #[derive(Debug, Default)]
 struct InferCandidates {
-    covariant: Option<LuaType>,
+    covariant: Option<UnionFold>,
     contravariant: Option<LuaType>,
 }
 
 impl InferCandidates {
     fn insert(&mut self, variance: InferVariance, ty: &LuaType) {
         match variance {
-            InferVariance::Covariant => {
-                self.covariant = Some(match &self.covariant {
-                    Some(existing) => LuaType::from_vec(vec![existing.clone(), ty.clone()]),
-                    None => ty.clone(),
-                });
-            }
+            InferVariance::Covariant => match &mut self.covariant {
+                Some(existing) => existing.add(ty.clone()),
+                None => self.covariant = Some(UnionFold::new(ty.clone())),
+            },
             InferVariance::Contravariant => {
                 self.contravariant = Some(match &self.contravariant {
                     Some(existing) => {
@@ -861,7 +859,7 @@ impl InferCandidates {
 
     fn finalize(self, model: &SemanticModel) -> Option<LuaType> {
         if let Some(covariant) = self.covariant {
-            return Some(covariant);
+            return Some(covariant.finish());
         }
         self.contravariant
             .as_ref()

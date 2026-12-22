@@ -2846,13 +2846,14 @@ fn test_named_members_are_the_full_list_filtered_by_name() {
             .filter(|member| member.name == name)
             .map(|member| (member.file_id, member.id.clone()))
             .collect();
-        let named: Vec<_> = query::members_of_owner_named(&db, owner.clone(), SmolStr::new(name))
-            .iter()
-            .map(|member| (member.file_id, member.id.clone()))
-            .collect();
+        let named: Vec<_> =
+            query::members_of_owner_key(&db, &owner, &LuaMemberKey::Name(SmolStr::new(name)))
+                .iter()
+                .map(|member| (member.file_id, member.id.clone()))
+                .collect();
         assert_eq!(named, filtered, "members named {name}");
     }
-    let f = query::members_of_owner_named(&db, owner.clone(), SmolStr::new("f"));
+    let f = query::members_of_owner_key(&db, &owner, &LuaMemberKey::Name(SmolStr::new("f")));
     assert!(
         f.len() >= 2,
         "repeated `f` declarations are all listed: {f:?}"
