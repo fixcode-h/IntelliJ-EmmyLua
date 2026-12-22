@@ -202,7 +202,7 @@ fn check_goto_labels(context: &mut CheckContext<'_>, semantic_model: &SemanticMo
     // Label names per scope.
     let chunk_range = chunk.get_range();
     let mut labels: HashMap<TextRange, Vec<String>> = HashMap::new();
-    for label in chunk.descendants::<LuaLabelStat>() {
+    for label in context.nodes::<LuaLabelStat>() {
         let Some(label_token) = label.get_label_name_token() else {
             continue;
         };
@@ -212,7 +212,7 @@ fn check_goto_labels(context: &mut CheckContext<'_>, semantic_model: &SemanticMo
             .or_default()
             .push(label_token.get_name_text().to_string());
     }
-    for goto in chunk.descendants::<LuaGotoStat>() {
+    for goto in context.nodes::<LuaGotoStat>() {
         let Some(label_token) = goto.get_label_name_token() else {
             continue;
         };

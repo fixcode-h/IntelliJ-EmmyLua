@@ -14,8 +14,8 @@
 use std::collections::HashSet;
 
 use emmylua_parser::{
-    LuaAssignStat, LuaAst, LuaAstNode, LuaCallArgList, LuaCallExpr, LuaClosureExpr, LuaComment,
-    LuaDocTag, LuaExpr, LuaSyntaxId, LuaVarExpr,
+    LuaAst, LuaAstNode, LuaCallArgList, LuaCallExpr, LuaClosureExpr, LuaComment, LuaDocTag,
+    LuaExpr, LuaSyntaxId,
 };
 
 use crate::DiagnosticCode;
@@ -31,12 +31,8 @@ impl Checker for AwaitInSyncChecker {
     const CODES: &[DiagnosticCode] = &[DiagnosticCode::AwaitInSync];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        let async_closures = collect_async_closures(&root);
-        for call_expr in root.descendants().filter_map(LuaCallExpr::cast) {
+        let async_closures = collect_async_closures(context);
+        for call_expr in context.nodes::<LuaCallExpr>() {
             check_call_in_async(context, semantic_model, &call_expr, &async_closures);
             check_call_as_arg(context, semantic_model, &call_expr, &async_closures);
         }
@@ -45,9 +41,9 @@ impl Checker for AwaitInSyncChecker {
 
 /// Closures under `---@async` comment owners (mirrors legacy `find_owner_closure`):
 /// func stat → its closure; other owners → first closure in the owner subtree.
-fn collect_async_closures(root: &emmylua_parser::LuaSyntaxNode) -> HashSet<LuaSyntaxId> {
+fn collect_async_closures(context: &CheckContext<'_>) -> HashSet<LuaSyntaxId> {
     let mut set = HashSet::new();
-    for comment in root.descendants().filter_map(LuaComment::cast) {
+    for comment in context.nodes::<LuaComment>() {
         let is_async = comment
             .get_doc_tags()
             .any(|tag| matches!(tag, LuaDocTag::Async(_)));
@@ -135,31 +131,14 @@ fn local_alias_callable_candidates(
     let root = tree.get_red_root();
     // Do not resurrect the initializer's contract after a prior reassignment.
     // A later assignment does not affect this call site.
-    // IntelliJ-EmmyLua: most locals are never reassigned; the flow tree knows
-    // that without walking every statement of the file for each call.
-    let never_reassigned = key.file_id == semantic_model.file_id()
-        && semantic_model
-            .flow_tree()
-            .is_some_and(|flow| !flow.has_decl_assignment(&SemanticId::Decl(key.clone())));
-    for assignment in root
-        .descendants()
-        .filter_map(LuaAssignStat::cast)
-        .take_while(|_| !never_reassigned)
+    // IntelliJ-EmmyLua: the flow tree knows the assignments to a local; this
+    // used to walk every statement of the file for each call.
+    if semantic_model
+        .flow_tree()?
+        .decl_assignment_positions(&SemanticId::Decl(key.clone()))
+        .any(|position| position < call_position)
     {
-        if assignment.get_position() >= call_position {
-            continue;
-        }
-        let (vars, _) = assignment.get_var_and_expr_list();
-        if vars.iter().any(|var| match var {
-            LuaVarExpr::NameExpr(name) => {
-                name.get_position() > initializer.get_range().start()
-                    && semantic_model.resolve_name(name.get_position())
-                        == Some(SemanticId::Decl(key.clone()))
-            }
-            LuaVarExpr::IndexExpr(_) => false,
-        }) {
-            return None;
-        }
+        return None;
     }
     let node = initializer.to_node_from_root(&root)?;
     let expr = LuaExpr::cast(node)?;

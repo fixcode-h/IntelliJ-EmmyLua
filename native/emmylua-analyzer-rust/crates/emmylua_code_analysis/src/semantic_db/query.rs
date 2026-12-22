@@ -4,7 +4,6 @@
 
 use super::facts;
 use hashbrown::{HashMap, HashSet};
-use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -22,6 +21,7 @@ use super::exports::{
 };
 use super::facts::{FactsBuilder, FileFacts};
 use super::inputs::WorkspaceRoot;
+use super::shell_memo::{self, ShellKey};
 use super::types::{LiteralShell, PrimitiveType, TableId, TypeShell, checked_integer_arithmetic};
 use crate::Emmyrc;
 use crate::FileId;
@@ -2080,6 +2080,7 @@ pub(crate) fn decl_type(
     decl: SemanticId,
 ) -> TypeShell {
     if crate::crash_context::stack_exhausted() {
+        shell_memo::gave_up(db);
         return TypeShell::None;
     }
     let facts = db.file_facts_of(file_id).expect("Failed to get file facts");
@@ -2159,12 +2160,18 @@ fn iter_slot_type(
     decl: &Decl,
 ) -> Option<TypeShell> {
     // Inferring the table argument can ask for this loop variable again.
-    let guard_key = (file_id, decl.id.clone());
-    if ITER_SLOT_IN_PROGRESS.with(|stack| stack.borrow().contains(&guard_key)) {
-        return None;
-    }
-    let _guard = IterSlotGuard::enter(guard_key);
+    shell_memo::memoized(db, ShellKey::IterSlot(file_id, decl.id.clone()), || {
+        infer_iter_slot(db, facts, file_id, config, decl)
+    })
+}
 
+fn infer_iter_slot(
+    db: &SemanticDatabase,
+    facts: &FileFacts,
+    file_id: FileId,
+    config: &Emmyrc,
+    decl: &Decl,
+) -> Option<TypeShell> {
     let owner = decl.owner_syntax?;
     let tree = db.syntax_tree_of(file_id)?;
     let node = owner.to_node_from_root(&tree.get_red_root())?;
@@ -2520,6 +2527,7 @@ pub(crate) fn member_type(
     member: SemanticId,
 ) -> TypeShell {
     if crate::crash_context::stack_exhausted() {
+        shell_memo::gave_up(db);
         return TypeShell::None;
     }
     let facts = db
@@ -2741,6 +2749,17 @@ pub(crate) fn decl_references(
 /// Doc annotations use one shell per return slot. Inferred returns use one shell
 /// containing complete return-row alternatives, so shorter rows retain missing values.
 pub(crate) fn signature_returns(
+    db: &SemanticDatabase,
+    file: FileId,
+    config: &Emmyrc,
+    closure_syntax: LuaSyntaxId,
+) -> Vec<TypeShell> {
+    shell_memo::shared_returns(db, file, closure_syntax, || {
+        infer_signature_returns(db, file, config, closure_syntax)
+    })
+}
+
+fn infer_signature_returns(
     db: &SemanticDatabase,
     file: FileId,
     config: &Emmyrc,
@@ -3095,85 +3114,25 @@ pub(crate) fn find_expr_by_syntax_id(
     LuaExpr::cast(node)
 }
 
-// TODO: remove future
-thread_local! {
-    static EXPR_TYPE_IN_PROGRESS: RefCell<Vec<(FileId, LuaSyntaxId)>> =
-        const { RefCell::new(Vec::new()) };
-}
-
-struct ExprTypeGuard {
-    key: (FileId, LuaSyntaxId),
-}
-
-impl ExprTypeGuard {
-    fn enter(key: (FileId, LuaSyntaxId)) -> Self {
-        EXPR_TYPE_IN_PROGRESS.with(|stack| stack.borrow_mut().push(key.clone()));
-        Self { key }
-    }
-}
-// TODO: remove future
-thread_local! {
-    static ITER_SLOT_IN_PROGRESS: RefCell<Vec<(FileId, SemanticId)>> =
-        const { RefCell::new(Vec::new()) };
-}
-
-struct IterSlotGuard {
-    key: (FileId, SemanticId),
-}
-
-impl IterSlotGuard {
-    fn enter(key: (FileId, SemanticId)) -> Self {
-        ITER_SLOT_IN_PROGRESS.with(|stack| stack.borrow_mut().push(key.clone()));
-        Self { key }
-    }
-}
-
-impl Drop for IterSlotGuard {
-    fn drop(&mut self) {
-        ITER_SLOT_IN_PROGRESS.with(|stack| {
-            let mut stack = stack.borrow_mut();
-            if let Some(pos) = stack.iter().rposition(|key| key == &self.key) {
-                stack.remove(pos);
-            }
-        });
-    }
-}
-
-impl Drop for ExprTypeGuard {
-    fn drop(&mut self) {
-        EXPR_TYPE_IN_PROGRESS.with(|stack| {
-            let mut stack = stack.borrow_mut();
-            if let Some(pos) = stack.iter().rposition(|key| key == &self.key) {
-                stack.remove(pos);
-            }
-        });
-    }
-}
-
 /// Type of an expression (by syntax position, node-keyed). Entry point for the semantic/infer layer.
 ///
-/// Semantic's tracked memo/cycle handling is replaced by a per-thread in-progress guard:
-/// re-entering the same expression while it is still being inferred returns `Unknown`,
-/// which matches the previous Semantic `cycle_initial` behavior.
+/// Re-entering the same expression while it is still being inferred returns `Unknown`;
+/// results are shared through `shell_memo`.
 pub(crate) fn expr_type_of(
     db: &SemanticDatabase,
     file_id: FileId,
     config: &Emmyrc,
     expr_syntax: LuaSyntaxId,
 ) -> TypeShell {
-    let key = (file_id, expr_syntax);
-    if EXPR_TYPE_IN_PROGRESS.with(|stack| stack.borrow().contains(&key)) {
-        return TypeShell::None;
-    }
-    let _guard = ExprTypeGuard::enter(key);
-    let facts = db.file_facts_of(file_id).expect("Failed to get file facts");
-    let tree = db
-        .syntax_tree_of(file_id)
-        .expect("Failed to get syntax tree");
-    let Some(expr) = find_expr_by_syntax_id(&tree, &expr_syntax) else {
-        return TypeShell::None;
-    };
-    expr_type(db, &facts, file_id, config, expr)
+    shell_memo::memoized(db, ShellKey::Expr(file_id, expr_syntax), || {
+        let facts = db.file_facts_of(file_id).expect("Failed to get file facts");
+        let tree = db
+            .syntax_tree_of(file_id)
+            .expect("Failed to get syntax tree");
+        let expr = find_expr_by_syntax_id(&tree, &expr_syntax)?;
+        Some(expr_type(db, &facts, file_id, config, expr))
+    })
+    .unwrap_or(TypeShell::None)
 }
 
 fn expr_type(
@@ -3184,6 +3143,7 @@ fn expr_type(
     expr: LuaExpr,
 ) -> TypeShell {
     if crate::crash_context::stack_exhausted() {
+        shell_memo::gave_up(db);
         return TypeShell::None;
     }
     // Deep member/call chains (1500+ levels) use an explicit task stack: avoids exhausting the native stack by recursive prefix evaluation.

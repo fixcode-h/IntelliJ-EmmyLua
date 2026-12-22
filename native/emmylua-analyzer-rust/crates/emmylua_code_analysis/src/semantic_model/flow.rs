@@ -2521,6 +2521,10 @@ fn trace_decl(
     visited: &mut HashSet<FlowId>,
     path: &mut PathState,
 ) -> Option<LuaType> {
+    if crate::crash_context::stack_exhausted() {
+        model.cache.borrow().mark_incomplete();
+        return decl_trace_base(model, decl, purpose, path);
+    }
     // Only nodes on a cycle depend on the visited path. Cache the other states
     // so repeated branches do not walk the same history exponentially often.
     if tree.is_in_cycle(flow_id) {
@@ -2845,13 +2849,16 @@ fn trace_decl_uncached(
             }
             FlowNodeKind::TrueCondition(cond_ptr) | FlowNodeKind::FalseCondition(cond_ptr) => {
                 let truthy = matches!(node.kind, FlowNodeKind::TrueCondition(_));
-                if let Some(cond) = flow_condition_expr(model, cond_ptr)
+                // IntelliJ-EmmyLua: only a merge asks whether the branch is reachable. Finding
+                // the condition's node for every guard passed made a long `or` chain slow.
+                if (mode == TraceMode::MergeBranch
+                    || matches!(purpose, DeclTracePurpose::OriginalSignatures(_)))
+                    && let Some(cond) = flow_condition_expr(model, cond_ptr)
                     && match purpose {
                         DeclTracePurpose::ReadValue
                         | DeclTracePurpose::ReadContract(_)
                         | DeclTracePurpose::AssignTarget(_) => {
-                            mode == TraceMode::MergeBranch
-                                && condition_branch_unreachable(model, &cond, truthy)
+                            condition_branch_unreachable(model, &cond, truthy)
                         }
                         DeclTracePurpose::OriginalSignatures(_) => {
                             original_condition_unreachable(model, tree, cond, truthy)
@@ -2998,6 +3005,12 @@ fn trace_member(
     visited: &mut HashSet<FlowId>,
     path: &mut PathState,
 ) -> MemberTrace {
+    // IntelliJ-EmmyLua: consecutive `if self.x then ... end` joins nest one walk
+    // per join; a couple of thousand of them overflowed the stack.
+    if crate::crash_context::stack_exhausted() {
+        model.cache.borrow().mark_incomplete();
+        return Ok(flow_member_value_type(model, member).map(|ty| finalize(model, ty, path)));
+    }
     if tree.is_in_cycle(flow_id)
         || path
             .narrowings

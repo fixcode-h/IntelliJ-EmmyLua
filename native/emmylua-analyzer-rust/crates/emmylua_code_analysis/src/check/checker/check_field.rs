@@ -20,14 +20,7 @@ impl Checker for CheckFieldChecker {
     const CODES: &[DiagnosticCode] = &[DiagnosticCode::InjectField];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        for stat in tree
-            .get_red_root()
-            .descendants()
-            .filter_map(LuaAssignStat::cast)
-        {
+        for stat in context.nodes::<LuaAssignStat>() {
             check_index_assign(context, semantic_model, &stat);
         }
     }

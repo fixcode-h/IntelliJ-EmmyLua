@@ -18,11 +18,7 @@ impl Checker for CastTypeMismatchChecker {
     const CODES: &[DiagnosticCode] = &[DiagnosticCode::CastTypeMismatch];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        for cast_tag in root.descendants().filter_map(LuaDocTagCast::cast) {
+        for cast_tag in context.nodes::<LuaDocTagCast>() {
             check_cast_tag(context, semantic_model, &cast_tag);
         }
     }

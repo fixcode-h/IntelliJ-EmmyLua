@@ -35,11 +35,7 @@ impl Checker for GenericConstraintMismatchChecker {
         check_type_definitions(context, semantic_model);
         check_type_instantiations(context, semantic_model);
 
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        for call_expr in root.descendants().filter_map(LuaCallExpr::cast) {
+        for call_expr in context.nodes::<LuaCallExpr>() {
             check_call(context, semantic_model, &call_expr);
         }
     }
@@ -126,11 +122,7 @@ fn check_type_definitions(context: &mut CheckContext<'_>, semantic_model: &Seman
 
 /// All `Base<string>` / `Alias<...>` generic instantiations in the file.
 fn check_type_instantiations(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-    let Some(tree) = semantic_model.syntax_tree() else {
-        return;
-    };
-    let root = tree.get_red_root();
-    for generic in root.descendants().filter_map(LuaDocType::cast) {
+    for generic in context.nodes::<LuaDocType>() {
         let LuaDocType::Generic(generic) = generic else {
             continue;
         };

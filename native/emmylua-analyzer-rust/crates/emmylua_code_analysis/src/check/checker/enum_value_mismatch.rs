@@ -18,11 +18,7 @@ impl Checker for EnumValueMismatchChecker {
     const CODES: &[DiagnosticCode] = &[DiagnosticCode::EnumValueMismatch];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        for node in root.descendants().filter_map(LuaAst::cast) {
+        for node in context.nodes::<LuaAst>() {
             let condition_expr = match node {
                 LuaAst::LuaIfStat(if_stat) => if_stat.get_condition_expr(),
                 LuaAst::LuaElseIfClauseStat(elseif_stat) => elseif_stat.get_condition_expr(),

@@ -29,11 +29,7 @@ impl Checker for UndefinedFieldChecker {
     const CODES: &[DiagnosticCode] = &[DiagnosticCode::UndefinedField];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        for index_expr in root.descendants().filter_map(LuaIndexExpr::cast) {
+        for index_expr in context.nodes::<LuaIndexExpr>() {
             check_index(context, semantic_model, &index_expr);
         }
     }

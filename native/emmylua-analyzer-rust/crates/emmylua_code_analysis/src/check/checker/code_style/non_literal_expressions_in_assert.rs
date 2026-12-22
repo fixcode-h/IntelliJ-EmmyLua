@@ -14,11 +14,7 @@ impl Checker for NonLiteralExpressionsInAssertChecker {
     const CODES: &[DiagnosticCode] = &[DiagnosticCode::NonLiteralExpressionsInAssert];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        for call_expr in root.descendants().filter_map(LuaCallExpr::cast) {
+        for call_expr in context.nodes::<LuaCallExpr>() {
             if call_expr.is_assert() {
                 check_assert_rule(context, semantic_model, &call_expr);
             }

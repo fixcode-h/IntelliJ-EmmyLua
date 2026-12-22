@@ -18,11 +18,7 @@ impl Checker for AccessInvisibleChecker {
     const CODES: &[DiagnosticCode] = &[DiagnosticCode::AccessInvisible];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        for node in root.descendants().filter_map(LuaAst::cast) {
+        for node in context.nodes::<LuaAst>() {
             match node {
                 LuaAst::LuaNameExpr(name_expr) => {
                     let Some(decl) = semantic_model

@@ -19,12 +19,8 @@ impl Checker for CheckExportChecker {
     const CODES: &[DiagnosticCode] = &[DiagnosticCode::InjectField, DiagnosticCode::UndefinedField];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
         let mut checked_index_exprs = HashSet::new();
-        for node in root.descendants().filter_map(LuaAst::cast) {
+        for node in context.nodes::<LuaAst>() {
             match node {
                 LuaAst::LuaAssignStat(assign) => {
                     let (vars, _) = assign.get_var_and_expr_list();

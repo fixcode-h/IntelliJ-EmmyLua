@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use emmylua_parser::{LuaAstNode, LuaIndexKey, LuaTableExpr};
+use emmylua_parser::{LuaIndexKey, LuaTableExpr};
 
 use crate::DiagnosticCode;
 use crate::semantic_model::SemanticModel;
@@ -16,12 +16,8 @@ pub struct DuplicateIndexChecker;
 impl Checker for DuplicateIndexChecker {
     const CODES: &[DiagnosticCode] = &[DiagnosticCode::DuplicateIndex];
 
-    fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        for table in root.descendants().filter_map(LuaTableExpr::cast) {
+    fn check(context: &mut CheckContext<'_>, _semantic_model: &SemanticModel<'_>) {
+        for table in context.nodes::<LuaTableExpr>() {
             check_table(context, &table);
         }
     }

@@ -39,11 +39,7 @@ impl Checker for ParamTypeChecker {
     ];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        for node in root.descendants().filter_map(LuaAst::cast) {
+        for node in context.nodes::<LuaAst>() {
             let LuaAst::LuaCallExpr(call_expr) = node else {
                 continue;
             };

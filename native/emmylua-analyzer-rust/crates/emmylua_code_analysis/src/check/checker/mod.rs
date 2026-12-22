@@ -45,6 +45,7 @@ pub mod unused;
 
 use std::sync::Arc;
 
+use emmylua_parser::LuaAstNode;
 use lsp_types::{DiagnosticSeverity, DiagnosticTag};
 use rowan::TextRange;
 
@@ -52,6 +53,7 @@ use crate::DiagnosticCode;
 use crate::semantic_model::SemanticModel;
 
 use super::config::CheckConfig;
+use super::nodes::FileNodes;
 
 /// A diagnostic result entry (decoupled from LSP via TextRange; consumers convert to LSP).
 #[derive(Debug, Clone)]
@@ -100,6 +102,7 @@ pub struct CheckContext<'a> {
     pub(crate) config: Arc<CheckConfig>,
     diagnostics: Vec<Diagnostic>,
     reported: std::collections::HashSet<(DiagnosticCode, TextRange)>,
+    nodes: FileNodes,
 }
 
 impl<'a> CheckContext<'a> {
@@ -109,7 +112,14 @@ impl<'a> CheckContext<'a> {
             config,
             diagnostics: Vec::new(),
             reported: Default::default(),
+            nodes: FileNodes::default(),
         }
+    }
+
+    /// Every node of this kind in the file, in source order. Use this instead
+    /// of walking the tree: all checkers share one walk.
+    pub(super) fn nodes<N: LuaAstNode>(&self) -> Vec<N> {
+        self.nodes.of(self.semantic_model.syntax_tree())
     }
 
     /// Collects a diagnostic (filtered first: disabled codes are dropped; severity/tags determined by config).

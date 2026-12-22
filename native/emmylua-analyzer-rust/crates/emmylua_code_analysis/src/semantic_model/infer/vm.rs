@@ -2168,16 +2168,15 @@ impl<'a> InferVm<'a> {
     /// environment. Used for higher-order generic closure-return back-inference
     /// (`fun(item: T): U` + `return item`).
     pub(crate) fn closure_return_type_with_env(&self, closure_syntax: LuaSyntaxId) -> LuaType {
-        if self.model.is_closure_return_in_progress(closure_syntax) {
-            return LuaType::Unknown;
-        }
-        self.model.begin_closure_return_infer(closure_syntax);
-        let ty = self.compute_closure_return_type_with_env(closure_syntax);
-        self.model.end_closure_return_infer(closure_syntax);
-        ty
+        self.model.closure_return_for_call(closure_syntax, || {
+            self.compute_closure_return_type_with_env(closure_syntax)
+        })
     }
 
-    fn compute_closure_return_type_with_env(&self, closure_syntax: LuaSyntaxId) -> LuaType {
+    pub(super) fn compute_closure_return_type_with_env(
+        &self,
+        closure_syntax: LuaSyntaxId,
+    ) -> LuaType {
         let Some(tree) = self.model.syntax_tree() else {
             return LuaType::Unknown;
         };

@@ -10,6 +10,7 @@ pub mod checker;
 pub mod config;
 mod diagnostic_code;
 mod lua_diagnostic;
+mod nodes;
 #[cfg(test)]
 mod test;
 

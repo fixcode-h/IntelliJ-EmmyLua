@@ -5,6 +5,7 @@
 
 use super::LazyCache;
 use super::SemanticModel;
+use super::closure_return::ClosureReturnMemo;
 use super::flow;
 use super::type_check;
 use hashbrown::{HashMap, HashSet};
@@ -280,8 +281,8 @@ pub(crate) struct SemanticLocalCache {
     pub(crate) evaluation_exhausted: bool,
     evaluation_origin: Option<LuaTypeDeclId>,
     pub(crate) evaluation_errors: HashSet<Option<LuaTypeDeclId>>,
-    /// Closure returns depend on the VM environment: track active queries only.
-    pub(crate) closure_return_in_progress: HashSet<(FileId, LuaSyntaxId)>,
+    /// Inferred return types of unannotated functions, and those being inferred.
+    pub(super) closure_returns: ClosureReturnMemo,
     /// Closures whose parameters are being inferred from their wrapping call.
     pub(crate) closure_param_in_progress: HashSet<(FileId, LuaSyntaxId)>,
     pub(crate) expr_type: HashMap<(FileId, LuaSyntaxId), CacheEntry<LuaType>>,
@@ -350,6 +351,7 @@ impl SemanticLocalCache {
     }
 
     fn discard_provisional(&mut self) {
+        self.closure_returns.retain(|entry| entry.complete);
         self.expr_type.retain(|_, entry| entry.is_ready());
         self.decl_type.retain(|_, entry| entry.is_ready());
         self.index_infos.retain(|_, entry| entry.is_ready());

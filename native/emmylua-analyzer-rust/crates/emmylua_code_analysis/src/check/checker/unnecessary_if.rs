@@ -14,11 +14,7 @@ impl Checker for UnnecessaryIfChecker {
     const CODES: &[DiagnosticCode] = &[DiagnosticCode::UnnecessaryIf];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        for if_statement in root.descendants().filter_map(LuaIfStat::cast) {
+        for if_statement in context.nodes::<LuaIfStat>() {
             if let Some(condition) = if_statement.get_condition_expr() {
                 check_condition(context, semantic_model, &condition);
             }

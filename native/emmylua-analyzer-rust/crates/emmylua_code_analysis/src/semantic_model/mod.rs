@@ -12,6 +12,7 @@ pub mod type_eval;
 
 mod access;
 mod builtin;
+mod closure_return;
 mod doc_types;
 mod prelude;
 mod signature;
@@ -27,7 +28,7 @@ use emmylua_parser::{LuaSyntaxId, VisibilityKind};
 use smol_str::SmolStr;
 
 use crate::semantic_db::def::{AccessPath, LuaMemberKey, SemanticId};
-use crate::semantic_db::{AnalysisView, FileView, SemanticDatabase};
+use crate::semantic_db::{AnalysisView, FileView, SemanticDatabase, ShellMemoScope};
 use crate::{FileId, LuaFunctionType, LuaType};
 
 /// Lazily allocated query cache shared by a model and its file views.
@@ -35,12 +36,20 @@ use crate::{FileId, LuaFunctionType, LuaType};
 /// A typical `SemanticModel` query only touches a few cache maps (or none at
 /// all). Keeping `SemanticLocalCache` inline makes every model ~1KB; this
 /// wrapper keeps the model small and allocates the cache on first use.
-#[derive(Default)]
 struct LazyCache {
     inner: RefCell<Option<Box<cache::SemanticLocalCache>>>,
+    /// Structural inference results are shared for as long as this cache lives.
+    _shells: ShellMemoScope,
 }
 
 impl LazyCache {
+    fn new(db: &SemanticDatabase) -> Self {
+        Self {
+            inner: RefCell::default(),
+            _shells: ShellMemoScope::new(db),
+        }
+    }
+
     fn ensure(&self) {
         if self.inner.borrow().is_none() {
             *self.inner.borrow_mut() = Some(Box::new(cache::SemanticLocalCache::default()));
@@ -140,7 +149,7 @@ impl<'db> SemanticModel<'db> {
         crate::crash_context::note_stack_top();
         Self {
             view: AnalysisView::new(db).file(file_id),
-            cache: Rc::new(LazyCache::default()),
+            cache: Rc::new(LazyCache::new(db)),
         }
     }
 
@@ -149,27 +158,6 @@ impl<'db> SemanticModel<'db> {
     }
     pub(crate) fn analysis(&self) -> AnalysisView<'db> {
         self.view.analysis()
-    }
-
-    pub(crate) fn is_closure_return_in_progress(&self, closure_syntax: LuaSyntaxId) -> bool {
-        self.cache
-            .borrow()
-            .closure_return_in_progress
-            .contains(&(self.file_id(), closure_syntax))
-    }
-
-    pub(crate) fn begin_closure_return_infer(&self, closure_syntax: LuaSyntaxId) {
-        self.cache
-            .borrow_mut()
-            .closure_return_in_progress
-            .insert((self.file_id(), closure_syntax));
-    }
-
-    pub(crate) fn end_closure_return_infer(&self, closure_syntax: LuaSyntaxId) {
-        self.cache
-            .borrow_mut()
-            .closure_return_in_progress
-            .remove(&(self.file_id(), closure_syntax));
     }
 }
 

@@ -16,11 +16,7 @@ impl Checker for DiscardReturnsChecker {
     const CODES: &[DiagnosticCode] = &[DiagnosticCode::DiscardReturns];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        for call_expr_stat in root.descendants().filter_map(LuaCallExprStat::cast) {
+        for call_expr_stat in context.nodes::<LuaCallExprStat>() {
             check_call(context, semantic_model, &call_expr_stat);
         }
     }

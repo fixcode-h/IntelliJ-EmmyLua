@@ -5,9 +5,7 @@
 
 use std::collections::HashMap;
 
-use emmylua_parser::{
-    LuaAssignStat, LuaAstNode, LuaClosureExpr, LuaSyntaxId, LuaSyntaxNode, LuaVarExpr,
-};
+use emmylua_parser::{LuaAssignStat, LuaAstNode, LuaClosureExpr, LuaSyntaxId, LuaVarExpr};
 
 use crate::DiagnosticCode;
 use crate::FileId;
@@ -32,10 +30,7 @@ impl Checker for DuplicateFieldChecker {
         let Some(facts) = semantic_model.file_facts() else {
             return;
         };
-        if let Some(tree) = semantic_model.syntax_tree() {
-            let root = tree.get_red_root();
-            check_cross_file_member_assign(context, semantic_model, &root);
-        }
+        check_cross_file_member_assign(context, semantic_model);
 
         let mut by_owner: HashMap<
             (&SemanticId, &[LuaMemberKey], Option<LuaSyntaxId>),
@@ -124,10 +119,9 @@ impl Checker for DuplicateFieldChecker {
 fn check_cross_file_member_assign(
     context: &mut CheckContext<'_>,
     semantic_model: &SemanticModel<'_>,
-    root: &LuaSyntaxNode,
 ) {
     let current_file = semantic_model.file_id();
-    for assign_stat in root.descendants().filter_map(LuaAssignStat::cast) {
+    for assign_stat in context.nodes::<LuaAssignStat>() {
         let (vars, exprs) = assign_stat.get_var_and_expr_list();
         for (index, var) in vars.iter().enumerate() {
             let LuaVarExpr::IndexExpr(index_expr) = var else {

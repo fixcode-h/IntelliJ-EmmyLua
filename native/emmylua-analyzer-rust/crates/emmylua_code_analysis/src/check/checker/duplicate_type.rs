@@ -3,9 +3,7 @@
 //! Mirrors the old `diagnostic::checker::duplicate_type`: counts by flag (partial/constructor/meta);
 //! Definitions are aggregated through `type_def_locations` (scope-aware cross-file buckets).
 
-use emmylua_parser::{
-    LuaAstNode, LuaAstToken, LuaDocTag, LuaDocTagAlias, LuaDocTagClass, LuaDocTagEnum,
-};
+use emmylua_parser::{LuaAstToken, LuaDocTag, LuaDocTagAlias, LuaDocTagClass, LuaDocTagEnum};
 use rowan::TextRange;
 
 use crate::DiagnosticCode;
@@ -21,11 +19,7 @@ impl Checker for DuplicateTypeChecker {
     const CODES: &[DiagnosticCode] = &[DiagnosticCode::DuplicateType];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        for tag in root.descendants().filter_map(LuaDocTag::cast) {
+        for tag in context.nodes::<LuaDocTag>() {
             match tag {
                 LuaDocTag::Class(class_tag) => {
                     check_duplicate_class(context, semantic_model, &class_tag);

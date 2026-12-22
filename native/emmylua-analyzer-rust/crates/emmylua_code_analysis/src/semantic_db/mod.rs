@@ -8,6 +8,7 @@ pub(crate) mod inputs;
 pub(crate) mod memory;
 mod position_index;
 pub(crate) mod query;
+mod shell_memo;
 pub(crate) mod types;
 pub(crate) mod update;
 
@@ -34,6 +35,7 @@ use inputs::{WorkspaceRoot, language_level_to_version};
 
 pub(crate) use facade::{AnalysisView, FileView};
 pub use facade::{MemberList, TypeDefList};
+pub(crate) use shell_memo::ShellMemoScope;
 pub use update::{BatchChange, FileChange, UpdateSummary};
 
 pub(crate) struct FileCache {
