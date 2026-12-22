@@ -540,13 +540,13 @@ dependencies = [
  "googletest",
  "log",
  "mimalloc-safe",
+ "rayon",
  "rowan",
  "serde",
  "serde_json",
  "sha2",
  "tokio",
  "tokio-util",
- "walkdir",
 ]
 
 [[package]]
@@ -579,9 +579,9 @@ dependencies = [
  "serde_json",
  "serde_with",
  "smol_str",
+ "thin-vec",
  "tokio-util",
  "url",
- "walkdir",
  "wax",
 ]
 
@@ -2302,6 +2302,12 @@ name = "text-size"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f18aa187839b2bdb1ad2fa35ead8c4c2976b64e4363c386d45ac0f7ee85c9233"
+
+[[package]]
+name = "thin-vec"
+version = "0.2.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d6a4b9ba8738cb4a4f399d37e266becfd475e75eb73425b87a05a2f2039ba63e"
 
 [[package]]
 name = "thiserror"

@@ -13,7 +13,7 @@ class EmmyLuaLanguageClient(project: Project) : LanguageClientImpl(project) {
 
     /** 记下各文件的错误、警告数，诊断工作区结束时只在有问题时才通知（[EmmyLuaServerEvents.diagnoseFinished]）。 */
     override fun publishDiagnostics(diagnostics: PublishDiagnosticsParams) {
-        EmmyLuaServerEvents.diagnosticsPublished(project, diagnostics)
+        EmmyLuaServerEvents.getInstance(project).diagnosticsPublished(diagnostics)
         super.publishDiagnostics(diagnostics)
     }
 }

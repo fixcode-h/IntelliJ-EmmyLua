@@ -62,11 +62,12 @@ mod tests {
     use crate::{
         context::{ClientId, ServerContext},
         handlers::ClientConfig,
+        server::{Outbox, next_message},
     };
     use emmylua_code_analysis::WorkspaceFolder;
-    use lsp_server::{Connection, Message};
+    use lsp_server::Message;
     use lsp_types::{DidChangeWatchedFilesClientCapabilities, WorkspaceClientCapabilities};
-    use std::sync::Arc;
+    use std::sync::mpsc::Receiver;
 
     static TEST_WORKSPACE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -83,20 +84,23 @@ mod tests {
         }
     }
 
-    fn collect_watch_registration_methods(client: &Connection, timeout: Duration) -> Vec<String> {
+    fn collect_watch_registration_methods(
+        client: &Receiver<String>,
+        timeout: Duration,
+    ) -> Vec<String> {
         let mut methods = Vec::new();
         let deadline = Instant::now() + timeout;
 
         while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
-            match client.receiver.recv_timeout(remaining) {
-                Ok(Message::Request(request))
+            match next_message(client, remaining) {
+                Some(Message::Request(request))
                     if request.method == "client/registerCapability"
                         || request.method == "client/unregisterCapability" =>
                 {
                     methods.push(request.method);
                 }
-                Ok(_) => {}
-                Err(_) => break,
+                Some(_) => {}
+                None => break,
             }
         }
 
@@ -118,8 +122,8 @@ mod tests {
         ));
         fs::create_dir_all(&workspace_root).unwrap();
 
-        let (server, client) = Connection::memory();
-        let context = ServerContext::new(Arc::new(server), dynamic_watch_capabilities());
+        let (outbox, client) = Outbox::new();
+        let context = ServerContext::new(outbox, dynamic_watch_capabilities());
         let snapshot = context.snapshot();
         {
             let mut workspace_manager = snapshot.workspace_manager().lock().await;

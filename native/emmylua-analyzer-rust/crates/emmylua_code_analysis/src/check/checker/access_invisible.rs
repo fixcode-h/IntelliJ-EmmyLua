@@ -18,11 +18,7 @@ impl Checker for AccessInvisibleChecker {
     const CODES: &[DiagnosticCode] = &[DiagnosticCode::AccessInvisible];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        for node in root.descendants().filter_map(LuaAst::cast) {
+        for node in context.nodes::<LuaAst>() {
             match node {
                 LuaAst::LuaNameExpr(name_expr) => {
                     let Some(decl) = semantic_model
@@ -60,15 +56,7 @@ impl Checker for AccessInvisibleChecker {
                         .file_id
                         .and_then(|file_id| {
                             let facts = semantic_model.file_facts_of(file_id)?;
-                            facts
-                                .members
-                                .iter()
-                                .find(|member| {
-                                    member.key.name() == Some(resolved.name.as_str())
-                                        && member.visibility
-                                            != emmylua_parser::VisibilityKind::Public
-                                })
-                                .map(|member| member.id.clone())
+                            Some(facts.non_public_member_named(&resolved.name)?.id())
                         })
                         .or_else(|| {
                             let prefix_expr = index_expr.get_prefix_expr()?;
@@ -115,12 +103,5 @@ fn module_private_member(
     };
     let module_file = semantic_model.module_file_of(&module_name)?;
     let module_facts = semantic_model.file_facts_of(module_file)?;
-    module_facts
-        .members
-        .iter()
-        .find(|member| {
-            member.key.name() == Some(name)
-                && member.visibility != emmylua_parser::VisibilityKind::Public
-        })
-        .map(|member| member.id.clone())
+    Some(module_facts.non_public_member_named(name)?.id())
 }

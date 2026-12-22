@@ -1,11 +1,11 @@
 mod build_code_lens;
 mod resolve_code_lens;
 
-use build_code_lens::build_code_lens;
+pub(crate) use build_code_lens::build_code_lens;
 use lsp_types::{
     ClientCapabilities, CodeLens, CodeLensOptions, CodeLensParams, ServerCapabilities,
 };
-use resolve_code_lens::resolve_code_lens;
+pub(crate) use resolve_code_lens::resolve_code_lens;
 use tokio_util::sync::CancellationToken;
 
 use crate::context::{RequestOutcome, ServerContextSnapshot, analysis_query};

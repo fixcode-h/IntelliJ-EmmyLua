@@ -1,6 +1,8 @@
 //! Unified callable candidate set (P6b).
 
 use super::vm::{InferVm, expand_callable_types_in_model};
+use std::rc::Rc;
+
 use crate::semantic_model::infer::overload;
 use crate::semantic_model::infer::unify::TplBindings;
 use crate::semantic_model::{SemanticModel, member};
@@ -36,8 +38,8 @@ impl CallableCandidateSet {
         model: &SemanticModel<'_>,
         prefix_type: &LuaType,
         key: &LuaMemberKey,
-    ) -> Self {
-        Self::from_prefix_type_filtered(model, prefix_type, key, None)
+    ) -> Rc<Self> {
+        Self::from_prefix_type_cached(model, prefix_type, key, None)
     }
 
     /// Candidate set scoped to one resolved member.
@@ -50,8 +52,37 @@ impl CallableCandidateSet {
         prefix_type: &LuaType,
         key: &LuaMemberKey,
         member_id: &SemanticId,
-    ) -> Self {
-        Self::from_prefix_type_filtered(model, prefix_type, key, Some(member_id))
+    ) -> Rc<Self> {
+        Self::from_prefix_type_cached(model, prefix_type, key, Some(member_id))
+    }
+
+    fn from_prefix_type_cached(
+        model: &SemanticModel<'_>,
+        prefix_type: &LuaType,
+        key: &LuaMemberKey,
+        member_id: Option<&SemanticId>,
+    ) -> Rc<Self> {
+        let cache_key = (
+            model.file_id(),
+            prefix_type.clone(),
+            key.clone(),
+            member_id.cloned(),
+        );
+        if let Some(cached) = model.cache.borrow().callable_members.get(&cache_key) {
+            return cached.clone();
+        }
+        let since = model.cache.borrow().dependency_revision();
+        let candidates = Rc::new(Self::from_prefix_type_filtered(
+            model,
+            prefix_type,
+            key,
+            member_id,
+        ));
+        let mut cache = model.cache.borrow_mut();
+        if cache.dependency_revision() == since {
+            cache.callable_members.insert(cache_key, candidates.clone());
+        }
+        candidates
     }
 
     fn from_prefix_type_filtered(

@@ -24,9 +24,9 @@ impl CompletionProvider for SeeCompletionProvider {
         // Global type definitions.
         for file_id in builder.semantic_model.file_ids() {
             if let model = builder.semantic_model.model_for(file_id)
-                && let Some(exports) = model.file_exports_current()
+                && let Some(facts) = model.file_facts()
             {
-                for def in &exports.types {
+                for def in &facts.type_defs {
                     if def.name.starts_with(&partial) {
                         names.push((def.name.to_string(), CompletionItemKind::CLASS));
                     }

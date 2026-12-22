@@ -44,7 +44,7 @@ mod test {
         assert_eq!(post_types, vec![optional_post, post]);
         let facts = model.file_facts().expect("file facts");
         let decl = facts.decl_named("headers").expect("headers declaration");
-        assert_eq!(model.type_of_decl(&decl.id), Some(headers));
+        assert_eq!(model.type_of_decl(&decl.id()), Some(headers));
     }
 
     // 对象注解的完整投影应在可空和联合类型中保留字段.
@@ -79,7 +79,11 @@ mod test {
                 expected,
                 "{type_repr}"
             );
-            assert_eq!(model.type_of_decl(&decl.id), Some(expected), "{type_repr}");
+            assert_eq!(
+                model.type_of_decl(&decl.id()),
+                Some(expected),
+                "{type_repr}"
+            );
         }
     }
 

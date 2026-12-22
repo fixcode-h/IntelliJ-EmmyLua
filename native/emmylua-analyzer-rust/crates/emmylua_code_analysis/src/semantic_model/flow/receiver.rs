@@ -54,7 +54,7 @@ pub(crate) struct LocalTableFlow<'db> {
     root: LuaSyntaxNode,
     facts: &'db FileFacts,
     tree: &'db FlowTree,
-    decl: &'db SemanticId,
+    decl: SemanticId,
     initializer: FlowId,
     reference: FlowId,
     escapes: HashSet<FlowId>,
@@ -107,7 +107,7 @@ impl<'db> LocalTableFlow<'db> {
             root,
             facts,
             tree,
-            decl: &decl.id,
+            decl: decl.id(),
             initializer: tree.decl_position_flow(owner.get_range().start())?,
             reference,
             escapes,
@@ -147,7 +147,7 @@ impl<'db> LocalTableFlow<'db> {
         field: &LuaMemberKey,
         initial: FieldPresence,
     ) -> FieldPresence {
-        let target = (self.decl, std::slice::from_ref(field));
+        let target = (&self.decl, std::slice::from_ref(field));
         let mut result = None;
         let mut visited = 0;
         let mut local_guard_writes = HashMap::new();
@@ -251,7 +251,7 @@ impl<'db> LocalTableFlow<'db> {
             || !*local_writes.entry(offset).or_insert_with(|| {
                 let closure = LuaClosureId::from_node(name.syntax());
                 // Captured writes can run at a call site with no assignment effect.
-                self.tree.decl_assignment_flows(&decl.id).all(|flow| {
+                self.tree.decl_assignment_flows(&decl.id()).all(|flow| {
                     self.tree
                         .get_flow_node(flow)
                         .and_then(|node| node.kind.assignment_syntax())
@@ -262,10 +262,10 @@ impl<'db> LocalTableFlow<'db> {
         {
             return true;
         }
-        let ty = if self.tree.has_decl_assignment(&decl.id) {
-            Some(model.type_of_decl_at(&decl.id, name.get_position()))
+        let ty = if self.tree.has_decl_assignment(&decl.id()) {
+            Some(model.type_of_decl_at(&decl.id(), name.get_position()))
         } else {
-            model.type_of_decl(&decl.id)
+            model.type_of_decl(&decl.id())
         };
         if let Some(ty) = ty {
             if ty.is_always_truthy() {
@@ -329,12 +329,8 @@ impl<'db> LocalTableFlow<'db> {
             else {
                 return None;
             };
-            (owner == self.decl
-                && key == field
-                && self
-                    .facts
-                    .is_direct_member(self.facts.member_by_id(member)?))
-            .then_some((*value_syntax, *result_slot))
+            (*owner == self.decl && key == field && self.facts.member_by_id(member)?.is_direct())
+                .then_some((*value_syntax, *result_slot))
         })
     }
 }

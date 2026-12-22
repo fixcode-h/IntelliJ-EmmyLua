@@ -73,6 +73,42 @@ mod tests {
     }
 
     #[gtest]
+    fn test_completion_on_field_first_set_to_nil() -> Result<()> {
+        let mut ws = ProviderVirtualWorkspace::new();
+        let items = get_completion_items(
+            &mut ws,
+            r#"
+            ---@class Timer
+            local Timer = {}
+            function Timer:Stop() end
+
+            ---@return Timer
+            local function NewTimer() end
+
+            local Panel = {}
+            function Panel:Ctor()
+                self.timer = nil
+            end
+            function Panel:Start(id)
+                self.timer = id
+                self.timer = NewTimer()
+            end
+            function Panel:Update()
+                self.timer:<??>
+            end
+            "#,
+            CompletionTriggerKind::TRIGGER_CHARACTER,
+        )?;
+        verify_that!(
+            items
+                .iter()
+                .map(|item| item.label.clone())
+                .collect::<Vec<_>>(),
+            contains(eq("Stop"))
+        )
+    }
+
+    #[gtest]
     fn test_require_completion_skips_removed_module() -> Result<()> {
         let mut ws = ProviderVirtualWorkspace::new();
         ws.def_file("lib/helper.lua", "return {}");

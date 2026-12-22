@@ -20,11 +20,7 @@ impl Checker for CallNonCallableChecker {
     const CODES: &[DiagnosticCode] = &[DiagnosticCode::CallNonCallable];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        for call_expr in root.descendants().filter_map(LuaCallExpr::cast) {
+        for call_expr in context.nodes::<LuaCallExpr>() {
             check_call(context, semantic_model, &call_expr);
         }
     }

@@ -51,8 +51,7 @@ fn decl_of(model: &SemanticModel, name: &str) -> SemanticId {
         .iter()
         .find(|d| d.name == name)
         .expect("decl")
-        .id
-        .clone()
+        .id()
 }
 
 #[test]
@@ -500,7 +499,7 @@ fn test_vararg_semantic_info_keeps_function_ownership() {
         for n in occurrences {
             let token = token_at(&model, source, "...", n);
             let info = model.semantic_info(token.into()).unwrap();
-            assert_eq!(info.decl, Some(decl.id.clone()));
+            assert_eq!(info.decl, Some(decl.id()));
             assert_eq!(info.typ.get_result_slot_type(0), Some(expected.clone()));
         }
     }
@@ -936,8 +935,7 @@ fn test_find_decl_member() {
         .iter()
         .find(|m| m.key.name() == Some("z"))
         .expect("z member")
-        .id
-        .clone();
+        .id();
     let use_token = token_at(&model, source, "z", 1);
     assert_eq!(
         model.find_decl(rowan::NodeOrToken::Token(use_token)),
@@ -1057,8 +1055,7 @@ fn test_semantic_info_table_field() {
         .iter()
         .find(|m| m.key.name() == Some("x"))
         .expect("x member")
-        .id
-        .clone();
+        .id();
     let token = token_at(&model, source, "x", 0);
     let info = model
         .semantic_info(rowan::NodeOrToken::Token(token))
@@ -1079,8 +1076,7 @@ fn test_semantic_info_member_use() {
         .iter()
         .find(|m| m.key.name() == Some("z"))
         .expect("z member")
-        .id
-        .clone();
+        .id();
     let token = token_at(&model, source, "z", 1);
     let info = model
         .semantic_info(rowan::NodeOrToken::Token(token))
@@ -1165,8 +1161,7 @@ fn test_semantic_info_doc_field() {
         .iter()
         .find(|m| m.key.name() == Some("x"))
         .expect("x field")
-        .id
-        .clone();
+        .id();
     let token = token_at(&model, source, "x", 0);
     let info = model
         .semantic_info(rowan::NodeOrToken::Token(token))
@@ -1293,15 +1288,13 @@ end)",
         .iter()
         .find(|d| d.name == "msg")
         .expect("msg decl")
-        .id
-        .clone();
+        .id();
     let s = facts
         .decls
         .iter()
         .find(|d| d.name == "s")
         .expect("s decl")
-        .id
-        .clone();
+        .id();
     assert_eq!(model.type_of_decl(&msg), Some(LuaType::String));
     assert_eq!(model.type_of_decl(&s), Some(LuaType::String));
 }
@@ -1506,8 +1499,7 @@ fn test_is_reference_to_member() {
         .iter()
         .find(|m| m.key.name() == Some("z"))
         .expect("z member")
-        .id
-        .clone();
+        .id();
     let use_token = token_at(&model, source, "z", 1);
     assert!(model.is_reference_to(rowan::NodeOrToken::Token(use_token), &member));
 }
@@ -1539,8 +1531,7 @@ fn test_is_visible_private_field() {
         .iter()
         .find(|m| m.key.name() == Some("secret"))
         .expect("secret field")
-        .id
-        .clone();
+        .id();
     assert_eq!(
         model_b
             .file_facts()
@@ -1576,8 +1567,7 @@ fn test_is_visible_public_field() {
         .iter()
         .find(|m| m.key.name() == Some("x"))
         .expect("x field")
-        .id
-        .clone();
+        .id();
     let token = token_at(
         &model,
         "---@class C\n---@field x number\nlocal C = {}",

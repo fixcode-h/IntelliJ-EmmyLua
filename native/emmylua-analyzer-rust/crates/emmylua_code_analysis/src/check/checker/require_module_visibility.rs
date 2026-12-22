@@ -21,11 +21,7 @@ impl Checker for RequireModuleVisibilityChecker {
     const CODES: &[DiagnosticCode] = &[DiagnosticCode::RequireModuleNotVisible];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        for call_expr in root.descendants().filter_map(LuaCallExpr::cast) {
+        for call_expr in context.nodes::<LuaCallExpr>() {
             if !call_expr.is_require() {
                 continue;
             }

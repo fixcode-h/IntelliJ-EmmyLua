@@ -278,10 +278,9 @@ impl<'a> CompletionBuilder<'a> {
         let decl = self.semantic_model.resolve_name(name_expr.get_position())?;
         let facts = self.semantic_model.file_facts()?;
         let decl_info = facts.decl_by_id(&decl)?;
-        let def = facts
-            .type_defs
-            .iter()
-            .find(|def| def.owner_syntax.is_some() && def.owner_syntax == decl_info.owner_syntax)?;
+        let def = decl_info
+            .owner_syntax
+            .and_then(|owner| facts.type_def_by_owner_syntax(owner))?;
 
         // Members from the inheritance chain (`set` from `MHandler : ProxyHandler` is defined on the parent type).
         for info in self
@@ -301,7 +300,7 @@ impl<'a> CompletionBuilder<'a> {
             for member_ref in self.semantic_model.members_of_owner(&owner).iter() {
                 let member_facts = self.semantic_model.file_facts_of(member_ref.file_id)?;
                 let member = member_facts.member_by_id(&member_ref.id)?;
-                if member.index_key_syntax.is_none() && member.key.to_path() == key_text {
+                if member.index_key_syntax().is_none() && member.key.to_path() == key_text {
                     if let Some(ty) = self.semantic_model.type_of_member(&member_ref.id)
                         && !matches!(ty, LuaType::Unknown)
                     {

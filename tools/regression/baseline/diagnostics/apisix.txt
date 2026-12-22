@@ -240,7 +240,6 @@ apisix/balancer.lua:379:16 [redefined-local] Redefined local variable `err`
 apisix/balancer.lua:506:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 apisix/balancer.lua:547:15 [redefined-local] Redefined local variable `err`
 apisix/balancer/chash.lua:112:21 [unused] i is never used, if this is intentional, prefix it with an underscore: _i
-apisix/balancer/chash.lua:132:20 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 apisix/balancer/chash.lua:152:16 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 apisix/balancer/chash.lua:19:29 [unresolved-require] Cannot resolve module `resty.chash`.
 apisix/balancer/chash.lua:47:12 [unnecessary-if] Impossible `if` statement: this condition is always falsy
@@ -252,11 +251,9 @@ apisix/balancer/ewma.lua:7:28 [unresolved-require] Cannot resolve module `resty.
 apisix/balancer/least_conn.lua:173:16 [unnecessary-if] Unnecessary `if` statement: this condition is always truthy
 apisix/balancer/least_conn.lua:194:16 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 apisix/balancer/least_conn.lua:19:28 [unresolved-require] Cannot resolve module `binaryheap`.
-apisix/balancer/least_conn.lua:207:20 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 apisix/balancer/least_conn.lua:226:16 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 apisix/balancer/roundrobin.lua:18:29 [unresolved-require] Cannot resolve module `resty.roundrobin`.
 apisix/balancer/roundrobin.lua:44:17 [unused] i is never used, if this is intentional, prefix it with an underscore: _i
-apisix/balancer/roundrobin.lua:67:20 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 apisix/balancer/roundrobin.lua:87:16 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 apisix/cli/apisix.lua:33:9 [inject-field] Fields cannot be injected into the reference of `packagelib` for `cpath`.
 apisix/cli/apisix.lua:34:9 [inject-field] Fields cannot be injected into the reference of `packagelib` for `path`.
@@ -431,7 +428,6 @@ apisix/core/config_etcd.lua:229:17 [undefined-field] Undefined field `error`.
 apisix/core/config_etcd.lua:229:45 [call-non-callable] Cannot call expression of type `(_M|{ destroy: fun() -> (), init: fun(delay: any, file: any) -> () })`.
 apisix/core/config_etcd.lua:250:17 [undefined-field] Undefined field `warn`.
 apisix/core/config_etcd.lua:250:55 [call-non-callable] Cannot call expression of type `(_M|{ destroy: fun() -> (), init: fun(delay: any, file: any) -> () })`.
-apisix/core/config_etcd.lua:252:33 [assign-type-mismatch] expected `number` but found `number?`. expected `number`, found `nil`
 apisix/core/config_etcd.lua:253:21 [undefined-field] Undefined field `error`.
 apisix/core/config_etcd.lua:281:17 [unused] i is never used, if this is intentional, prefix it with an underscore: _i
 apisix/core/config_etcd.lua:282:23 [undefined-field] Undefined field `remove`.
@@ -500,7 +496,6 @@ apisix/core/config_etcd.lua:993:25 [undefined-field] Undefined field `error`.
 apisix/core/config_local.lua:58:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 apisix/core/config_util.lua:139:16 [assign-type-mismatch] expected `integer` but found `number`. expected `integer`, found `number`
 apisix/core/config_util.lua:27:24 [unresolved-require] Cannot resolve module `ngx.re`.
-apisix/core/config_xds.lua:152:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 apisix/core/config_xds.lua:174:21 [undefined-field] Undefined field `error`.
 apisix/core/config_xds.lua:180:21 [undefined-field] Undefined field `error`.
 apisix/core/config_xds.lua:185:27 [redefined-local] Redefined local variable `err`
@@ -639,7 +634,6 @@ apisix/core/json.lua:22:23 [unresolved-require] Cannot resolve module `cjson.saf
 apisix/core/json.lua:26:27 [unresolved-require] Cannot resolve module `table.clear`.
 apisix/core/json.lua:28:13 [undefined-global] undefined global variable: `ngx`
 apisix/core/json.lua:48:29 [unresolved-require] Cannot resolve module `dkjson`.
-apisix/core/log.lua:126:12 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 apisix/core/log.lua:135:13 [preferred-local-alias] Prefer use local alias variable `ngx_log`
 apisix/core/log.lua:22:13 [undefined-global] undefined global variable: `ngx`
 apisix/core/log.lua:28:16 [undefined-global] undefined global variable: `unpack`
@@ -1042,7 +1036,6 @@ apisix/plugins/ai-aliyun-content-moderation.lua:27:27 [unresolved-require] Canno
 apisix/plugins/ai-aliyun-content-moderation.lua:29:27 [unresolved-require] Cannot resolve module `resty.http`.
 apisix/plugins/ai-aliyun-content-moderation.lua:30:27 [unresolved-require] Cannot resolve module `resty.jit-uuid`.
 apisix/plugins/ai-aliyun-content-moderation.lua:480:40 [unused] headers is never used, if this is intentional, prefix it with an underscore: _headers
-apisix/plugins/ai-aliyun-content-moderation.lua:562:35 [assign-type-mismatch] expected `boolean` but found `(true|boolean)?`. expected `boolean`, found `nil`
 apisix/plugins/ai-aliyun-content-moderation.lua:591:12 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 apisix/plugins/ai-aws-content-moderation.lua:17:9 [unresolved-require] Cannot resolve module `resty.aws.config`.
 apisix/plugins/ai-aws-content-moderation.lua:23:27 [unresolved-require] Cannot resolve module `resty.aws`.
@@ -1155,7 +1148,6 @@ apisix/plugins/ai-proxy-multi.lua:188:23 [redefined-local] Redefined local varia
 apisix/plugins/ai-proxy-multi.lua:24:28 [unresolved-require] Cannot resolve module `resty.ipmatcher`.
 apisix/plugins/ai-proxy-multi.lua:33:17 [undefined-global] undefined global variable: `ngx`
 apisix/plugins/ai-proxy-multi.lua:45:21 [unresolved-require] Cannot resolve module `socket.url`.
-apisix/plugins/ai-proxy-multi.lua:770:37 [param-type-mismatch] expected `any` but found `nil`.
 apisix/plugins/ai-proxy-multi.lua:800:50 [preferred-local-alias] Prefer use local alias variable `str_format`
 apisix/plugins/ai-proxy-multi.lua:827:54 [preferred-local-alias] Prefer use local alias variable `str_format`
 apisix/plugins/ai-proxy-multi.lua:965:17 [preferred-local-alias] Prefer use local alias variable `nodes`
@@ -1329,7 +1321,6 @@ apisix/plugins/client-control.lua:67:15 [redefined-local] Redefined local variab
 apisix/plugins/consumer-restriction.lua:20:19 [undefined-global] undefined global variable: `ngx`
 apisix/plugins/consumer-restriction.lua:50:45 [undefined-field] Undefined field: `method_schema`
 apisix/plugins/consumer-restriction.lua:90:9 [unused] k is never used, if this is intentional, prefix it with an underscore: _k
-apisix/plugins/coraza-waf.lua:194:8 [unnecessary-if] Impossible `if` statement: this condition is always falsy
 apisix/plugins/coraza-waf.lua:29:25 [unresolved-require] Cannot resolve module `ngx.process`.
 apisix/plugins/coraza-waf.lua:316:12 [unnecessary-if] Unnecessary `if` statement: this condition is always truthy
 apisix/plugins/coraza-waf.lua:33:13 [undefined-global] undefined global variable: `ngx`
@@ -1844,8 +1835,8 @@ apisix/plugins/loki-logger.lua:202:16 [redefined-local] Redefined local variable
 apisix/plugins/loki-logger.lua:20:33 [unresolved-require] Cannot resolve module `resty.http`.
 apisix/plugins/loki-logger.lua:21:33 [unresolved-require] Cannot resolve module `table.new`.
 apisix/plugins/loki-logger.lua:263:16 [redefined-local] Redefined local variable `entry`
-apisix/plugins/loki-logger.lua:283:39 [param-type-mismatch] expected `integer` but found `{ stream: nil, values: unknown }`. expected `integer`, found `{ stream: nil, values: unknown }`
-apisix/plugins/loki-logger.lua:286:41 [param-type-mismatch] expected `integer` but found `{ [1]: nil, [2]: unknown }`.
+apisix/plugins/loki-logger.lua:283:39 [param-type-mismatch] expected `integer` but found `{ stream: unknown?, values: unknown }`. expected `integer`, found `{ stream: unknown?, values: unknown }`
+apisix/plugins/loki-logger.lua:286:41 [param-type-mismatch] expected `integer` but found `{ [1]: unknown?, [2]: unknown }`.
 apisix/plugins/loki-logger.lua:30:22 [undefined-global] undefined global variable: `ngx`
 apisix/plugins/loki-logger.lua:31:34 [undefined-field] Undefined field: `format`
 apisix/plugins/loki-logger.lua:43:33 [undefined-field] Undefined field: `uri_def`

@@ -69,9 +69,24 @@ thread_local! {
     static STACK_TOP: Cell<usize> = const { Cell::new(0) };
 }
 
+/// Stack of every thread that runs the analysis in the language server and in the
+/// tools that have to give the same results. Only reserved, not committed.
+pub const THREAD_STACK_SIZE: usize = 64 * 1024 * 1024;
+
 /// How much stack (bytes) analysis may use on one thread before giving up.
 pub fn set_stack_budget(bytes: usize) {
     STACK_BUDGET.store(bytes, Ordering::Relaxed);
+}
+
+/// Gives the rayon threads `THREAD_STACK_SIZE` and lets analysis use three quarters
+/// of it. Call once at start, before any analysis; the caller's own threads that
+/// analyse need the same stack size.
+pub fn set_up_analysis_threads() {
+    set_stack_budget(THREAD_STACK_SIZE / 4 * 3);
+    let _ = rayon::ThreadPoolBuilder::new()
+        .stack_size(THREAD_STACK_SIZE)
+        .thread_name(|index| format!("emmylua-worker-{index}"))
+        .build_global();
 }
 
 #[inline(always)]

@@ -40,7 +40,6 @@ internment.workspace = true
 log.workspace = true
 tokio-util.workspace = true
 rust-i18n.workspace = true
-walkdir.workspace = true
 dirs.workspace = true
 wax.workspace = true
 percent-encoding.workspace = true
@@ -53,6 +52,7 @@ include_dir.workspace = true
 itertools.workspace = true
 luars.workspace = true
 hashbrown.workspace = true
+thin-vec.workspace = true
 rustc-hash.workspace = true
 rayon.workspace = true
 

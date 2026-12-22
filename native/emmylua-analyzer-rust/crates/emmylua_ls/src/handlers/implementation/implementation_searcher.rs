@@ -1,13 +1,12 @@
-use std::sync::Mutex;
-
-use emmylua_code_analysis::{DeclKind, SemanticDatabase, SemanticId, SemanticModel};
+use emmylua_code_analysis::{DeclKind, LuaMemberKey, SemanticDatabase, SemanticId, SemanticModel};
 use emmylua_parser::{
     LuaAssignStat, LuaAstNode, LuaDocTagField, LuaExpr, LuaFuncStat, LuaIndexExpr, LuaStat,
     LuaSyntaxToken, LuaTableField,
 };
 use lsp_types::Location;
+use rayon::prelude::*;
 
-use crate::handlers::common::{decl_reference_ranges, member_reference_ranges};
+use crate::handlers::common::{decl_reference_ranges, indexed_member_ranges, unique};
 
 pub fn search_implementations(
     model: &SemanticModel<'_>,
@@ -38,48 +37,36 @@ fn search_member_implementations(
     member: &SemanticId,
     result: &mut Vec<Location>,
 ) -> Option<()> {
-    let mut ranges = member_reference_ranges(db, member, true);
+    let mut ranges = indexed_member_ranges(db, member, true);
     // Other definition sites of the same member key (`@field` / table field / runtime assignment / method implementation) are also implementation positions.
-    if let Some(key_text) = member_key_text(db, member) {
-        let discovered = Mutex::new(Vec::new());
-        db.parallel_for_each_file(|file_id, model| {
-            let Some(members) = model.members() else {
-                return;
-            };
-            let mut discovered = discovered.lock().expect("implementation locations lock");
-            for m in members.iter() {
-                if m.key.to_path() == key_text
-                    && let Some(key_range) = m.id.member_key_range()
-                    && !discovered.contains(&(file_id, key_range))
-                {
-                    discovered.push((file_id, key_range));
-                }
+    if let Some(key) = member_key(db, member) {
+        ranges.extend(db.search_files(|model| {
+            model
+                .members()
+                .into_iter()
+                .flatten()
+                .filter(|other| other.key == key)
+                .filter_map(|other| Some((model.file_id(), other.id().member_key_range()?)))
+                .collect()
+        }));
+    }
+    // Telling them apart takes the syntax trees of their files, which are parsed again here.
+    let implementations: Vec<(bool, Location)> = unique(ranges)
+        .into_par_iter()
+        .filter_map(|(file_id, range)| {
+            let model = SemanticModel::new(db, file_id);
+            if !is_implementation_position(&model, range) {
+                return None;
             }
-        });
-        let mut discovered = discovered
-            .into_inner()
-            .expect("implementation locations lock");
-        discovered.sort_by_key(|(file_id, _)| file_id.id);
-        ranges.extend(discovered);
-    }
-    let mut signatures = Vec::new();
-    let mut others = Vec::new();
-    for (file_id, range) in ranges {
-        let model = SemanticModel::new(db, file_id);
-        if !is_implementation_position(&model, range) {
-            continue;
-        }
-        // Signature implementations (method definitions) come first.
-        let is_signature = is_signature_position(&model, range);
-        let target = if is_signature {
-            &mut signatures
-        } else {
-            &mut others
-        };
-        push_location(db, file_id, range, target);
-    }
-    signatures.append(&mut others);
-    result.append(&mut signatures);
+            let location = make_location(db, file_id, range)?;
+            Some((is_signature_position(&model, range), location))
+        })
+        .collect();
+    // Signature implementations (method definitions) come first.
+    let (signatures, others): (Vec<_>, Vec<_>) = implementations
+        .into_iter()
+        .partition(|(is_signature, _)| *is_signature);
+    result.extend(signatures.into_iter().chain(others).map(|(_, at)| at));
     Some(())
 }
 
@@ -144,13 +131,14 @@ fn search_decl_implementations(
     result: &mut Vec<Location>,
 ) -> Option<()> {
     // Implementation positions are declaration names plus assignment lvalues; plain reads are not implementations.
-    let ranges = decl_reference_ranges(db, decl, true);
-    for (file_id, range) in ranges {
-        let model = SemanticModel::new(db, file_id);
-        if is_decl_implementation_position(&model, decl, range) {
-            push_location(db, file_id, range, result);
-        }
-    }
+    let implementations: Vec<Location> = decl_reference_ranges(db, decl, true)
+        .into_par_iter()
+        .filter(|(file_id, range)| {
+            is_decl_implementation_position(&SemanticModel::new(db, *file_id), decl, *range)
+        })
+        .filter_map(|(file_id, range)| make_location(db, file_id, range))
+        .collect();
+    result.extend(implementations);
     // Same-name globals: partial classes / global variables may each use `x = {}` in multiple files,
     // and these assignments are implementation positions for the same global name.
     if let SemanticId::Decl(decl_key) = decl {
@@ -158,20 +146,15 @@ fn search_decl_implementations(
         let decl_info = model.file_facts()?.decl_by_id(decl)?;
         if matches!(decl_info.kind, DeclKind::Global) {
             let name = decl_info.name.clone();
-            let matched = Mutex::new(Vec::new());
-            db.parallel_for_each_file(|file_id, file_model| {
-                let Some(facts) = file_model.file_facts() else {
-                    return;
-                };
-                let mut matched = matched.lock().expect("implementation locations lock");
-                for d in &facts.decls {
-                    if d.name == name && matches!(d.kind, DeclKind::Global) {
-                        matched.push((file_id, d.name_range));
-                    }
-                }
+            let matched = db.search_files(|model| {
+                model
+                    .decls()
+                    .into_iter()
+                    .flatten()
+                    .filter(|other| other.name == name && matches!(other.kind, DeclKind::Global))
+                    .map(|other| (model.file_id(), other.name_range))
+                    .collect()
             });
-            let mut matched = matched.into_inner().expect("implementation locations lock");
-            matched.sort_by_key(|(file_id, _)| file_id.id);
             for (file_id, range) in matched {
                 if let Some(location) = make_location(db, file_id, range)
                     && !result.contains(&location)
@@ -215,16 +198,13 @@ fn is_decl_implementation_position(
         .any(|var| var.to_expr().get_syntax_id() == name_expr.get_syntax_id())
 }
 
-fn member_key_text(db: &SemanticDatabase, member: &SemanticId) -> Option<String> {
+fn member_key(db: &SemanticDatabase, member: &SemanticId) -> Option<LuaMemberKey> {
     let SemanticId::Member(key) = member else {
         return None;
     };
     let model = SemanticModel::new(db, key.file_id);
-    let members = model.members()?;
-    members
-        .iter()
-        .find(|m| &m.id == member)
-        .map(|m| m.key.to_path())
+    let member = model.file_facts()?.member_by_id(member)?;
+    Some(member.key.clone())
 }
 
 fn make_location(

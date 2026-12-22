@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, atomic::AtomicI32},
 };
 
-use lsp_server::{Connection, Message, Notification, RequestId, Response};
+use lsp_server::{RequestId, Response};
 use lsp_types::{
     ApplyWorkspaceEditParams, ApplyWorkspaceEditResponse, ConfigurationParams, MessageActionItem,
     PublishDiagnosticsParams, RegistrationParams, ShowMessageParams, ShowMessageRequestParams,
@@ -16,40 +16,38 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+use crate::server::{Outbox, log_requests_enabled};
+
 pub struct ClientProxy {
-    conn: Arc<Connection>,
+    outbox: Outbox,
     id_counter: AtomicI32,
     response_manager: Arc<Mutex<HashMap<RequestId, oneshot::Sender<Response>>>>,
 }
 
 #[allow(unused)]
 impl ClientProxy {
-    pub fn new(conn: Arc<Connection>) -> Self {
+    pub fn new(outbox: Outbox) -> Self {
         Self {
-            conn,
+            outbox,
             id_counter: AtomicI32::new(0),
             response_manager: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
-    /// Unified outgoing message entry point.
-    pub fn send_message(&self, message: Message) {
-        let _ = self.conn.sender.send(message);
+    /// Send the result of a request to the client.
+    pub fn reply<T: serde::Serialize>(&self, id: &RequestId, result: &T) {
+        self.outbox.reply(id, result);
+        log_response(id);
     }
 
     /// Send a Response to the client.
     pub fn send_response(&self, response: Response) {
-        if crate::server::log_requests_enabled() {
-            log::info!("lsp out: response {}", response.id);
-        }
-        self.send_message(Message::Response(response));
+        log_response(&response.id);
+        self.outbox.send(response);
     }
 
     pub fn send_notification(&self, method: &str, params: impl serde::Serialize) {
-        self.send_message(Message::Notification(Notification {
-            method: method.to_string(),
-            params: serde_json::to_value(params).unwrap(),
-        }));
+        self.outbox.notify(method, params);
     }
 
     pub async fn send_request(
@@ -64,25 +62,13 @@ impl ClientProxy {
             .lock()
             .await
             .insert(id.clone(), sender);
-        self.send_message(Message::Request(lsp_server::Request {
-            id: id.clone(),
-            method: method.to_string(),
-            params: serde_json::to_value(params).unwrap(),
-        }));
+        self.outbox.request(&id, method, Some(params));
         let response = select! {
             response = receiver => response.ok(),
             _ = cancel_token.cancelled() => None,
         };
         self.response_manager.lock().await.remove(&id);
         response
-    }
-
-    fn send_request_no_wait(&self, id: RequestId, method: &str, params: impl serde::Serialize) {
-        self.send_message(Message::Request(lsp_server::Request {
-            id,
-            method: method.to_string(),
-            params: serde_json::to_value(params).unwrap(),
-        }));
     }
 
     pub async fn on_response(&self, response: Response) -> Option<()> {
@@ -121,17 +107,11 @@ impl ClientProxy {
     }
 
     pub fn dynamic_register_capability(&self, registration_param: RegistrationParams) {
-        let request_id = self.next_id();
-        self.send_request_no_wait(request_id, "client/registerCapability", registration_param);
+        self.send_request_no_response("client/registerCapability", registration_param);
     }
 
     pub fn dynamic_unregister_capability(&self, registration_param: UnregistrationParams) {
-        let request_id = self.next_id();
-        self.send_request_no_wait(
-            request_id,
-            "client/unregisterCapability",
-            registration_param,
-        );
+        self.send_request_no_response("client/unregisterCapability", registration_param);
     }
 
     pub fn show_message(&self, message: ShowMessageParams) {
@@ -183,13 +163,17 @@ impl ClientProxy {
         }
     }
 
+    /// Sends a request whose answer does not matter.
     pub fn send_request_no_response(&self, method: &str, params: impl serde::Serialize) {
-        let request_id = self.next_id();
-        self.send_request_no_wait(request_id, method, params);
+        self.outbox.request(&self.next_id(), method, Some(params));
+    }
+
+    fn send_refresh(&self, method: &str) {
+        self.outbox.request(&self.next_id(), method, None::<()>);
     }
 
     pub fn refresh_workspace_diagnostics(&self) {
-        self.send_request_no_response("workspace/diagnostic/refresh", ());
+        self.send_refresh("workspace/diagnostic/refresh");
     }
 
     /// IntelliJ-EmmyLua: ask the client to re-pull the per-editor results that
@@ -198,13 +182,19 @@ impl ClientProxy {
     /// config or library reload they kept the old highlighting.
     pub fn refresh_editor_views(&self, features: &super::LspFeatures) {
         if features.supports_semantic_tokens_refresh() {
-            self.send_request_no_response("workspace/semanticTokens/refresh", ());
+            self.send_refresh("workspace/semanticTokens/refresh");
         }
         if features.supports_inlay_hint_refresh() {
-            self.send_request_no_response("workspace/inlayHint/refresh", ());
+            self.send_refresh("workspace/inlayHint/refresh");
         }
         if features.supports_code_lens_refresh() {
-            self.send_request_no_response("workspace/codeLens/refresh", ());
+            self.send_refresh("workspace/codeLens/refresh");
         }
+    }
+}
+
+fn log_response(id: &RequestId) {
+    if log_requests_enabled() {
+        log::info!("lsp out: response {id}");
     }
 }

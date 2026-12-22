@@ -3,10 +3,8 @@ use lsp_types::{CodeLens, Command, Location, Range, Uri};
 
 use crate::{
     context::ClientId,
-    handlers::common::{decl_reference_ranges, member_reference_ranges},
+    handlers::common::{SemanticIdData, usage_ranges},
 };
-
-use super::build_code_lens::CodeLensData;
 
 // VSCode does not support calling editor.action.showReferences directly through LSP,
 // it can only be converted through the VSCode plugin
@@ -19,55 +17,23 @@ pub fn resolve_code_lens(
     code_lens: CodeLens,
     client_id: ClientId,
 ) -> Option<CodeLens> {
-    let data = code_lens.data.as_ref()?;
-    let data = serde_json::from_value(data.clone()).ok()?;
-    match data {
-        CodeLensData::Member(data) => {
-            let semantic_id = data.to_semantic_id()?;
-            let file_id = emmylua_code_analysis::FileId::new(data.file_id);
-            let results = member_reference_ranges(db, &semantic_id, true)
-                .into_iter()
-                .filter_map(|(fid, range)| location_of(db, fid, range))
-                .collect::<Vec<_>>();
-            let mut ref_count = results.len();
-            ref_count = ref_count.saturating_sub(1);
-            let uri = db.document(file_id)?.get_uri()?;
-            let command = make_usage_command(uri, code_lens.range, ref_count, client_id, results);
-
-            Some(CodeLens {
-                range: code_lens.range,
-                command: Some(command),
-                data: None,
+    let data: SemanticIdData = serde_json::from_value(code_lens.data?).ok()?;
+    let id = data.semantic_id();
+    let uri = db.document(id.file_id()?)?.get_uri()?;
+    let usages = usage_ranges(db, &id)
+        .into_iter()
+        .filter_map(|(file_id, range)| {
+            let document = db.document(file_id)?;
+            Some(Location {
+                uri: document.get_uri()?,
+                range: document.to_lsp_range(range)?,
             })
-        }
-        CodeLensData::DeclId(data) => {
-            let semantic_id = data.to_semantic_id()?;
-            let file_id = emmylua_code_analysis::FileId::new(data.file_id);
-            let results = decl_reference_ranges(db, &semantic_id, true)
-                .into_iter()
-                .filter_map(|(fid, range)| location_of(db, fid, range))
-                .collect::<Vec<_>>();
-            let ref_count = results.len();
-            let uri = db.document(file_id)?.get_uri()?;
-            let command = make_usage_command(uri, code_lens.range, ref_count, client_id, results);
-            Some(CodeLens {
-                range: code_lens.range,
-                command: Some(command),
-                data: None,
-            })
-        }
-    }
-}
-
-fn location_of(
-    db: &SemanticDatabase,
-    file_id: emmylua_code_analysis::FileId,
-    range: rowan::TextRange,
-) -> Option<Location> {
-    let document = db.document(file_id)?;
-    Some(Location {
-        uri: document.get_uri()?,
-        range: document.to_lsp_range(range)?,
+        })
+        .collect();
+    Some(CodeLens {
+        range: code_lens.range,
+        command: Some(make_usage_command(uri, code_lens.range, client_id, usages)),
+        data: None,
     })
 }
 
@@ -81,19 +47,15 @@ fn get_command_name(client_id: ClientId) -> &'static str {
 fn make_usage_command(
     uri: Uri,
     range: Range,
-    ref_count: usize,
     client_id: ClientId,
-    refs: Vec<Location>,
+    usages: Vec<Location>,
 ) -> Command {
-    let title = format!(
-        "{} usage{}",
-        ref_count,
-        if ref_count == 1 { "" } else { "s" }
-    );
+    let count = usages.len();
+    let title = format!("{count} usage{}", if count == 1 { "" } else { "s" });
     let args = vec![
         serde_json::to_value(uri).unwrap(),
         serde_json::to_value(range.start).unwrap(),
-        serde_json::to_value(refs).unwrap(),
+        serde_json::to_value(usages).unwrap(),
     ];
 
     Command {

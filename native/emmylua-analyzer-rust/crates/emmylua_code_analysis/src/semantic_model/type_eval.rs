@@ -14,7 +14,7 @@ use crate::{
     GenericParam, GenericTpl, GenericTplId, LuaAliasCallKind, LuaAliasCallType, LuaArrayType,
     LuaConditionalType, LuaFunctionType, LuaGenericType, LuaIntersectionType, LuaMappedType,
     LuaMemberKey, LuaObjectType, LuaTupleStatus, LuaTupleType, LuaType, LuaTypeNode, TypeDef,
-    TypeDefKind, VariadicType,
+    TypeDefKind, UnionFold, VariadicType,
 };
 
 use super::SemanticModel;
@@ -421,16 +421,30 @@ pub(super) fn map_type(
                     values.push(result);
                     continue;
                 }
-                let mut children = Vec::new();
-                map_alias_children(ty, &mut |child| {
-                    children.push(child);
-                    child.clone()
-                });
+                let children: Vec<&LuaType> = match ty {
+                    LuaType::Union(union) => union.iter().collect(),
+                    _ => {
+                        let mut children = Vec::new();
+                        map_alias_children(ty, &mut |child| {
+                            children.push(child);
+                            child.clone()
+                        });
+                        children
+                    }
+                };
                 pending.push(Task::Rebuild(ty, children.len()));
                 pending.extend(children.into_iter().rev().map(Task::Enter));
             }
             Task::Rebuild(ty, count) => {
-                let mut children = values.split_off(values.len() - count).into_iter();
+                let children = values.split_off(values.len() - count);
+                // The rows of a data table are a union of thousands of literals.
+                if let LuaType::Union(union) = ty
+                    && union.iter().eq(children.iter())
+                {
+                    values.push(ty.clone());
+                    continue;
+                }
+                let mut children = children.into_iter();
                 values.push(map_alias_children(ty, &mut |_| {
                     children.next().expect("each child has a result")
                 }));
@@ -832,19 +846,17 @@ impl InferVariance {
 
 #[derive(Debug, Default)]
 struct InferCandidates {
-    covariant: Option<LuaType>,
+    covariant: Option<UnionFold>,
     contravariant: Option<LuaType>,
 }
 
 impl InferCandidates {
     fn insert(&mut self, variance: InferVariance, ty: &LuaType) {
         match variance {
-            InferVariance::Covariant => {
-                self.covariant = Some(match &self.covariant {
-                    Some(existing) => LuaType::from_vec(vec![existing.clone(), ty.clone()]),
-                    None => ty.clone(),
-                });
-            }
+            InferVariance::Covariant => match &mut self.covariant {
+                Some(existing) => existing.add(ty.clone()),
+                None => self.covariant = Some(UnionFold::new(ty.clone())),
+            },
             InferVariance::Contravariant => {
                 self.contravariant = Some(match &self.contravariant {
                     Some(existing) => {
@@ -861,7 +873,7 @@ impl InferCandidates {
 
     fn finalize(self, model: &SemanticModel) -> Option<LuaType> {
         if let Some(covariant) = self.covariant {
-            return Some(covariant);
+            return Some(covariant.finish());
         }
         self.contravariant
             .as_ref()

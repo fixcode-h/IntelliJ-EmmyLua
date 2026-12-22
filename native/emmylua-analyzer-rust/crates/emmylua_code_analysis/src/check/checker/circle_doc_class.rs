@@ -21,11 +21,7 @@ impl Checker for CircleDocClassChecker {
 
     /// Checks classes for circular inheritance.
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        for tag in root.descendants().filter_map(LuaDocTagClass::cast) {
+        for tag in context.nodes::<LuaDocTagClass>() {
             check_doc_tag_class(context, semantic_model, &tag);
         }
     }

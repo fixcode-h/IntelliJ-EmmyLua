@@ -33,8 +33,8 @@ pub fn rename_decl_references(
 
 fn is_param(model: &SemanticModel<'_>, decl: &SemanticId) -> bool {
     model
-        .decls()
-        .and_then(|decls| decls.iter().find(|d| &d.id == decl))
+        .file_facts()
+        .and_then(|facts| facts.decl_by_id(decl))
         .is_some_and(|d| matches!(d.kind, DeclKind::Param))
 }
 
@@ -46,7 +46,7 @@ fn rename_doc_param(
     new_name: String,
     result: &mut HashMap<Uri, HashMap<lsp_types::Range, String>>,
 ) -> Option<()> {
-    let decl_info = model.decls()?.iter().find(|d| &d.id == decl)?.clone();
+    let decl_info = model.file_facts()?.decl_by_id(decl)?.clone();
     let name = decl_info.name;
     let chunk = model.chunk()?;
     let token = chunk

@@ -401,11 +401,10 @@ impl<'db> SemanticModel<'db> {
             .as_ref()
             .map(|docs| self.generic_tpls_with_metadata(self.view.file_id(), &docs.generic_params))
             .unwrap_or_default();
-        let nullable_params: Vec<SmolStr> = signature
+        let nullable_params: &[SmolStr] = signature
             .docs
             .as_ref()
-            .map(|docs| docs.nullable_params.clone())
-            .unwrap_or_default();
+            .map_or(&[], |docs| docs.nullable_params.as_slice());
         let mut params = Vec::new();
         for (index, name) in signature.param_names.iter().enumerate() {
             let mut ty = self
@@ -606,10 +605,9 @@ impl<'db> SemanticModel<'db> {
         let owner_ty = if let SemanticId::Decl(decl_id) = &owner_value {
             if let Some(facts) = self.file_facts_of(decl_id.file_id)
                 && let Some(decl) = facts.decl_by_id(&SemanticId::Decl(decl_id.clone()))
-                && let Some(def) = facts
-                    .type_defs
-                    .iter()
-                    .find(|def| def.owner_syntax.is_some() && def.owner_syntax == decl.owner_syntax)
+                && let Some(def) = decl
+                    .owner_syntax
+                    .and_then(|owner| facts.type_def_by_owner_syntax(owner))
             {
                 self.type_def_ref(def)
             } else {
@@ -800,10 +798,7 @@ impl<'db> SemanticModel<'db> {
         {
             return Some(docs_out);
         }
-        let member = facts
-            .members
-            .iter()
-            .find(|member| member.value_syntax == Some(closure_syntax))?;
+        let member = facts.member_by_value_syntax(closure_syntax)?;
         // 0. Inline `---@type` on a table field (`{ ---@type test A = function(a, b) ... }`) directly gives the function type.
         if let Some(doc_syntax) = member.doc_type_syntax
             && let Some(docs_out) = self.doc_function_signatures(member_file, doc_syntax)
@@ -883,7 +878,7 @@ impl<'db> SemanticModel<'db> {
                 // Table-literal field (`---@type D31; local f = { func = function(...) end }`):
                 // the member owner is a synthetic table identity; go back to the declaration that initializes the table and use its declared type as the field type source.
                 let decl = facts.decl_by_value_range(table_key.key_range)?;
-                self.type_of_decl(&decl.id)?
+                self.type_of_decl(&decl.id())?
             }
             _ => return None,
         };
@@ -921,10 +916,7 @@ impl<'db> SemanticModel<'db> {
         mut ret: LuaType,
     ) -> Option<(Vec<(String, Option<LuaType>)>, LuaType)> {
         let facts = self.file_facts_of(file_id)?;
-        facts
-            .members
-            .iter()
-            .find(|member| member.value_syntax == Some(closure_syntax))?;
+        facts.member_by_value_syntax(closure_syntax)?;
         let tree = self.syntax_tree_of(file_id)?;
         let node = closure_syntax.to_node_from_root(&tree.get_red_root())?;
         let field = node.ancestors().find_map(LuaTableField::cast)?;
@@ -993,11 +985,10 @@ impl<'db> SemanticModel<'db> {
             .iter()
             .map(|param| SmolStr::new(param.get_name()))
             .collect();
-        let nullable_params: Vec<SmolStr> = signature
+        let nullable_params: &[SmolStr] = signature
             .docs
             .as_ref()
-            .map(|docs| docs.nullable_params.clone())
-            .unwrap_or_default();
+            .map_or(&[], |docs| docs.nullable_params.as_slice());
         let mut params = Vec::new();
         for (index, name) in signature.param_names.iter().enumerate() {
             let mut ty = self

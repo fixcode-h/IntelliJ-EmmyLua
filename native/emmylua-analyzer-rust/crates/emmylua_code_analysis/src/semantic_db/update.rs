@@ -1,18 +1,17 @@
 //! Write-side mutation entry points.
 use super::FileCache;
 use super::SemanticDatabase;
-use super::def::{
-    ChangedKeys, DependencyKey, FileDependencies, SemanticId, TypeDef, TypeScope, TypeVisibility,
-};
-use super::exports::{FileExports, build_file_exports};
+use super::def::{ChangedKeys, DependencyKey, SemanticId, TypeDef, TypeScope, TypeVisibility};
+use super::exports::{FileExports, FileSurface, build_file_exports};
+use super::facts::FileFacts;
 use super::query::aggregate_member_bucket;
 use super::query::file_workspace_id_for_path;
 use super::query::{
-    DeprecatedFileData, FileReferences, ModuleEntry, WorkspaceIndexCache, build_deprecated_file,
+    FileReferences, ModuleEntry, ReferenceIndex, WorkspaceIndexCache, build_deprecated_file,
     build_file_facts, build_file_references, build_global_type_aggregate, build_member_aggregates,
     build_module_entry, build_workspace_decl_index, build_workspace_deprecated_index,
-    build_workspace_member_index, build_workspace_module_index, build_workspace_reference_index,
-    build_workspace_type_index, changed_keys, file_workspace_id,
+    build_workspace_member_index, build_workspace_module_index, build_workspace_type_index,
+    changed_keys, file_workspace_id,
 };
 use crate::{FileId, WorkspaceId, file_path_to_uri};
 use hashbrown::HashMap;
@@ -21,109 +20,109 @@ use rayon::prelude::*;
 use smol_str::SmolStr;
 use std::sync::Arc;
 
-/// One file change applied to workspace indexes.
-pub(crate) struct WorkspaceFileUpdate<'a> {
-    pub(crate) file_id: FileId,
-    pub(crate) old_workspace: Option<WorkspaceId>,
-    pub(crate) old_exports: Option<&'a FileExports>,
-    pub(crate) new_exports: Option<&'a FileExports>,
-    pub(crate) new_references: Option<Arc<FileReferences>>,
-    pub(crate) module_entry: Option<ModuleEntry>,
-    pub(crate) new_deprecated: Option<&'a DeprecatedFileData>,
-}
-
-pub(crate) fn apply_file_to_workspace_indexes(
+/// Replaces what the workspace indexes hold of a file (`old`) by what its cache
+/// contributes now, which is nothing for a removed file.
+fn apply_file_to_workspace_indexes(
     db: &mut SemanticDatabase,
-    update: WorkspaceFileUpdate<'_>,
+    file_id: FileId,
+    old_workspace: Option<WorkspaceId>,
+    old: Option<OldSurface<'_>>,
 ) {
-    let WorkspaceFileUpdate {
-        file_id,
-        old_workspace,
-        old_exports,
-        new_exports,
-        new_references,
-        module_entry,
-        new_deprecated,
-    } = update;
+    let ws_ids = Arc::clone(&db.all_workspace_ids);
+    let target_ws = file_workspace_id(db, file_id).unwrap_or(WorkspaceId::Main);
+    let SemanticDatabase {
+        files,
+        workspace_index: index,
+        ..
+    } = db;
+    let cache = files.get(&file_id);
+    let old = old.and_then(|old| {
+        Some(FileSurface {
+            facts: old.facts.or(cache.map(|cache| &cache.facts))?,
+            exports: old.exports,
+        })
+    });
+    let new = cache.map(FileCache::surface);
+
     let mut changed_global_type_names: HashSet<SmolStr> = HashSet::new();
     let mut changed_member_owners: HashSet<SemanticId> = HashSet::new();
     let mut changed_member_names: HashSet<(SemanticId, SmolStr)> = HashSet::new();
-    for exports in [old_exports, new_exports].into_iter().flatten() {
-        for def in &exports.types {
+    for surface in [old, new].into_iter().flatten() {
+        for def in surface.types() {
             if def.visibility == TypeVisibility::Public {
                 changed_global_type_names.insert(def.full_name.clone());
             }
         }
-        for member in &exports.members {
-            changed_member_owners.insert(member.owner.clone());
-            changed_member_names.insert((member.owner.clone(), member.key.to_path().into()));
+        for member in &surface.facts.members {
+            // Only one workspace can have members of a file's own declaration.
+            if member.owner.file_id().is_none() {
+                changed_member_owners.insert(member.owner.clone());
+                changed_member_names.insert((member.owner.clone(), member.key.to_path().into()));
+            }
         }
     }
-    // This function mutates `db.workspace_index`; clone the tiny cached list to
-    // avoid holding a borrow of `db` across the mutation loop.
-    let ws_ids = db.all_workspace_ids().to_vec();
-    let target_ws = file_workspace_id(db, file_id).unwrap_or(WorkspaceId::Main);
 
-    for ws_id in &ws_ids {
-        if let Some(index) = db.workspace_index.types.get_mut(ws_id) {
+    for ws_id in ws_ids.iter() {
+        if let Some(index) = index.types.get_mut(ws_id) {
             index.remove_file(file_id);
         }
-        if let Some(index) = db.workspace_index.members.get_mut(ws_id)
-            && let Some(old_exports) = old_exports
+        if let Some(index) = index.members.get_mut(ws_id)
+            && let Some(old) = old
         {
-            index.remove_file(old_exports);
+            index.remove_file(old);
         }
-        if let Some(index) = db.workspace_index.decls.get_mut(ws_id) {
+        if let Some(index) = index.decls.get_mut(ws_id) {
             index.remove_file(file_id);
         }
-        if let Some(index) = db.workspace_index.deprecated.get_mut(ws_id) {
-            index.remove_file(file_id);
-        }
-        if let Some(index) = db.workspace_index.references.get_mut(ws_id) {
+        if let Some(index) = index.deprecated.get_mut(ws_id) {
             index.remove_file(file_id);
         }
     }
 
-    match old_workspace {
-        Some(old_workspace) if old_workspace != target_ws => {
-            if let Some(index) = db.workspace_index.modules.get_mut(&old_workspace) {
-                index.apply_file_change(file_id, None);
-            }
-            if let Some(index) = db.workspace_index.modules.get_mut(&target_ws) {
-                index.apply_file_change(file_id, module_entry);
-            }
+    if let Some(old_workspace) = old_workspace.filter(|old| *old != target_ws)
+        && let Some(index) = index.modules.get_mut(&old_workspace)
+    {
+        index.apply_file_change(file_id, None);
+    }
+    if let Some(index) = index.modules.get_mut(&target_ws) {
+        let entry = cache.and_then(|cache| cache.module_entry.clone());
+        index.apply_file_change(file_id, entry);
+    }
+    if let Some(new) = new {
+        if let Some(index) = index.types.get_mut(&target_ws) {
+            index.add_file(target_ws, new);
         }
-        _ => {
-            if let Some(index) = db.workspace_index.modules.get_mut(&target_ws) {
-                index.apply_file_change(file_id, module_entry);
-            }
+        if let Some(index) = index.members.get_mut(&target_ws) {
+            index.add_file(new);
+        }
+        if let Some(index) = index.decls.get_mut(&target_ws) {
+            index.add_file(new);
         }
     }
-    if let Some(exports) = new_exports {
-        if let Some(index) = db.workspace_index.types.get_mut(&target_ws) {
-            index.add_file(target_ws, file_id, exports);
-        }
-        if let Some(index) = db.workspace_index.members.get_mut(&target_ws) {
-            index.add_file(exports);
-        }
-        if let Some(index) = db.workspace_index.decls.get_mut(&target_ws) {
-            index.add_file(file_id, exports);
-        }
+    if let Some(cache) = cache
+        && let Some(index) = index.deprecated.get_mut(&target_ws)
+    {
+        index.add_file(file_id, &cache.deprecated);
     }
 
     refresh_owner_member_keys(db, changed_member_owners, changed_member_names);
     refresh_global_type_keys(db, changed_global_type_names);
+}
 
-    if let Some(deprecated) = new_deprecated
-        && let Some(index) = db.workspace_index.deprecated.get_mut(&target_ws)
-    {
-        index.add_file(file_id, deprecated);
-    }
+/// What a file contributed before a change.
+#[derive(Clone, Copy)]
+struct OldSurface<'a> {
+    /// `None`: the facts are the same as now.
+    facts: Option<&'a FileFacts>,
+    exports: &'a FileExports,
+}
 
-    if let Some(references) = new_references
-        && let Some(index) = db.workspace_index.references.get_mut(&target_ws)
-    {
-        index.add_file(file_id, references);
+impl<'a> OldSurface<'a> {
+    fn of(cache: &'a FileCache) -> Self {
+        Self {
+            facts: Some(&cache.facts),
+            exports: &cache.exports,
+        }
     }
 }
 
@@ -147,11 +146,11 @@ pub(crate) fn rebuild_file_after_write(
     let text = data.text.clone();
     let path = data.path.clone();
 
-    let old_cache = db.files.remove(&file_id);
-    let old_exports = old_cache.as_ref().map(|cache| Arc::clone(&cache.exports));
+    let mut old_cache = db.files.remove(&file_id);
     let old_references = old_cache
-        .as_ref()
-        .map(|cache| Arc::clone(&cache.references));
+        .as_mut()
+        .map(|cache| std::mem::take(&mut cache.references))
+        .unwrap_or_default();
 
     let facts = build_file_facts(db, file_id, &text);
     let workspace_id = file_workspace_id_for_path(db.workspace_roots().as_ref(), path.as_deref());
@@ -162,8 +161,8 @@ pub(crate) fn rebuild_file_after_write(
         FileCache {
             facts,
             flow: Default::default(),
-            exports: Arc::new(Default::default()),
-            references: old_references.clone().unwrap_or_default(),
+            exports: Default::default(),
+            references: old_references,
             module_entry: None,
             deprecated: Arc::new(Default::default()),
             workspace_id,
@@ -173,54 +172,31 @@ pub(crate) fn rebuild_file_after_write(
         },
     );
 
-    let exports = build_file_exports(db, file_id, file_id);
-    let new_exports = Arc::new(exports);
-    {
-        let cache = db
-            .files
-            .get_mut(&file_id)
-            .expect("file cache must exist after facts insert");
-        cache.exports = Arc::clone(&new_exports);
-    }
-
-    let deprecated_data = build_deprecated_file(db, file_id);
+    let exports = build_file_exports(db, file_id);
+    let deprecated = Arc::new(build_deprecated_file(db, file_id));
     let module_entry = build_module_entry(db, file_id);
-    if let Some(cache) = db.files.get_mut(&file_id) {
-        cache.module_entry = module_entry.clone();
-        cache.deprecated = Arc::new(deprecated_data.clone());
-    }
-
     let module_name_changes =
         module_name_changed_keys(old_module_entry.as_ref(), module_entry.as_ref());
+    if let Some(cache) = db.files.get_mut(&file_id) {
+        cache.exports = exports;
+        cache.module_entry = module_entry;
+        cache.deprecated = deprecated;
+    }
 
     // Update export/type/member/decl/module indexes first, so the new file's
     // declarations are visible while its own references are resolved below.
-    apply_file_to_workspace_indexes(
-        db,
-        WorkspaceFileUpdate {
-            file_id,
-            old_workspace,
-            old_exports: old_exports.as_deref(),
-            new_exports: Some(new_exports.as_ref()),
-            new_references: None,
-            module_entry,
-            new_deprecated: Some(&deprecated_data),
-        },
-    );
+    let old_surface = old_cache.as_ref().map(OldSurface::of);
+    apply_file_to_workspace_indexes(db, file_id, old_workspace, old_surface);
 
-    let references = Arc::new(build_file_references(db, file_id));
+    let references = build_file_references(db, file_id);
     db.stale_references.remove(&file_id);
-    db.files
-        .get_mut(&file_id)
-        .expect("file cache must exist after write")
-        .references = Arc::clone(&references);
-    apply_file_reference_index(db, file_id, Arc::clone(&references));
+    store_file_references(db, file_id, references);
 
     // With no registered roots and no explicit main root, module names are derived
     // from the common path root, so a path change can affect other files' entries.
     let fallback_may_change = db.workspace_roots().is_empty()
         && db.main_root().is_none()
-        && (metadata_changed || old_exports.is_none());
+        && (metadata_changed || old_cache.is_none());
     if fallback_may_change {
         db.refresh_module_fallback_root();
         rebuild_all_module_entries(db);
@@ -229,10 +205,7 @@ pub(crate) fn rebuild_file_after_write(
     refresh_dependent_references(
         db,
         file_id,
-        old_exports.as_deref(),
-        Some(new_exports.as_ref()),
-        old_references.as_deref(),
-        Some(references.as_ref()),
+        old_cache.as_ref(),
         module_name_changes,
         metadata_changed || fallback_may_change,
         fallback_may_change,
@@ -243,30 +216,23 @@ pub(crate) fn rebuild_file_after_remove(
     db: &mut SemanticDatabase,
     file_id: FileId,
     old_workspace: Option<WorkspaceId>,
-    old_exports: Option<Arc<FileExports>>,
-    old_references: Option<Arc<FileReferences>>,
+    old_cache: Option<FileCache>,
     old_module_entry: Option<ModuleEntry>,
 ) {
     db.files.remove(&file_id);
     db.stale_references.remove(&file_id);
+    if let Some(old_cache) = &old_cache {
+        db.reference_index
+            .remove_file(file_id, &old_cache.references);
+    }
     db.refresh_module_fallback_root();
 
     if db.config().is_none() {
         return;
     }
 
-    apply_file_to_workspace_indexes(
-        db,
-        WorkspaceFileUpdate {
-            file_id,
-            old_workspace,
-            old_exports: old_exports.as_deref(),
-            new_exports: None,
-            new_references: None,
-            module_entry: None,
-            new_deprecated: None,
-        },
-    );
+    let old_surface = old_cache.as_ref().map(OldSurface::of);
+    apply_file_to_workspace_indexes(db, file_id, old_workspace, old_surface);
 
     if db.workspace_roots().is_empty() && db.main_root().is_none() {
         db.refresh_module_fallback_root();
@@ -278,10 +244,7 @@ pub(crate) fn rebuild_file_after_remove(
     refresh_dependent_references(
         db,
         file_id,
-        old_exports.as_deref(),
-        None,
-        old_references.as_deref(),
-        None,
+        old_cache.as_ref(),
         module_name_changes,
         false,
         false,
@@ -294,6 +257,7 @@ pub(crate) fn rebuild_all_caches(db: &mut SemanticDatabase) {
     if db.config().is_none() {
         db.files.clear();
         db.workspace_index = WorkspaceIndexCache::new();
+        db.reference_index = Default::default();
         return;
     }
     // Clear the previous generation before building the new one: facts builders
@@ -325,8 +289,8 @@ pub(crate) fn rebuild_all_caches(db: &mut SemanticDatabase) {
                     FileCache {
                         facts,
                         flow: Default::default(),
-                        exports: Arc::new(Default::default()),
-                        references: Arc::new(Default::default()),
+                        exports: Default::default(),
+                        references: Default::default(),
                         module_entry: None,
                         deprecated: Arc::new(Default::default()),
                         workspace_id,
@@ -382,7 +346,7 @@ pub(crate) fn rebuild_all_caches(db: &mut SemanticDatabase) {
         let db = &*db;
         live_files
             .par_iter()
-            .map(|&file_id| (file_id, build_file_exports(db, file_id, file_id)))
+            .map(|&file_id| (file_id, build_file_exports(db, file_id)))
             .collect()
     };
     for (file_id, exports) in exports {
@@ -390,7 +354,7 @@ pub(crate) fn rebuild_all_caches(db: &mut SemanticDatabase) {
             .files
             .get_mut(&file_id)
             .expect("file cache must exist after facts build");
-        cache.exports = Arc::new(exports);
+        cache.exports = exports;
     }
     phase.lap("exports");
 
@@ -408,14 +372,12 @@ pub(crate) fn rebuild_all_caches(db: &mut SemanticDatabase) {
         db.files
             .get_mut(&file_id)
             .expect("file cache must exist before references build")
-            .references = Arc::new(references);
+            .references = references;
     }
     phase.lap("references");
 
-    rebuild_workspace_reference_indexes(db);
-    phase.lap("reference indexes");
-    rebuild_dependency_index(db);
-    phase.lap("dependency index");
+    rebuild_reference_index(db);
+    phase.lap("reference index");
 }
 
 /// Recompute every file module entry after the fallback root changed.
@@ -432,136 +394,94 @@ pub(crate) fn rebuild_all_module_entries(db: &mut SemanticDatabase) {
     rebuild_module_indexes(db);
 }
 
-/// One file's contribution update for the workspace indexes.
-///
-/// Bundles the parameters that used to be passed as a long positional list
-/// (`file_id`, workspace, exports, references, module entry, deprecated data).
-pub(crate) fn apply_file_reference_index(
-    db: &mut SemanticDatabase,
-    file_id: FileId,
-    references: Arc<FileReferences>,
-) {
-    let ws_id = file_workspace_id(db, file_id).unwrap_or(WorkspaceId::Main);
-    let index = db.workspace_index.references.entry(ws_id).or_default();
-    index.remove_file(file_id);
-    index.add_file(file_id, references);
-}
-
 /// Rebuild only the per-workspace module indexes.
 pub(crate) fn rebuild_module_indexes(db: &mut SemanticDatabase) {
     let ws_ids = db.all_workspace_ids();
-    let modules = ws_ids
-        .iter()
-        .map(|&ws_id| (ws_id, build_workspace_module_index(db, ws_id)))
-        .collect::<HashMap<_, _>>();
+    let modules = per_workspace(ws_ids, |ws_id| build_workspace_module_index(db, ws_id));
     db.workspace_index.modules = modules;
 }
 
+/// Builds the workspace indexes, each on a core of its own; the module index was built before.
 fn rebuild_workspace_indexes(db: &mut SemanticDatabase) {
-    let ws_ids = db.all_workspace_ids();
-    let workspace_types = ws_ids
-        .iter()
-        .map(|&ws_id| (ws_id, build_workspace_type_index(db, ws_id)))
-        .collect::<HashMap<_, _>>();
-    let workspace_members = ws_ids
-        .iter()
-        .map(|&ws_id| (ws_id, build_workspace_member_index(db, ws_id)))
-        .collect::<HashMap<_, _>>();
-    let (owner_members, owner_members_named) = build_member_aggregates(ws_ids, &workspace_members);
-    let workspace_decls = ws_ids
-        .iter()
-        .map(|&ws_id| (ws_id, build_workspace_decl_index(db, ws_id)))
-        .collect::<HashMap<_, _>>();
-    let workspace_modules = ws_ids
-        .iter()
-        .map(|&ws_id| (ws_id, build_workspace_module_index(db, ws_id)))
-        .collect::<HashMap<_, _>>();
-    let workspace_deprecated = ws_ids
-        .iter()
-        .map(|&ws_id| (ws_id, build_workspace_deprecated_index(db, ws_id)))
-        .collect::<HashMap<_, _>>();
-    let global_types = build_global_type_aggregate(ws_ids, &workspace_types);
+    let shared: &SemanticDatabase = db;
+    let ws_ids = shared.all_workspace_ids();
+    let (
+        (types, global_types),
+        ((members, owner_members, owner_members_named), (decls, deprecated)),
+    ) = rayon::join(
+        || {
+            let types = per_workspace(ws_ids, |ws_id| build_workspace_type_index(shared, ws_id));
+            let global_types = build_global_type_aggregate(ws_ids, &types);
+            (types, global_types)
+        },
+        || {
+            rayon::join(
+                || {
+                    let members =
+                        per_workspace(ws_ids, |ws_id| build_workspace_member_index(shared, ws_id));
+                    let (all, named) = build_member_aggregates(ws_ids, &members);
+                    (members, all, named)
+                },
+                || {
+                    rayon::join(
+                        || per_workspace(ws_ids, |ws_id| build_workspace_decl_index(shared, ws_id)),
+                        || {
+                            per_workspace(ws_ids, |ws_id| {
+                                build_workspace_deprecated_index(shared, ws_id)
+                            })
+                        },
+                    )
+                },
+            )
+        },
+    );
+    let modules = std::mem::take(&mut db.workspace_index.modules);
     db.workspace_index = WorkspaceIndexCache {
-        types: workspace_types,
+        types,
         global_types,
-        members: workspace_members,
+        members,
         owner_members,
         owner_members_named,
-        decls: workspace_decls,
-        modules: workspace_modules,
-        deprecated: workspace_deprecated,
-        references: HashMap::new(),
+        decls,
+        modules,
+        deprecated,
     };
 }
 
-/// P7: canonical export-surface delta.
-///
-/// Pure value edits (`M.x = 1` -> `M.x = 2`) produce no key because the member
-/// identity is unchanged; consumers read the new value by id.
-fn rebuild_workspace_reference_indexes(db: &mut SemanticDatabase) {
-    let ws_ids = db.all_workspace_ids();
-    let workspace_references = ws_ids
-        .iter()
-        .map(|&ws_id| (ws_id, build_workspace_reference_index(db, ws_id)))
-        .collect::<HashMap<_, _>>();
-    db.workspace_index.references = workspace_references;
+fn per_workspace<T>(
+    ws_ids: &[WorkspaceId],
+    mut build: impl FnMut(WorkspaceId) -> T,
+) -> HashMap<WorkspaceId, T> {
+    ws_ids.iter().map(|&ws_id| (ws_id, build(ws_id))).collect()
 }
-pub(crate) fn rebuild_dependency_index(db: &mut SemanticDatabase) {
-    db.dependency_index.clear();
-    let entries: Vec<(FileId, Arc<FileReferences>)> = db
+
+fn rebuild_reference_index(db: &mut SemanticDatabase) {
+    let files: Vec<(FileId, &FileReferences)> = db
         .files
         .iter()
-        .map(|(file_id, cache)| (*file_id, Arc::clone(&cache.references)))
+        .map(|(file_id, cache)| (*file_id, &cache.references))
         .collect();
-    for (file_id, references) in entries {
-        add_file_dependencies(db, file_id, &references.deps);
-    }
+    db.reference_index = ReferenceIndex::build(&files);
 }
 
-fn add_file_dependencies(db: &mut SemanticDatabase, file_id: FileId, deps: &FileDependencies) {
-    for key in deps.iter() {
-        db.dependency_index
-            .entry(key.clone())
-            .or_default()
-            .insert(file_id);
-    }
-}
-
-fn remove_file_dependencies(db: &mut SemanticDatabase, file_id: FileId, deps: &FileDependencies) {
-    for key in deps.iter() {
-        if let Some(files) = db.dependency_index.get_mut(key) {
-            files.remove(&file_id);
-            if files.is_empty() {
-                db.dependency_index.remove(key);
-            }
-        }
-    }
-}
-
-/// P7: update the changed file's contribution, then refresh only files whose
-/// canonical dependency keys intersect `changed_keys`.
+/// P7: refresh only files whose canonical dependency keys intersect
+/// `changed_keys` (empty for pure value edits such as `M.x = 1` -> `M.x = 2`:
+/// the member's identity is unchanged, consumers read the new value by id).
 pub(crate) fn refresh_dependent_references(
     db: &mut SemanticDatabase,
     changed_file_id: FileId,
-    old_exports: Option<&FileExports>,
-    new_exports: Option<&FileExports>,
-    old_references: Option<&FileReferences>,
-    new_references: Option<&FileReferences>,
+    old_cache: Option<&FileCache>,
     extra_changed: ChangedKeys,
     force_module_changed: bool,
     force_module_contributions: bool,
 ) {
-    let mut changed = changed_keys(old_exports, new_exports);
+    let mut changed = changed_keys(
+        old_cache.map(FileCache::surface),
+        db.file_surface(changed_file_id),
+    );
     changed.extend(extra_changed);
     if force_module_changed {
         changed.insert(DependencyKey::Module(changed_file_id));
-    }
-
-    if let Some(references) = old_references {
-        remove_file_dependencies(db, changed_file_id, &references.deps);
-    }
-    if let Some(references) = new_references {
-        add_file_dependencies(db, changed_file_id, &references.deps);
     }
 
     if changed.is_empty() {
@@ -583,14 +503,7 @@ pub(crate) fn refresh_dependent_references(
             DependencyKey::Module(_) => force_module_contributions,
             _ => false,
         };
-        let Some(targets) = db
-            .dependency_index
-            .get(&key)
-            .map(|files| files.iter().copied().collect::<Vec<_>>())
-        else {
-            continue;
-        };
-        for file_id in targets {
+        for file_id in db.reference_index.dependents_of(&key) {
             if file_id == changed_file_id {
                 continue;
             }
@@ -647,15 +560,15 @@ pub(crate) fn flush_stale_references(db: &mut SemanticDatabase) -> usize {
 
 fn rebuild_references_of(db: &mut SemanticDatabase, targets: &[FileId]) {
     let shared: &SemanticDatabase = db;
-    let built: Vec<(FileId, Arc<FileReferences>)> = if targets.len() >= PARALLEL_REFRESH_MIN {
+    let built: Vec<(FileId, FileReferences)> = if targets.len() >= PARALLEL_REFRESH_MIN {
         targets
             .par_iter()
-            .map(|file_id| (*file_id, Arc::new(build_file_references(shared, *file_id))))
+            .map(|file_id| (*file_id, build_file_references(shared, *file_id)))
             .collect()
     } else {
         targets
             .iter()
-            .map(|file_id| (*file_id, Arc::new(build_file_references(shared, *file_id))))
+            .map(|file_id| (*file_id, build_file_references(shared, *file_id)))
             .collect()
     };
     for (file_id, references) in built {
@@ -669,27 +582,14 @@ const PARALLEL_REFRESH_MIN: usize = 8;
 /// deferral is on (a few milliseconds).
 const DEFER_REFRESH_MIN: usize = 16;
 
-fn store_file_references(
-    db: &mut SemanticDatabase,
-    file_id: FileId,
-    references: Arc<FileReferences>,
-) {
-    let old_references = db
-        .files
-        .get(&file_id)
-        .map(|cache| Arc::clone(&cache.references));
-    if let Some(old_references) = &old_references {
-        remove_file_dependencies(db, file_id, &old_references.deps);
-    }
-    add_file_dependencies(db, file_id, &references.deps);
-
-    if let Some(cache) = db.files.get_mut(&file_id) {
-        cache.references = Arc::clone(&references);
-    }
-    let ws_id = file_workspace_id(db, file_id).unwrap_or(WorkspaceId::Main);
-    let index = db.workspace_index.references.entry(ws_id).or_default();
-    index.remove_file(file_id);
-    index.add_file(file_id, references);
+/// Replaces a file's reference table and what the reference index has of it.
+fn store_file_references(db: &mut SemanticDatabase, file_id: FileId, references: FileReferences) {
+    let Some(cache) = db.files.get_mut(&file_id) else {
+        return;
+    };
+    db.reference_index.remove_file(file_id, &cache.references);
+    db.reference_index.add_file(file_id, &references);
+    cache.references = references;
 }
 
 /// Rebuild one file export contribution and references when a module
@@ -699,49 +599,32 @@ fn refresh_file_contribution_and_references(
     db: &mut SemanticDatabase,
     file_id: FileId,
 ) -> ChangedKeys {
-    let Some(old_exports) = db
-        .files
-        .get(&file_id)
-        .map(|cache| Arc::clone(&cache.exports))
-    else {
+    let Some(old_workspace) = db.files.get(&file_id).map(|cache| cache.workspace_id) else {
         return ChangedKeys::default();
     };
-    let Some(old_references) = db
-        .files
-        .get(&file_id)
-        .map(|cache| Arc::clone(&cache.references))
-    else {
-        return ChangedKeys::default();
-    };
-    let old_workspace = db.files.get(&file_id).and_then(|cache| cache.workspace_id);
     let module_entry = build_module_entry(db, file_id);
-    let deprecated = build_deprecated_file(db, file_id);
-    let exports = Arc::new(build_file_exports(db, file_id, file_id));
-    apply_file_to_workspace_indexes(
-        db,
-        WorkspaceFileUpdate {
-            file_id,
-            old_workspace,
-            old_exports: Some(old_exports.as_ref()),
-            new_exports: Some(exports.as_ref()),
-            new_references: None,
-            module_entry,
-            new_deprecated: Some(&deprecated),
-        },
-    );
-    if let Some(cache) = db.files.get_mut(&file_id) {
-        cache.exports = Arc::clone(&exports);
-    }
-    let references = Arc::new(build_file_references(db, file_id));
-    if let Some(cache) = db.files.get_mut(&file_id) {
-        cache.references = Arc::clone(&references);
-    }
-    apply_file_reference_index(db, file_id, Arc::clone(&references));
+    let deprecated = Arc::new(build_deprecated_file(db, file_id));
+    let exports = build_file_exports(db, file_id);
+    let Some(cache) = db.files.get_mut(&file_id) else {
+        return ChangedKeys::default();
+    };
+    let old_exports = std::mem::replace(&mut cache.exports, exports);
+    cache.module_entry = module_entry;
+    cache.deprecated = deprecated;
+    let old_surface = OldSurface {
+        facts: None,
+        exports: &old_exports,
+    };
+    apply_file_to_workspace_indexes(db, file_id, old_workspace, Some(old_surface));
+    let references = build_file_references(db, file_id);
+    store_file_references(db, file_id, references);
 
-    remove_file_dependencies(db, file_id, &old_references.deps);
-    add_file_dependencies(db, file_id, &references.deps);
-
-    changed_keys(Some(old_exports.as_ref()), Some(exports.as_ref()))
+    let new = db.file_surface(file_id);
+    let old = new.map(|new| FileSurface {
+        exports: &old_exports,
+        ..new
+    });
+    changed_keys(old, new)
 }
 
 /// Canonical ModuleName keys published when a file module entry changes.

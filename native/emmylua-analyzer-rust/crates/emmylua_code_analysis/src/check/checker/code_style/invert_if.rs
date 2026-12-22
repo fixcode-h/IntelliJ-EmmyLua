@@ -14,12 +14,8 @@ pub struct InvertIfChecker;
 impl Checker for InvertIfChecker {
     const CODES: &[DiagnosticCode] = &[DiagnosticCode::InvertIf];
 
-    fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        for if_statement in root.descendants().filter_map(LuaIfStat::cast) {
+    fn check(context: &mut CheckContext<'_>, _semantic_model: &SemanticModel<'_>) {
+        for if_statement in context.nodes::<LuaIfStat>() {
             check_early_return_pattern(context, &if_statement);
         }
     }

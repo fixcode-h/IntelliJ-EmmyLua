@@ -16,7 +16,7 @@ pub use client::ClientProxy;
 pub use client_id::{ClientId, get_client_id};
 pub use diagnostic_service::{DiagnosticService, workspace_diagnostics_enabled};
 pub use lsp_features::LspFeatures;
-use lsp_server::{Connection, ErrorCode, RequestId, Response};
+use lsp_server::{ErrorCode, RequestId, Response};
 use lsp_types::ClientCapabilities;
 pub use pull_cache::RequestManager;
 pub use query_runner::{CancelSource, RequestOutcome, analysis_query, snapshot_query};
@@ -30,6 +30,7 @@ pub use update_queue::{UpdateEvent, spawn_update_queue};
 pub use workspace_manager::*;
 
 use crate::context::snapshot::ServerContextInner;
+use crate::server::Outbox;
 use crate::util::catch_unwind;
 
 pub struct ServerContext {
@@ -38,8 +39,8 @@ pub struct ServerContext {
 }
 
 impl ServerContext {
-    pub fn new(conn: Arc<Connection>, client_capabilities: ClientCapabilities) -> Self {
-        let client = Arc::new(ClientProxy::new(conn));
+    pub fn new(outbox: Outbox, client_capabilities: ClientCapabilities) -> Self {
+        let client = Arc::new(ClientProxy::new(outbox));
 
         let analysis = Arc::new(AnalysisState::new());
         let lsp_features = Arc::new(LspFeatures::new(client_capabilities));
@@ -100,31 +101,31 @@ impl ServerContext {
 
         let client = self.inner.client.clone();
         let cancellations = self.cancellations.clone();
+        let analysis = self.inner.analysis.clone();
 
         tokio::spawn(async move {
             // Catch panics so every request still gets a response.
             let res = catch_unwind(exec(cancel_token.clone())).await;
 
-            let response = match res {
-                Ok(RequestOutcome::Ready(value)) => Response::new_ok(req_id.clone(), value),
-                Ok(RequestOutcome::Missing) => {
-                    Response::new_ok(req_id.clone(), serde_json::Value::Null)
-                }
-                Ok(RequestOutcome::Cancelled(_)) => Response::new_err(
+            match res {
+                Ok(RequestOutcome::Ready(value)) => client.reply(&req_id, &value),
+                Ok(RequestOutcome::Missing) => client.reply(&req_id, &()),
+                Ok(RequestOutcome::Cancelled(_)) => client.send_response(Response::new_err(
                     req_id.clone(),
                     ErrorCode::RequestCanceled as i32,
                     "cancel".to_string(),
-                ),
-                Err(_) => Response::new_err(
+                )),
+                Err(_) => client.send_response(Response::new_err(
                     req_id.clone(),
                     ErrorCode::InternalError as i32,
                     "internal error".to_string(),
-                ),
-            };
-            client.send_response(response);
+                )),
+            }
 
             let mut cancellations = cancellations.lock().await;
             cancellations.remove(&req_id);
+            drop(cancellations);
+            analysis.release_rebuilt_trees_later();
         });
     }
 

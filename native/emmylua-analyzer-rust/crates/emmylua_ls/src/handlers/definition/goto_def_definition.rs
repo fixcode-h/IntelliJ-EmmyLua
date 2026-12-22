@@ -189,7 +189,7 @@ fn member_key_of(model: &SemanticModel<'_>, decl: &SemanticId) -> Option<LuaMemb
         return None;
     };
     let member_model = model.model_for(key.file_id);
-    let member = member_model.members()?.iter().find(|m| &m.id == decl)?;
+    let member = member_model.file_facts()?.member_by_id(decl)?;
     Some(member.key.clone())
 }
 

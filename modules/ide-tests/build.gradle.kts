@@ -20,7 +20,7 @@ val ideTestSources = sourceSets.create("ideTest")
 // Starter / Driver 和被测 IDE 用同一个大版本（编译用的 2025.2 = 252）
 val starterVersion = providers.gradleProperty("ideStarterVersion").getOrElse("252.+")
 val testedIdeVersion = providers.gradleProperty("ideTestVersion").getOrElse("2025.2")
-val lsp4ijVersion = rootProject.providers.gradleProperty("lsp4ijTestVersion").getOrElse("0.30.1")
+val lsp4ijVersion = rootProject.providers.gradleProperty("lsp4ijVersion").get()
 
 dependencies {
     "ideTestImplementation"("com.jetbrains.intellij.tools:ide-starter-squashed:$starterVersion")

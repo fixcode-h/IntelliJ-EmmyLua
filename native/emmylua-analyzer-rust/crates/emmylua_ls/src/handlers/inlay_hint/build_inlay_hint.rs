@@ -160,10 +160,7 @@ fn build_local_name_hint(
     if let Some(facts) = model.file_facts()
         && let Some(decl_info) = facts.decl_by_id(&decl)
         && let Some(owner_syntax) = decl_info.owner_syntax
-        && facts
-            .type_defs
-            .iter()
-            .any(|def| def.owner_syntax == Some(owner_syntax))
+        && facts.type_def_by_owner_syntax(owner_syntax).is_some()
     {
         return None;
     }
@@ -267,7 +264,7 @@ fn build_index_expr_hint(
     let member_id = resolved.member_id?;
     let facts = model.file_facts()?;
     let member = facts.member_by_id(&member_id)?;
-    let key_range = member.id.member_key_range()?;
+    let key_range = member.id().member_key_range()?;
     let chunk = model.chunk()?;
     let field = chunk
         .descendants::<LuaTableField>()
@@ -451,8 +448,7 @@ fn build_call_expr_param_hint(
         LuaType::Function | LuaType::Unknown => match &prefix {
             LuaExpr::NameExpr(name_expr) => {
                 let decl = model.resolve_name(name_expr.get_position())?;
-                let decls = model.decls()?;
-                let decl_info = decls.iter().find(|d| d.id == decl)?;
+                let decl_info = model.file_facts()?.decl_by_id(&decl)?;
                 let closure = decl_info.value_expr_syntax?;
                 model.type_of_signature(closure)?
             }

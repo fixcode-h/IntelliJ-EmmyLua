@@ -1,11 +1,11 @@
 name: Verify Plugin
 
 on:
-  # main 不再单独跑：出包（auto-release.yml）认 dev 上同一份代码的结果，dev→main 的 PR 也不跑
+  # main 不再单独跑：出包（auto-release.yml）认同一份代码在 dev 上的结果，没有就手动触发
   push:
     branches: [dev]
+  # 进 main 的 PR 也跑：单元测试、插件兼容校验在合并前就要看到，不能等出包时才发现
   pull_request:
-    branches-ignore: [main]
   # 出包时找不到 dev 上同一份代码的结果（直接推到 main 的提交），由 wait-for-checks.sh 手动触发
   workflow_dispatch:
 
@@ -52,6 +52,8 @@ jobs:
           EMMY_CORE_HOST: ${{ github.workspace }}/build/core/emmy_core_ide_host
           # 真 luafmt 跑表字段对齐（LuaFormatterRealTest）
           EMMYLUA_LUAFMT: ${{ github.workspace }}/build/emmylua-ls/linux-x64/luafmt
+          # 真 emmylua_ls 跑 lua_code（LuaCodeRealServerTest）：回包的形状变了要在这里看到
+          EMMYLUA_LS: ${{ github.workspace }}/build/emmylua-ls/linux-x64/emmylua_ls
           # 推 main 是为了出包：同一个提交在 dev 上已经校验过全部版本，这里只校验最低（编译用的 2025.2）和最高版本，省下载和校验时间
           VERIFY_IDES: ${{ github.ref == 'refs/heads/main' && '2026.3' || '2025.3,2026.1,2026.2,2026.3' }}
         run: ./gradlew --no-daemon -DIDEA_VER=${{ matrix.idea-version }} -PverifyIdes=$VERIFY_IDES test buildPlugin verifyPlugin

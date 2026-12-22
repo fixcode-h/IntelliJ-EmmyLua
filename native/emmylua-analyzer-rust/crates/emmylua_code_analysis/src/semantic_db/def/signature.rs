@@ -1,7 +1,7 @@
 //! Function signature definition (one per `ClosureExpr`).
 //!
 //! All doc details are packed into one `Option<Box<SignatureDoc>>`: zero extra overhead when there is no doc,
-//! and no 24-byte Vec header added to every signature when fields are added.
+//! and the lists, most of them empty, are `ThinVec`s: one pointer each.
 
 use core::fmt;
 
@@ -12,6 +12,7 @@ use serde::{
     de::{self, Visitor},
 };
 use smol_str::SmolStr;
+use thin_vec::ThinVec;
 
 use crate::FileId;
 
@@ -19,8 +20,6 @@ use super::{DocGenericParam, SemanticId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Signature {
-    /// Globally unique identity (file + closure syntax node).
-    pub id: SemanticId,
     pub file_id: FileId,
     pub closure_syntax: LuaSyntaxId,
     pub name: Option<SmolStr>,
@@ -28,11 +27,18 @@ pub struct Signature {
     /// Owning statement (doc annotation ownership key).
     pub owner_syntax: Option<LuaSyntaxId>,
     /// Parameter names (in declaration order).
-    pub param_names: Vec<SmolStr>,
+    pub param_names: ThinVec<SmolStr>,
     /// Whether variadic parameters are present (`...` or Lua 5.5 named variadic `...args`).
     pub is_variadic: bool,
     /// All doc details; `None` when there are no doc annotations (zero extra overhead).
     pub docs: Option<Box<SignatureDoc>>,
+}
+
+impl Signature {
+    /// Globally unique identity (file + closure syntax node).
+    pub fn id(&self) -> SemanticId {
+        SemanticId::signature(self.file_id, self.closure_syntax)
+    }
 }
 
 /// `---@[constructor("__init")]` (attribute line immediately after `---@param`).
@@ -85,26 +91,26 @@ pub struct SignatureReturnCast {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct SignatureDoc {
     /// `---@param name type`, keyed by name.
-    pub param_types: Vec<(SmolStr, LuaSyntaxId)>,
+    pub param_types: ThinVec<(SmolStr, LuaSyntaxId)>,
     /// Nullable parameter names from `---@param name? type` (merged with nil during projection).
-    pub nullable_params: Vec<SmolStr>,
+    pub nullable_params: ThinVec<SmolStr>,
     /// `---@[constructor("init")]` attributes: parameter name -> constructor configuration.
     /// The attribute line applies to the immediately following `---@param`.
-    pub constructor_params: Vec<(SmolStr, ConstructorAttribute)>,
+    pub constructor_params: ThinVec<(SmolStr, ConstructorAttribute)>,
     /// Main return rows `---@return type` / `---@return name type`, in source order (including named returns).
-    pub returns: Vec<LuaSyntaxId>,
+    pub returns: ThinVec<LuaSyntaxId>,
     /// Named returns from `---@return name type` (in source order, for display).
-    pub named_returns: Vec<(SmolStr, LuaSyntaxId)>,
+    pub named_returns: ThinVec<(SmolStr, LuaSyntaxId)>,
     /// `---@return_overload` return rows; name is always `None`.
-    pub return_overloads: Vec<(Option<SmolStr>, LuaSyntaxId)>,
+    pub return_overloads: ThinVec<(Option<SmolStr>, LuaSyntaxId)>,
     /// `---@return_cast name Type else Fallback`.
-    pub return_cast: Option<SignatureReturnCast>,
+    pub return_cast: Option<Box<SignatureReturnCast>>,
     /// Number of types per `---@return_overload` row (`@return true, integer` = 2).
-    pub return_overload_rows: Vec<usize>,
+    pub return_overload_rows: ThinVec<usize>,
     /// `---@overload fun(...)` type nodes.
-    pub overloads: Vec<LuaSyntaxId>,
+    pub overloads: ThinVec<LuaSyntaxId>,
     /// `---@generic T` generic parameters.
-    pub generic_params: Vec<DocGenericParam>,
+    pub generic_params: ThinVec<DocGenericParam>,
     /// `---@deprecated`.
     pub deprecated: bool,
     /// `---@async`.
@@ -112,10 +118,24 @@ pub struct SignatureDoc {
     /// `---@nodiscard [message]` (return value must not be discarded).
     pub nodiscard: Option<SmolStr>,
     /// `---@version 5.1, > 5.2` visibility condition (member selection / completion filtering).
-    pub versions: Vec<emmylua_parser::LuaVersionCondition>,
+    pub versions: ThinVec<emmylua_parser::LuaVersionCondition>,
 }
 
 impl SignatureDoc {
+    /// Drop the spare capacity left by collecting.
+    pub(crate) fn shrink_to_fit(&mut self) {
+        self.param_types.shrink_to_fit();
+        self.nullable_params.shrink_to_fit();
+        self.constructor_params.shrink_to_fit();
+        self.returns.shrink_to_fit();
+        self.named_returns.shrink_to_fit();
+        self.return_overloads.shrink_to_fit();
+        self.return_overload_rows.shrink_to_fit();
+        self.overloads.shrink_to_fit();
+        self.generic_params.shrink_to_fit();
+        self.versions.shrink_to_fit();
+    }
+
     pub fn is_empty(&self) -> bool {
         self.param_types.is_empty()
             && self.nullable_params.is_empty()

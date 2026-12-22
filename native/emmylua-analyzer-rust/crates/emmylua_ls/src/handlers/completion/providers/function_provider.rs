@@ -483,7 +483,7 @@ pub(crate) fn callable_candidates(
                         }
                     }
                 }
-                if let Some(LuaType::DocFunction(func)) = model.type_of_member(&candidate.id) {
+                if let Some(LuaType::DocFunction(func)) = model.type_of_member(&candidate.id()) {
                     out.push(func.as_ref().clone());
                 }
             }
@@ -518,7 +518,7 @@ fn member_candidates_by_name(model: &SemanticModel<'_>, name: &str) -> Vec<LuaFu
                 }
             }
         }
-        if let Some(LuaType::DocFunction(func)) = model.type_of_member(&member.id) {
+        if let Some(LuaType::DocFunction(func)) = model.type_of_member(&member.id()) {
             out.push(func.as_ref().clone());
         }
     }
@@ -665,7 +665,7 @@ fn add_named_type_completion(
         .members
         .iter()
         .filter(|member| {
-            member.owner == def.id || runtime_decl.is_some_and(|decl| member.owner == decl.id)
+            member.owner == def.id || runtime_decl.is_some_and(|decl| member.owner == decl.id())
         })
         .filter_map(|member| member.key.name().map(|name| name.to_string()))
         .collect();
@@ -757,12 +757,11 @@ fn add_str_tpl_ref_completion(
             let trimmed = full_name
                 .trim_start_matches(prefix)
                 .trim_end_matches(suffix);
-            if !names.contains(&trimmed.to_string()) {
-                names.push(trimmed.to_string());
-            }
+            names.push(trimmed.to_string());
         }
     }
     names.sort();
+    names.dedup();
     for name in names {
         add_string_completion(builder, &name);
     }

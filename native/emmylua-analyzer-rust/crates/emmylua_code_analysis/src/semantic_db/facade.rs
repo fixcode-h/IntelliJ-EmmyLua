@@ -22,7 +22,6 @@ use super::def::{
     AccessPath, ConstructorAttribute, Decl, DocGenericParam, LuaMemberKey, Member, MemberRef,
     MemberUse, ModuleExport, NameUse, OwnerId, Scope, SemanticId, Signature, TypeDef, TypeScope,
 };
-use super::exports::FileExports;
 use super::facts::FileFacts;
 use super::flow::FlowTree;
 use super::query::{
@@ -288,14 +287,13 @@ impl<'db> AnalysisView<'db> {
     }
 
     pub fn scopes(&self, file_id: FileId) -> Option<&'db [Scope]> {
-        self.file_facts(file_id)
-            .map(|facts| facts.scopes.as_slice())
+        self.file_facts(file_id).map(FileFacts::scopes)
     }
 
     /// `find_decl`: finds a declaration whose name token covers the given offset.
     pub fn decl_by_offset(&self, file_id: FileId, offset: TextSize) -> Option<SemanticId> {
         let facts = self.file_facts(file_id)?;
-        facts.decl_at_offset(offset).map(|d| d.id.clone())
+        facts.decl_at_offset(offset).map(Decl::id)
     }
 
     /// Type of a declaration (node-keyed, with cycle convergence; may reference members across files).
@@ -340,11 +338,6 @@ impl<'db> AnalysisView<'db> {
         decl_references(self.db, file_id, decl)
     }
 
-    /// File's exported facts (cross-file consumption entry: reads only the defining file, not its function bodies).
-    pub fn file_exports(&self, file_id: FileId) -> Option<&'db FileExports> {
-        self.db.file_exports_of(file_id)
-    }
-
     pub fn members(&self, file_id: FileId) -> Option<&'db [Member]> {
         self.file_facts(file_id)
             .map(|facts| facts.members.as_slice())
@@ -355,12 +348,29 @@ impl<'db> AnalysisView<'db> {
         Some(member_type(self.db, file_id, self.db.config()?, member))
     }
 
+    /// Whether an expression is the literal `nil`; `value` must be a literal.
+    pub fn is_nil_literal(&self, file_id: FileId, value: LuaSyntaxId) -> bool {
+        self.db.config().is_some_and(|config| {
+            query::is_nil_literal(value, &query::expr_type_of(self.db, file_id, config, value))
+        })
+    }
+
     pub fn member_use(&self, file_id: FileId, index_syntax: LuaSyntaxId) -> Option<&'db MemberUse> {
         self.db.file_facts_of(file_id)?.member_use(index_syntax)
     }
 
     pub fn members_of_receiver_key(&self, receiver: &AccessPath, key: &LuaMemberKey) -> MemberList {
         MemberList::from(query::members_of_receiver_key(self.db, receiver, key))
+    }
+
+    /// The first method of this name in the workspaces, by file, that casts its
+    /// receiver (`---@return_cast self T`).
+    pub fn self_cast_member(&self, name: &str) -> Option<SemanticId> {
+        let indexes = self.db.workspace_index_cache().members.values();
+        let (_, member) = indexes
+            .filter_map(|index| index.self_cast_member(name))
+            .min_by_key(|(file_id, _)| *file_id)?;
+        Some(member.clone())
     }
 
     /// Direct member names of a local declaration (completion candidates).
@@ -417,12 +427,12 @@ impl<'db> AnalysisView<'db> {
         MemberList::from(query::members_of_owner(self.db, owner))
     }
 
-    /// Members of an owner with a specific name.
-    pub fn members_of_owner_named(&self, owner: SemanticId, name: SmolStr) -> MemberList {
+    /// Members of an owner with a specific key.
+    pub fn members_of_owner_key(&self, owner: &SemanticId, key: &LuaMemberKey) -> MemberList {
         if self.db.config().is_none() {
             return MemberList::default();
         }
-        MemberList::from(query::members_of_owner_named(self.db, owner, name))
+        MemberList::from(query::members_of_owner_key(self.db, owner, key))
     }
 
     /// Constructor attribute for a type definition (from `meta("Class")` factory `---@[constructor("init")]`).

@@ -5,13 +5,14 @@
 这个脚本把以前每次手工做的对比固定下来，CI（.github/workflows/emmylua-regression.yml）每次改到
 native/emmylua-analyzer-rust 都跑：
 
-1. 诊断：对 corpora.json 里的语料（三个开源项目按固定提交取，外加 gen_ue_workspace.py 生成的 UE 风格项目）
-   跑 emmylua_check，两种方式各一遍：
+1. 诊断：对 corpora.json 里的语料（三个开源项目按固定提交取，外加 gen_ue_workspace.py 生成的 UE 风格项目、
+   gen_stress_workspace.py 生成的极端写法）跑 emmylua_check，两种方式各一遍：
      - 普通（建完索引直接检查）；
      - EMMYLUA_CHECK_RELEASE_CACHES=1（先释放语法树、流程图、使用点，检查时由文本重建，语言服务器的路径）。
    两种结果必须一样，且和 baseline/diagnostics/<语料>.txt 逐条一样。
-2. 性能：regression_bench 在生成的大号 UE 项目上量加载、空闲内存、编辑延迟、整遍诊断，对 baseline/bench.json
-   卡门槛（时间放宽多些，CI 机器有波动；内存收紧些）。
+2. 性能：regression_bench 在 kong、生成的大号 UE 项目、极端写法上量加载、空闲内存、编辑延迟、整遍诊断，对
+   baseline/bench.json 卡门槛（时间放宽多些，CI 机器有波动；内存收紧些）。GitHub 的机器快慢能差一倍，
+   所以每次同时量一份和 emmylua 无关的固定计算（calibrate_ms），时间按它折算到基线那台机器再比。
 
 有意改变诊断或性能时（修了误报、换了数据结构），加 --update 重写基线，基线的 diff 跟着 PR 一起审。
 
@@ -22,9 +23,11 @@ native/emmylua-analyzer-rust 都跑：
 import argparse
 import collections
 import difflib
+import hashlib
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import time
@@ -59,13 +62,15 @@ def fetch_git(spec, dest):
 
 def generate(spec, dest):
     stamp = dest / ".generated"
-    args = [str(spec[k]) for k in ("files", "decls", "seed", "heavy", "chain")]
-    key = " ".join(args) + " " + str((HERE / "gen_ue_workspace.py").stat().st_mtime_ns)
+    script = HERE / spec["script"]
+    args = spec.get("args", [])
+    key = " ".join(args) + " " + hashlib.sha256(script.read_bytes()).hexdigest()
     if stamp.exists() and stamp.read_text() == key:
         return
-    subprocess.run([sys.executable, str(HERE / "gen_ue_workspace.py"), str(dest),
-                    "--files", args[0], "--decls", args[1], "--seed", args[2],
-                    "--heavy", args[3], "--chain", args[4]], check=True, stdout=subprocess.DEVNULL)
+    # 自己以前生成的先清掉：换了参数后留下的文件会混进语料。
+    if stamp.exists():
+        shutil.rmtree(dest)
+    subprocess.run([sys.executable, str(script), str(dest), *args], check=True, stdout=subprocess.DEVNULL)
     stamp.write_text(key)
 
 
@@ -191,6 +196,15 @@ LABELS = {"load_ms": "加载（毫秒）", "idle_mb": "空闲内存（MB）", "e
           "diagnose_ms": "整遍诊断（毫秒）", "peak_mb": "诊断时内存（MB）"}
 
 
+def machine_speed(now, base):
+    """这台机器比量基线那台慢多少倍（1.5 = 慢一半）；基线或这次没量校准时按一样快算。"""
+    mine, theirs = now.get("calibrate_ms"), base.get("calibrate_ms")
+    if not mine or not theirs:
+        return 1.0
+    # 校准只能大致代表分析的负载，差得离谱时宁可少折一点，由人来看。
+    return min(max(mine / theirs, 0.5), 2.5)
+
+
 def run_bench(args, work):
     results = {}
     for name, spec in CORPORA.items():
@@ -211,6 +225,7 @@ def run_bench(args, work):
             if p.returncode != 0:
                 raise RuntimeError(f"regression_bench failed on {name}:\n{p.stderr[-2000:]}")
             r = json.loads(p.stdout.strip().splitlines()[-1])
+            r.pop("files", None)
             best = r if best is None else {k: min(v, r.get(k, v)) for k, v in best.items()}
         results[name] = best
     return results
@@ -219,6 +234,7 @@ def run_bench(args, work):
 def check_bench(args, work, report):
     results = run_bench(args, work)
     measured = json.dumps(results, indent=2, ensure_ascii=False) + "\n"
+    log(f"[bench] measured:\n{measured}")
     # 这次的数字总是留一份（CI 产物里有），在 CI 上建基线时拷过来就行。
     (work / "out").mkdir(exist_ok=True)
     (work / "out" / "bench.json").write_text(measured, encoding="utf-8")
@@ -228,25 +244,30 @@ def check_bench(args, work, report):
     base = json.loads(base_file.read_text(encoding="utf-8")) if base_file.exists() else {}
     ok = True
     report.append("### 性能对基线\n")
-    report.append("| 语料 | 指标 | 基线 | 这次 | 变化 | 结论 |")
-    report.append("| --- | --- | --- | --- | --- | --- |")
+    report.append("| 语料 | 指标 | 基线 | 这次 | 折算后 | 变化 | 结论 |")
+    report.append("| --- | --- | --- | --- | --- | --- | --- |")
+    speeds = []
     for name, r in results.items():
+        speed = machine_speed(r, base.get(name, {}))
+        speeds.append(f"{name} {speed:.2f}")
         for key, label in LABELS.items():
             if key not in r:
                 continue
             now, old = r[key], base.get(name, {}).get(key)
             if old is None:
-                report.append(f"| {name} | {label} | — | {now} | | 没有基线 |")
+                report.append(f"| {name} | {label} | — | {now} | | | 没有基线 |")
                 continue
             ratio, absolute = TOLERANCE[key]
-            change = (now - old) / old if old else 0
-            worse = now > old * (1 + ratio) and now - old > absolute
+            fair = now / speed if key.endswith("_ms") else now
+            change = (fair - old) / old if old else 0
+            worse = fair > old * (1 + ratio) and fair - old > absolute
             ok &= not worse
-            verdict = "**变差**" if worse else ("变好" if now < old * (1 - ratio) else "容差内")
-            report.append(f"| {name} | {label} | {old} | {now} | {change:+.0%} | {verdict} |")
+            verdict = "**变差**" if worse else ("变好" if fair < old * (1 - ratio) else "容差内")
+            shown = f"{fair:.2f}" if key == "edit_ms" else f"{fair:.0f}"
+            report.append(f"| {name} | {label} | {old} | {now} | {shown} | {change:+.0%} | {verdict} |")
     report.append("")
-    report.append("时间允许比基线慢 35–50%（同时超过绝对差才算），内存允许多 10–15%。"
-                  "基线是 GitHub 的 ubuntu-latest 上量的；本机量的数字只和本机比。\n")
+    report.append(f"这台机器用时是量基线那台的几倍（按固定计算量的）：{'，'.join(speeds)}；「折算后」是除掉它的时间，"
+                  "内存不折算。时间允许比基线慢 35–50%（同时超过绝对差才算），内存允许多 10–15%。\n")
     return ok
 
 

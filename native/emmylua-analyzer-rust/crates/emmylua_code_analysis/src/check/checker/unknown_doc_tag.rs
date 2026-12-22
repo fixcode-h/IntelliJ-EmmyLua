@@ -19,11 +19,7 @@ impl Checker for UnknownDocTagChecker {
     ];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        for tag_other in root.descendants().filter_map(LuaDocTagOther::cast) {
+        for tag_other in context.nodes::<LuaDocTagOther>() {
             check_tag(context, semantic_model, &tag_other);
         }
     }

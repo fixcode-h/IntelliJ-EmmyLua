@@ -756,7 +756,8 @@ class LuaEngineMcpBackend(private val project: Project) : LuaDebugBackend, Dispo
     override fun getOutput(sessionId: String?, sinceSeq: Long, limit: Int): OutputPage {
         val sessions = if (sessionId != null) listOf(entry(sessionId)) else entries()
         val entries = sessions.flatMap { entry ->
-            entry.engine.output(sinceSeq, limit).map { item ->
+            val items = if (sinceSeq == 0L) entry.engine.latestOutput(limit) else entry.engine.output(sinceSeq, limit)
+            items.map { item ->
                 val out = item.value
                 OutputEntry(
                     seq = item.seq, timestampMillis = item.timeMillis, sessionId = entry.sessionId,
@@ -768,8 +769,8 @@ class LuaEngineMcpBackend(private val project: Project) : LuaDebugBackend, Dispo
                     text = out.text, vmId = out.vmId?.toString()
                 )
             }
-        }.sortedBy { it.timestampMillis }.take(limit)
-        return OutputPage(entries, entries.maxOfOrNull { it.seq } ?: sinceSeq)
+        }
+        return OutputPage.of(entries, sinceSeq, limit)
     }
 
     override fun getProbeHits(breakpointId: String?, sinceSeq: Long, limit: Int): ProbeHitPage {
@@ -780,8 +781,8 @@ class LuaEngineMcpBackend(private val project: Project) : LuaDebugBackend, Dispo
                 .filter { engineId == null || it.value.id == engineId }
                 .take(limit)
                 .map { probeHit(entry.sessionId, engine, it.seq, it.timeMillis, it.value, null) }
-        }.sortedBy { it.timestampMillis }.take(limit)
-        return ProbeHitPage(hits, hits.maxOfOrNull { it.seq } ?: sinceSeq)
+        }
+        return ProbeHitPage.of(hits, sinceSeq, limit)
     }
 
     private fun probeHit(

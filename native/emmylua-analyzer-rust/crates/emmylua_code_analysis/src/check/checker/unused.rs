@@ -19,7 +19,7 @@ impl Checker for UnusedChecker {
             if !decl.kind.is_local() || decl.name.starts_with('_') {
                 continue;
             }
-            if semantic_model.decl_references(&decl.id).is_empty() {
+            if semantic_model.decl_references(&decl.id()).is_empty() {
                 if decl.is_implicit_self {
                     context.add_diagnostic(
                         DiagnosticCode::Unused,

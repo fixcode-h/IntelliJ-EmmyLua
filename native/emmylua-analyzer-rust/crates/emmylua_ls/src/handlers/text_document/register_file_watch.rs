@@ -278,10 +278,9 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context::ServerContext;
-    use lsp_server::Connection;
+    use crate::{context::ServerContext, server::Outbox};
     use lsp_types::ClientCapabilities;
-    use std::sync::{Arc, mpsc::channel as signal_channel};
+    use std::sync::mpsc::channel as signal_channel;
 
     struct WatchDirectory(PathBuf);
 
@@ -308,9 +307,9 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
-        let (server, _client) = Connection::memory();
+        let (outbox, _client) = Outbox::new();
         let context = runtime.block_on(async {
-            let context = ServerContext::new(Arc::new(server), ClientCapabilities::default());
+            let context = ServerContext::new(outbox, ClientCapabilities::default());
             assert!(
                 register_files_watch_use_fsnotify(
                     context.snapshot(),

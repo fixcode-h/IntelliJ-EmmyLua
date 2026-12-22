@@ -1,6 +1,6 @@
 //! Doc type completion: type names in `---@type` / `@param` / `@field` etc.
 //!
-//! The semantic version currently uses the full `FileExports::types` set with prefix/path filtering;
+//! The semantic version currently uses the full `FileFacts::type_defs` set with prefix/path filtering;
 //! attribute contexts only suggest known built-in attribute classes like `constructor`
 //! (Attribute class inheritance detection is a later step).
 
@@ -67,11 +67,10 @@ pub fn complete_types_by_prefix(
     let mut file_ids = builder.semantic_model.main_workspace_file_ids();
     file_ids.sort();
     for file_id in file_ids {
-        let model = builder.semantic_model.model_for(file_id);
-        let Some(exports) = model.file_exports_current() else {
+        let Some(facts) = builder.semantic_model.file_facts_of(file_id) else {
             continue;
         };
-        for def in exports.types.iter() {
+        for def in facts.type_defs.iter() {
             if def.flags.meta {
                 continue;
             }

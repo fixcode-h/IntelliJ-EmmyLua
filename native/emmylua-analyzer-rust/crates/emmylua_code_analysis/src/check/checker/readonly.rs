@@ -15,11 +15,7 @@ impl Checker for ReadOnlyChecker {
     const CODES: &[DiagnosticCode] = &[DiagnosticCode::ReadOnly];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        for assign_stat in root.descendants().filter_map(LuaAssignStat::cast) {
+        for assign_stat in context.nodes::<LuaAssignStat>() {
             check_assign(context, semantic_model, &assign_stat);
         }
     }

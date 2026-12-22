@@ -1,7 +1,7 @@
 package com.fixcode.intellij.lua.project
 
 import com.fixcode.intellij.lua.editor.LuaRightMargin
-import com.fixcode.intellij.lua.lsp.EmmyLuaServer
+import com.fixcode.intellij.lua.lsp.EmmyLuaClient
 import com.fixcode.intellij.lua.lsp.EmmyLuaServerLocator
 import com.fixcode.intellij.lua.lsp.EmmyLuaWorkspaceConfig
 import com.intellij.openapi.application.ApplicationManager
@@ -172,7 +172,7 @@ class LuaSettingsConfigurable(private val project: Project) :
         app.diagnoseWorkspace = diagnoseWorkspace
         proj.detectUnrealProject = detectUnreal
         proj.additionalSourcesRoot = newLibraries
-        if (changed) EmmyLuaServer.restart(project)
+        if (changed) EmmyLuaClient.getInstance(project).restart()
         // 总开关关着时只记下蓝图开关，不碰 UE 那边
         val declChanged = unrealLuaDecl != proj.unrealLuaDecl || (unrealLuaDecl && unrealLuaDeclBlueprints != proj.unrealLuaDeclBlueprints)
         proj.unrealLuaDeclBlueprints = unrealLuaDeclBlueprints

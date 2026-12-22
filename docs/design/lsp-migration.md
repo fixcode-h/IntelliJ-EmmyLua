@@ -38,7 +38,7 @@ IDE 进程                                         emmylua_ls 进程（Rust）
 
 我们基于 IC 2025.2 编译、出一个包（2026-11-16 起去掉了 2025.1，不设上限），平台 API 用不了；LSP4IJ 功能也更全。等 2025.3 合并版普及后再评估是否换平台 API（接口层收在 `lsp/` 包里，换起来只动这一层）。
 
-版本：LSP4IJ 0.21.0（since 242），emmylua_ls 0.25.1。两个版本都写在 `gradle.properties`，升级只改这里。
+版本：LSP4IJ 0.30.1（2026-12-22 从 0.21.0 升上来，和用户实际装的、真 IDE 测试用的一致），emmylua_ls 自己维护（基于上游主干 da8bf4c，比 0.25.1 新，见第 6 节和 `FORK.md`；下文写「0.25.1」的行为都是当时量的）。两个版本号都写在 `gradle.properties`，升级只改这里。
 
 ### 2.2 语法层：留词法、丢解析器
 
@@ -73,6 +73,7 @@ IDE 里只保留不需要语义的东西，全部基于一个**手写的 Kotlin 
 | 参数提示（Ctrl+P） | ParameterInfoHandler | LSP `signatureHelp` |
 | 参数名 / 类型内联提示 | ParameterHintsProvider | LSP `inlayHint` |
 | 调用层次 | CallHierarchyProvider | LSP `callHierarchy` |
+| 类型层次 | — | LSP `typeHierarchy`（emmylua_ls 里我们自己加的） |
 | 继承关系行标记（覆盖 / 被覆盖） | LineMarkerProvider | LSP `codeLens`（emmylua_ls 给出「n 个引用 / 实现」） |
 | 文档链接（`require("a.b")` 可点击） | reference | LSP `documentLink` + `definition` |
 | 标准库声明 | 插件带的 `std/` | emmylua_ls 内置（按 `runtime.version`，带中文翻译） |
@@ -94,7 +95,7 @@ emmylua_ls 自己读工作区根目录的 `.emmyrc.json`（也认 `.luarc.json`�
 - 插件通过 `workspace/configuration`（section `emmylua`）下发一份「部分配置」，emmylua_ls 把它合并在 `.emmyrc.json` 之后：对象逐项合并、数组取并集。所以用户写的库目录和插件探测到的库目录会叠加，不会互相覆盖。
 - 同一份部分配置还写进 `<IDE system>/emmylua/emmyrc/<项目>.json`，用环境变量 `EMMYLUALS_CONFIG` 交给 emmylua_ls：它只等配置请求 5 秒，IDE 刚启动忙时会超时，库目录整个丢掉（UE 声明全都找不到）。这个文件在 `.emmyrc.json` 之前合并，标量以用户文件为准。
 - 插件下发的内容：自动探测到的 UE 库目录（§3）、设置页里填的额外库目录、默认 Lua 版本（只在 `.emmyrc.json` 没写时生效）、默认关掉的诊断（`diagnostics.disable`）。
-- 默认关掉的诊断现在只有 `unnecessary-if`：emmylua_ls 0.25.1 把字段第一次赋的字面量当成字段类型（`self.bFlag = false` 推成 `false`，`self.Timer = nil` 推成 `nil`），后面再赋别的值也不放宽，`if self.bFlag then` 就报「永远为假」；面向对象的 Lua 里字段几乎都这样初始化，误报太多（2026-11-18 用户报）。`disable` 优先于 `enables`、数组又和用户配置取并集，所以用户在配置文件的 `diagnostics.enables` 里写了 `unnecessary-if` 时插件不下发，想要这条诊断就这样打开。升级 emmylua_ls 时用 `emmylua_check` 跑一下「字段先赋 false、别处赋 true、再 if」的例子，上游修好了就去掉（`EmmyLuaWorkspaceConfig.DEFAULT_DISABLED_DIAGNOSTICS`）；2026-11-18 看上游主干：`false` 初始化的已修，`nil` 初始化的（`self.Timer = nil` 后 `if self.Timer`）还报。
+- 默认关掉的诊断现在只有 `unnecessary-if`：emmylua_ls 0.25.1 把字段第一次赋的字面量当成字段类型（`self.bFlag = false` 推成 `false`，`self.Timer = nil` 推成 `nil`），后面再赋别的值也不放宽，`if self.bFlag then` 就报「永远为假」；面向对象的 Lua 里字段几乎都这样初始化，误报太多（2026-11-18 用户报）。`disable` 优先于 `enables`、数组又和用户配置取并集，所以用户在配置文件的 `diagnostics.enables` 里写了 `unnecessary-if` 时插件不下发，想要这条诊断就这样打开。升级 emmylua_ls 时用 `emmylua_check` 跑一下「字段先赋 false、别处赋 true、再 if」的例子，上游修好了就去掉（`EmmyLuaWorkspaceConfig.DEFAULT_DISABLED_DIAGNOSTICS`）；2026-12-22：我们这份里 `false`、`nil` 初始化的都不再报（按字段的其他写入推类型），但返回字面量的桩函数（子类运行时覆盖）还会报几百条，所以仍默认关。
 - 设置页（设置 → 语言和框架 → EmmyLua）只放：emmylua_ls 路径（留空用插件自带的）、额外库目录、是否自动探测 UE 项目、默认 Lua 版本，和「打开 / 新建 .emmyrc.json」「打开 / 新建 .luafmt.toml」按钮。
 
 ### 2.5 服务器进程

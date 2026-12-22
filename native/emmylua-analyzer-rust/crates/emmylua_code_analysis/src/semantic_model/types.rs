@@ -1,9 +1,11 @@
 use super::flow::DeferredMemberRead;
 use super::prelude::*;
+use super::result_pack::ResultPack;
 use crate::LuaTypeIdentifier;
 use crate::semantic_db::TypeDefList;
 use crate::semantic_model::type_eval::substitute_named_refs;
-use emmylua_parser::{LuaForStat, LuaTableExpr};
+use emmylua_parser::{LuaForStat, LuaSyntaxNode, LuaTableExpr};
+use rowan::{NodeOrToken, TextRange};
 
 impl<'db> SemanticModel<'db> {
     pub(crate) fn type_evaluation_errors(&self) -> Vec<Option<LuaTypeDeclId>> {
@@ -170,7 +172,7 @@ impl<'db> SemanticModel<'db> {
             if let Some(doc_syntax) = decl.doc_type_syntax {
                 if let Some(ty) = self
                     .analysis()
-                    .decl_type_lua(self.view.file_id(), decl.id.clone())
+                    .decl_type_lua(self.view.file_id(), decl.id())
                     && !matches!(ty, LuaType::Unknown)
                 {
                     // When required generic arguments are missing (`---@type Base`, and at least one parameter has no default),
@@ -238,7 +240,7 @@ impl<'db> SemanticModel<'db> {
                 }
             }
             // `---@module "name"`: project the declaration directly as a module reference.
-            if let Some(module_path) = &decl.module_path
+            if let Some(module_path) = decl.module_path()
                 && let Some(module_file) = self.module_file_of(module_path)
             {
                 return Some(LuaType::ModuleRef(module_file));
@@ -321,7 +323,7 @@ impl<'db> SemanticModel<'db> {
                     // When a single-return function has no second slot, extra assignment targets stay Any (undeclared missing values),
                     // rather than repeating the whole single return type for later variables.
                     if let Some(return_index) = decl.multi_return_index {
-                        if let Some(slot) = ty.get_result_slot_type(return_index) {
+                        if let Some(slot) = ty.get_result_slot_type(return_index as usize) {
                             return Some(slot);
                         }
                         if !ty.contain_multi_return() {
@@ -453,7 +455,7 @@ impl<'db> SemanticModel<'db> {
                 if offset <= decl.name_offset() {
                     continue;
                 }
-                if self.resolve_name(offset) != Some(decl.id.clone()) {
+                if self.resolve_name(offset) != Some(decl.id()) {
                     continue;
                 }
                 let ty = infer::vm::widen_const(&self.type_of_expr(value.get_syntax_id()));
@@ -767,15 +769,12 @@ impl<'db> SemanticModel<'db> {
                     // Prefer the real type of a computed key from the syntax tree (`[severity.ERROR]` / `[key]`).
                     // Only try for Name keys: implicit integer keys' key_range hits the value expression and cannot be used as a key.
                     let computed_key = if matches!(member.key, LuaMemberKey::Name(_)) {
-                        member.id.member_key_range().and_then(|key_range| {
-                            let tree = self.syntax_tree_of(member_ref.file_id)?;
-                            let chunk = tree.get_chunk_node();
-                            chunk
-                                .descendants::<LuaExpr>()
-                                .find(|expr| expr.get_range() == key_range)
-                                .map(|expr| self.type_of_expr(expr.get_syntax_id()))
-                                .filter(|ty| !matches!(ty, LuaType::Unknown))
-                        })
+                        self.syntax_tree_of(member_ref.file_id)
+                            .and_then(|tree| {
+                                expr_with_range(&tree.get_red_root(), member.key_range)
+                            })
+                            .map(|expr| self.type_of_expr(expr.get_syntax_id()))
+                            .filter(|ty| !matches!(ty, LuaType::Unknown))
                     } else {
                         None
                     };
@@ -1003,6 +1002,10 @@ impl<'db> SemanticModel<'db> {
             }
         }
 
+        if let Some(ty) = self.type_of_other_writes(member_file, member) {
+            return Some(ty);
+        }
+
         let shell = self.analysis().member_type(member_file, member.clone())?;
         let generic_names = self.member_generic_names(member_file, member);
         let ty = self
@@ -1018,6 +1021,64 @@ impl<'db> SemanticModel<'db> {
             ty
         };
         Some(ty)
+    }
+    /// `self.x = nil` with no annotation.
+    fn only_sets_nil(&self, def: &Member) -> bool {
+        Self::is_inferred_field(def)
+            && def.value_syntax.is_some_and(|value| {
+                matches!(value.get_kind(), LuaSyntaxKind::LiteralExpr)
+                    && self.analysis().is_nil_literal(def.file_id, value)
+            })
+    }
+
+    /// Known only from what is written to it.
+    fn is_inferred_field(def: &Member) -> bool {
+        def.doc_type_syntax.is_none() && !matches!(def.owner, SemanticId::TypeDef(_))
+    }
+
+    /// The definition of a member, in whichever file it is.
+    fn member_def(&self, member: Option<&SemanticId>) -> Option<&Member> {
+        let SemanticId::Member(key) = member? else {
+            return None;
+        };
+        self.file_facts_of(key.file_id)?.member_by_id(member?)
+    }
+
+    /// Whether nothing but its writes says what a member holds.
+    pub(crate) fn is_inferred_member(&self, member: Option<&SemanticId>) -> bool {
+        self.member_def(member).is_none_or(Self::is_inferred_field)
+    }
+
+    /// The type of a field whose first write only sets it to `nil`: what its other writes
+    /// give it, or `nil`; see `query::type_of_other_writes`. `None` when there are none.
+    fn type_of_other_writes(&self, file: FileId, member: &SemanticId) -> Option<LuaType> {
+        let facts = self.file_facts_of(file)?;
+        let def = facts.member_by_id(member)?;
+        if !self.only_sets_nil(def) {
+            return None;
+        }
+        let mut types = Vec::new();
+        for other in self.members_of_owner_key(&def.owner, &def.key).iter() {
+            let Some(other_def) = self
+                .file_facts_of(other.file_id)
+                .and_then(|facts| facts.member_by_id(&other.id))
+                .filter(|other_def| other.id != *member && !self.only_sets_nil(other_def))
+            else {
+                continue;
+            };
+            let ty = self.type_of_member(&other.id).unwrap_or(LuaType::Unknown);
+            // An annotated write says it for all of them.
+            if other_def.doc_type_syntax.is_some() && !matches!(ty, LuaType::Unknown) {
+                return Some(LuaType::from_vec(vec![ty, LuaType::Nil]));
+            }
+            let first = ResultPack::from_type(&ty, None).slot(0, true);
+            types.push(flow::widen_const_type(first.unwrap_or(ty)));
+        }
+        if types.is_empty() {
+            return None;
+        }
+        types.push(LuaType::Nil);
+        Some(LuaType::from_vec(types))
     }
     /// 表构造字段的来源由 facts 记录, 无需查找表节点或声明初始化表达式.
     pub(crate) fn is_initializer_table_field(&self, member_def: &Member) -> bool {
@@ -1294,7 +1355,7 @@ impl<'db> SemanticModel<'db> {
         &self,
         prefix_type: &LuaType,
         key: &LuaMemberKey,
-    ) -> Vec<member::MemberInfo> {
+    ) -> Rc<[member::MemberInfo]> {
         member::member_infos_with_key(self, prefix_type, key)
     }
     /// Members with the given key of a prefix type under the given collection mode.
@@ -1451,15 +1512,17 @@ impl<'db> SemanticModel<'db> {
         member: Option<&SemanticId>,
         target: LuaType,
     ) -> LuaType {
-        let inferred = match member {
-            Some(SemanticId::Member(key)) => self.file_facts_of(key.file_id),
-            _ => None,
+        // What the other writes give such a field is not a promise about the next one.
+        if let Some(def) = self.member_def(member)
+            && self.only_sets_nil(def)
+            && self
+                .members_of_owner_key(&def.owner, &def.key)
+                .iter()
+                .all(|other| self.is_inferred_member(Some(&other.id)))
+        {
+            return LuaType::Unknown;
         }
-        .and_then(|facts| facts.member_by_id(member?))
-        .is_none_or(|member| {
-            member.doc_type_syntax.is_none() && !matches!(member.owner, SemanticId::TypeDef(_))
-        });
-        if inferred {
+        if self.is_inferred_member(member) {
             widen_assignment_type(target)
         } else {
             target
@@ -1659,43 +1722,11 @@ impl<'db> SemanticModel<'db> {
         {
             return cached.clone();
         }
-        let mut types = Vec::new();
-        for def in self.type_defs_of(id).iter() {
-            if def.kind != TypeDefKind::Class {
-                continue;
-            }
-            let Some(tree) = self.syntax_tree_of(def.file_id) else {
-                continue;
-            };
-            let root = tree.get_red_root();
-            // 具名形参在各自声明中转成位置模板, 避免合并后混用泛型名称.
-            let generic_bindings = def
-                .generic_params
-                .iter()
-                .enumerate()
-                .map(|(index, param)| {
-                    (
-                        param.name.to_string(),
-                        LuaType::TplRef(Rc::new(GenericTpl::new(
-                            GenericTplId::Type(index as u32),
-                            param.name.clone(),
-                            None,
-                            None,
-                            false,
-                            None,
-                        ))),
-                    )
-                })
-                .collect::<HashMap<_, _>>();
-            types.extend(def.base_types.iter().filter_map(|syntax| {
-                let doc_type = LuaDocType::cast(syntax.to_node_from_root(&root)?)?;
-                let mut ty = project_base_type(self, def, doc_type);
-                if !generic_bindings.is_empty() {
-                    ty = substitute_named_refs(&ty, &generic_bindings);
-                }
-                (!matches!(ty, LuaType::Unknown)).then_some(ty)
-            }));
-        }
+        let types: Vec<LuaType> = self
+            .type_defs_of(id)
+            .iter()
+            .flat_map(|def| self.base_types_in(def))
+            .collect();
         self.cache
             .borrow_mut()
             .type_defs
@@ -1705,9 +1736,60 @@ impl<'db> SemanticModel<'db> {
         types
     }
 
+    /// The parent types that one definition names; a class can be defined in several places.
+    fn base_types_in(&self, def: &TypeDef) -> Vec<LuaType> {
+        if def.kind != TypeDefKind::Class || def.base_types.is_empty() {
+            return Vec::new();
+        }
+        let Some(tree) = self.syntax_tree_of(def.file_id) else {
+            return Vec::new();
+        };
+        let root = tree.get_red_root();
+        // 具名形参在各自声明中转成位置模板, 避免合并后混用泛型名称.
+        let generic_bindings = def
+            .generic_params
+            .iter()
+            .enumerate()
+            .map(|(index, param)| {
+                (
+                    param.name.to_string(),
+                    LuaType::TplRef(Rc::new(GenericTpl::new(
+                        GenericTplId::Type(index as u32),
+                        param.name.clone(),
+                        None,
+                        None,
+                        false,
+                        None,
+                    ))),
+                )
+            })
+            .collect::<HashMap<_, _>>();
+        def.base_types
+            .iter()
+            .filter_map(|syntax| {
+                let doc_type = LuaDocType::cast(syntax.to_node_from_root(&root)?)?;
+                let mut ty = project_base_type(self, def, doc_type);
+                if !generic_bindings.is_empty() {
+                    ty = substitute_named_refs(&ty, &generic_bindings);
+                }
+                (!matches!(ty, LuaType::Unknown)).then_some(ty)
+            })
+            .collect()
+    }
+
     /// 查询类型的直接父类型中的具名声明, 按声明身份去重.
     pub fn base_type_defs(&self, id: &LuaTypeDeclId) -> Vec<TypeDef> {
-        let mut pending = self.base_types(id);
+        self.named_type_defs(self.base_types(id))
+    }
+
+    /// `base_type_defs` for what one definition names.
+    pub fn base_type_defs_in(&self, def: &TypeDef) -> Vec<TypeDef> {
+        self.named_type_defs(self.base_types_in(def))
+    }
+
+    /// The definitions of the types named in `types`, unions and intersections included.
+    pub fn named_type_defs(&self, types: Vec<LuaType>) -> Vec<TypeDef> {
+        let mut pending = types;
         pending.reverse();
         let mut defs = Vec::new();
         let mut seen = HashSet::new();
@@ -1733,6 +1815,22 @@ impl<'db> SemanticModel<'db> {
         }
         defs
     }
+}
+
+/// The outermost expression that covers exactly `range`.
+fn expr_with_range(root: &LuaSyntaxNode, range: TextRange) -> Option<LuaExpr> {
+    if !root.text_range().contains_range(range) {
+        return None;
+    }
+    let innermost = match root.covering_element(range) {
+        NodeOrToken::Node(node) => node,
+        NodeOrToken::Token(token) => token.parent()?,
+    };
+    innermost
+        .ancestors()
+        .take_while(|node| node.text_range() == range)
+        .filter_map(LuaExpr::cast)
+        .last()
 }
 
 fn project_base_type(model: &SemanticModel<'_>, def: &TypeDef, doc_type: LuaDocType) -> LuaType {

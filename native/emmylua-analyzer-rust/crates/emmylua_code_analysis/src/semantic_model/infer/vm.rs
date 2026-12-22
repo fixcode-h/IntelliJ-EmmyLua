@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use emmylua_parser::{
     BinaryOperator, LuaAstNode, LuaCallExpr, LuaClosureExpr, LuaDocFuncType, LuaDocType, LuaExpr,
-    LuaIndexKey, LuaReturnStat, LuaSyntaxId,
+    LuaIndexKey, LuaReturnStat, LuaSyntaxId, LuaSyntaxKind,
 };
 
 use hashbrown::HashMap;
@@ -104,6 +104,10 @@ pub enum Instr {
         /// Right expression syntax (kept for future extension).
         right_syntax: Option<LuaSyntaxId>,
     },
+    /// The value of a call that was evaluated before, see [`KnownCalls`].
+    PushKnown(Rc<Value>),
+    /// The call on top of the stack is finished: keep its value if it is reusable.
+    CallDone(LuaSyntaxId),
     /// Top of stack is the result.
     Result,
 }
@@ -132,7 +136,16 @@ impl Value {
     }
 }
 
+/// Values of calls that queries of their own have evaluated.
+///
+/// An expression is compiled as a whole, so in `a:b():c():d()` the type of every prefix
+/// used to be worked out again from the start of the chain, and a checker asks for each.
+/// Only the outermost query reads and writes them: inside another one, a call can depend on
+/// what is still being inferred.
+pub(crate) type KnownCalls = HashMap<(FileId, LuaSyntaxId), Rc<Value>>;
+
 enum CTask {
+    CallDone(LuaSyntaxId),
     Expr(LuaExpr),
     AdjustToOne,
     Index(IndexKey),
@@ -160,11 +173,24 @@ enum CTask {
 }
 
 /// Compile an expression -> linear bytecode.
-pub fn compile(expr: LuaExpr, file_id: FileId, out: &mut Vec<Instr>) {
+fn compile(expr: LuaExpr, file_id: FileId, known: Option<&KnownCalls>, out: &mut Vec<Instr>) {
     let mut stack = vec![CTask::Expr(expr)];
     while let Some(task) = stack.pop() {
         match task {
-            CTask::Expr(expr) => compile_expr(&expr, file_id, out, &mut stack),
+            CTask::Expr(expr) => {
+                if let (LuaExpr::CallExpr(call), Some(known)) = (&expr, known) {
+                    let syntax = call.get_syntax_id();
+                    // The arguments of a call before this one can bind closure parameters.
+                    let is_first = !out.iter().any(|instr| matches!(instr, Instr::Call { .. }));
+                    if is_first && let Some(value) = known.get(&(file_id, syntax)) {
+                        out.push(Instr::PushKnown(Rc::clone(value)));
+                        continue;
+                    }
+                    stack.push(CTask::CallDone(syntax));
+                }
+                compile_expr(&expr, file_id, out, &mut stack)
+            }
+            CTask::CallDone(syntax) => out.push(Instr::CallDone(syntax)),
             CTask::AdjustToOne => out.push(Instr::AdjustToOne),
             CTask::Index(key) => out.push(Instr::IndexMember(key)),
             CTask::Call {
@@ -411,6 +437,9 @@ pub struct InferVm<'a> {
     /// Recursion depth for callback-call back-inference (prevents infinite expansion of
     /// self-referential calls like `wrap(wrap, ...)`).
     callback_call_depth: usize,
+    /// Set when finished calls are kept for later queries: the state of the cache at the
+    /// start. Whatever has read an unfinished result since is not kept.
+    reusable_since: Option<(u64, u64)>,
 }
 
 impl<'a> InferVm<'a> {
@@ -423,6 +452,7 @@ impl<'a> InferVm<'a> {
             computing: HashSet::new(),
             closure_params: HashMap::new(),
             callback_call_depth: 0,
+            reusable_since: None,
         }
     }
 
@@ -439,6 +469,21 @@ impl<'a> InferVm<'a> {
             .last()
             .map(|value| value.ty.clone())
             .unwrap_or(LuaType::Unknown)
+    }
+
+    fn keep_call(&self, syntax: LuaSyntaxId) {
+        let (Some(since), Some(value)) = (self.reusable_since, self.stack.last()) else {
+            return;
+        };
+        // Parameters bound by this chain are only known to this evaluation.
+        if !self.closure_params.is_empty() {
+            return;
+        }
+        let mut cache = self.model.cache.borrow_mut();
+        if cache.dependency_revision() == since {
+            let key = (self.model.file_id(), syntax);
+            cache.known_calls.insert(key, Rc::new(value.clone()));
+        }
     }
 
     /// Evaluate a sub-expression in a child VM that inherits the current cyclone
@@ -458,7 +503,7 @@ impl<'a> InferVm<'a> {
             return LuaType::Unknown;
         };
         let mut code = Vec::new();
-        compile(expr, self.model.file_id(), &mut code);
+        compile(expr, self.model.file_id(), None, &mut code);
         code.push(Instr::Result);
         let mut vm = InferVm::new(self.model, &code);
         vm.computing = self.computing.clone();
@@ -475,6 +520,8 @@ impl<'a> InferVm<'a> {
             }
             Instr::PushValue(ty) => self.stack.push(Value::plain(ty)),
             Instr::PushUnknown => self.stack.push(Value::plain(LuaType::Unknown)),
+            Instr::PushKnown(value) => self.stack.push(Value::clone(&value)),
+            Instr::CallDone(syntax) => self.keep_call(syntax),
             Instr::AdjustToOne => {
                 if let Some(value) = self.stack.last_mut() {
                     value.ty = value.ty.get_result_slot_type(0).unwrap_or(LuaType::Nil);
@@ -628,13 +675,10 @@ impl<'a> InferVm<'a> {
                 && matches!(info.kind, DeclKind::Local { is_iter: false, .. })
                 && info.value_expr_syntax.is_none()
                 && info.doc_type_syntax.is_none()
-                && info.module_path.is_none()
-                && !info.owner_syntax.is_some_and(|owner| {
-                    facts
-                        .type_defs
-                        .iter()
-                        .any(|def| def.owner_syntax == Some(owner))
-                })
+                && info.module_path().is_none()
+                && !info
+                    .owner_syntax
+                    .is_some_and(|owner| facts.type_def_by_owner_syntax(owner).is_some())
             {
                 ty = LuaType::Nil;
             }
@@ -728,10 +772,9 @@ impl<'a> InferVm<'a> {
             let mut resolved = (owner_ty, owner_value.clone());
             if let Some(facts) = self.model.file_facts_of(decl_id.file_id)
                 && let Some(decl) = facts.decl_by_id(&SemanticId::Decl(decl_id.clone()))
-                && let Some(def) = facts
-                    .type_defs
-                    .iter()
-                    .find(|def| def.owner_syntax.is_some() && def.owner_syntax == decl.owner_syntax)
+                && let Some(def) = decl
+                    .owner_syntax
+                    .and_then(|owner| facts.type_def_by_owner_syntax(owner))
             {
                 resolved = (self.model.type_def_ref(def), def.id.clone());
             }
@@ -953,11 +996,18 @@ impl<'a> InferVm<'a> {
                             && self
                                 .model
                                 .file_facts_of(table.file_id)
-                                .and_then(|facts| facts.decl_by_value_range(table.value))
-                                .is_some()
+                                .is_some_and(|facts| {
+                                    let empty = LuaSyntaxId::new(
+                                        LuaSyntaxKind::TableEmptyExpr.into(),
+                                        table.value,
+                                    );
+                                    facts.decl_by_value_range(table.value).is_some()
+                                        || facts.member_by_value_syntax(empty).is_some()
+                                })
                         {
-                            // An empty literal bound to a variable (`local seen = {}`,
-                            // not `setmetatable({}, mt)`) is filled later,
+                            // An empty literal bound to a variable or a field
+                            // (`local seen = {}`, `self.seen = {}`, not
+                            // `setmetatable({}, mt)`) is filled later,
                             // e.g. through `table.insert`; as for named keys (issue
                             // 600), a missing key is unknown, not nil.
                             return Value::plain(LuaType::Unknown);
@@ -1079,7 +1129,7 @@ impl<'a> InferVm<'a> {
         if let Some(decl) = model
             .file_facts_of(table.file_id)
             .and_then(|facts| facts.decl_by_value_range(table.value))
-            && !model.members_of_owner(&decl.id).is_empty()
+            && !model.members_of_owner(&decl.id()).is_empty()
         {
             return true;
         }
@@ -1205,24 +1255,12 @@ impl<'a> InferVm<'a> {
             // and hidden in this runtime; then the choice follows member-index order
             // (workspace/discovery order) and keeps a type so the call still reports
             // Unknown instead of dropping the member entirely.
-            let members = self.model.members_of_owner(&owner_id);
-            let matching: Vec<_> = members
-                .into_iter()
-                .filter(|m| match key {
-                    LuaMemberKey::Name(name) => &m.name == name,
-                    LuaMemberKey::Integer(_) => self
-                        .model
-                        .file_facts_of(m.file_id)
-                        .and_then(|facts| facts.member_by_id(&m.id))
-                        .is_some_and(|member| &member.key == key),
-                    _ => false,
-                })
-                .collect();
+            let matching = self.model.members_of_owner_key(&owner_id, key);
             let member = matching
                 .iter()
                 .find(|m| self.model.member_ref_versions_visible(m))
-                .cloned()
-                .or_else(|| matching.into_iter().next());
+                .or_else(|| matching.first())
+                .cloned();
             if let Some(member) = member {
                 if self.computing.contains(&member.id) {
                     return Value::plain(LuaType::Unknown);
@@ -1381,18 +1419,7 @@ impl<'a> InferVm<'a> {
             && let Some(decl) = facts.decl_by_id(&SemanticId::Decl(decl_key.clone()))
         {
             let name_owner = SemanticId::Name(decl.name.clone());
-            let members = self.model.members_of_owner(&name_owner);
-            let member = match key {
-                LuaMemberKey::Name(name) => members.into_iter().find(|m| &m.name == name),
-                LuaMemberKey::Integer(_) => members.into_iter().find(|m| {
-                    self.model
-                        .file_facts_of(m.file_id)
-                        .and_then(|facts| facts.member_by_id(&m.id))
-                        .is_some_and(|member| &member.key == key)
-                }),
-                _ => None,
-            };
-            if let Some(member) = member {
+            if let Some(member) = self.model.members_of_owner_key(&name_owner, key).first() {
                 let mut ty = self
                     .model
                     .type_of_member(&member.id)
@@ -2168,16 +2195,15 @@ impl<'a> InferVm<'a> {
     /// environment. Used for higher-order generic closure-return back-inference
     /// (`fun(item: T): U` + `return item`).
     pub(crate) fn closure_return_type_with_env(&self, closure_syntax: LuaSyntaxId) -> LuaType {
-        if self.model.is_closure_return_in_progress(closure_syntax) {
-            return LuaType::Unknown;
-        }
-        self.model.begin_closure_return_infer(closure_syntax);
-        let ty = self.compute_closure_return_type_with_env(closure_syntax);
-        self.model.end_closure_return_infer(closure_syntax);
-        ty
+        self.model.closure_return_for_call(closure_syntax, || {
+            self.compute_closure_return_type_with_env(closure_syntax)
+        })
     }
 
-    fn compute_closure_return_type_with_env(&self, closure_syntax: LuaSyntaxId) -> LuaType {
+    pub(super) fn compute_closure_return_type_with_env(
+        &self,
+        closure_syntax: LuaSyntaxId,
+    ) -> LuaType {
         let Some(tree) = self.model.syntax_tree() else {
             return LuaType::Unknown;
         };
@@ -3237,8 +3263,8 @@ fn constructor_candidate(
     let key = LuaMemberKey::Name(attribute.name.clone());
     let member_info = model
         .member_infos_with_key(class_ty, &key)
-        .into_iter()
-        .next()
+        .first()
+        .cloned()
         .or_else(|| {
             // Methods on a global class table (`function ClassB:init`) hang on
             // `Name("ClassB")`, while member-type collection only covers TypeDef/runtime Decl
@@ -3414,14 +3440,8 @@ fn receiver_class_type(model: &SemanticModel, ty: &LuaType) -> Option<LuaType> {
         return None;
     };
     let facts = model.file_facts_of(table.file_id)?;
-    let decl = facts
-        .decls
-        .iter()
-        .find(|d| d.value_expr_syntax.map(|s| s.get_range()) == Some(table.value))?;
-    let def = facts
-        .type_defs
-        .iter()
-        .find(|def| def.owner_syntax.is_some() && def.owner_syntax == decl.owner_syntax)?;
+    let decl = facts.decl_by_value_range(table.value)?;
+    let def = facts.type_def_by_owner_syntax(decl.owner_syntax?)?;
     Some(model.type_def_ref(def))
 }
 
@@ -4198,9 +4218,16 @@ pub fn infer_expr_vm(model: &SemanticModel, expr_syntax: LuaSyntaxId) -> LuaType
 /// Infer an already resolved expression without another walk from the syntax root.
 pub(crate) fn infer_expr_node(model: &SemanticModel, expr: LuaExpr) -> LuaType {
     let mut code = Vec::new();
-    compile(expr, model.file_id(), &mut code);
+    let reuses_calls = {
+        let cache = model.cache.borrow();
+        let known = cache.is_outermost_query().then_some(&cache.known_calls);
+        compile(expr, model.file_id(), known, &mut code);
+        known.is_some()
+    };
     code.push(Instr::Result);
-    InferVm::new(model, &code).run()
+    let mut vm = InferVm::new(model, &code);
+    vm.reusable_since = reuses_calls.then(|| model.cache.borrow().dependency_revision());
+    vm.run()
 }
 
 /// Extract the callback function type from a param type, supporting `fun(...)` and unions
@@ -4268,7 +4295,12 @@ pub fn closure_param_vm(
         return LuaType::Unknown;
     }
     let mut code = Vec::new();
-    compile(LuaExpr::CallExpr(call_expr), model.file_id(), &mut code);
+    compile(
+        LuaExpr::CallExpr(call_expr),
+        model.file_id(),
+        None,
+        &mut code,
+    );
     code.push(Instr::Result);
     let mut vm = InferVm::new(model, &code);
     let _ = vm.run();
@@ -4328,7 +4360,7 @@ fn class_has_required_named_field(model: &SemanticModel, def: &TypeDef) -> bool 
             let Some(member) = facts.member_by_id(&member_ref.id) else {
                 continue;
             };
-            if member.index_key_syntax.is_none() && !member.is_nullable {
+            if member.index_key_syntax().is_none() && !member.is_nullable {
                 return true;
             }
         }

@@ -3,7 +3,7 @@ package com.fixcode.intellij.lua.onboarding
 import com.fixcode.intellij.lua.debug.api.LuaMcpService
 import com.fixcode.intellij.lua.debug.ui.mcp.LuaMcpInstallDialog
 import com.fixcode.intellij.lua.debug.ui.mcp.LuaMcpInstallPrompt
-import com.fixcode.intellij.lua.lsp.EmmyLuaServer
+import com.fixcode.intellij.lua.lsp.EmmyLuaClient
 import com.fixcode.intellij.lua.lsp.EmmyLuaServerLocator
 import com.fixcode.intellij.lua.lsp.EmmyLuaWorkspaceConfig
 import com.fixcode.intellij.lua.project.LuaProjectSettings
@@ -16,7 +16,6 @@ import com.intellij.ide.BrowserUtil
 import com.intellij.ide.actions.RevealFileAction
 import com.intellij.openapi.options.ShowSettingsUtil
 import com.intellij.openapi.project.Project
-import com.redhat.devtools.lsp4ij.LanguageServerManager
 import com.redhat.devtools.lsp4ij.ServerStatus
 import java.nio.file.Files
 import java.nio.file.Path
@@ -69,7 +68,7 @@ object LuaOnboarding {
             val why = if (configured) "设置里填的 emmylua_ls 路径不存在" else "没找到 emmylua_ls：插件自带的不在，PATH 里也没有"
             return Item(title, Status.TODO, "$why。跳转、补全、诊断都靠它。", listOf(openLanguageSettings()))
         }
-        val status = runCatching { LanguageServerManager.getInstance(project).getServerStatus(EmmyLuaServer.ID) }.getOrNull()
+        val status = EmmyLuaClient.getInstance(project).status()
         return when (status) {
             ServerStatus.started -> Item(title, Status.OK, "运行中：$described")
             ServerStatus.starting, ServerStatus.checking_installed, ServerStatus.installing, ServerStatus.installed ->
@@ -77,12 +76,12 @@ object LuaOnboarding {
             ServerStatus.stopped, ServerStatus.stopping -> Item(
                 title, Status.TODO,
                 "已停止（可能启动失败）：$described。出错原因在 IDE 的「语言服务器」视图（LSP4IJ）里看日志。",
-                listOf(Fix("重新启动") { EmmyLuaServer.restart(it) }, openLanguageSettings()),
+                listOf(Fix("重新启动") { EmmyLuaClient.getInstance(it).restart() }, openLanguageSettings()),
             )
             // 还没启动过：LSP4IJ 打开 Lua 文件时才启动，不算问题
             else -> Item(
                 title, Status.OK, "已找到：$described；打开 Lua 文件时自动启动。",
-                listOf(Fix("现在启动") { LanguageServerManager.getInstance(it).start(EmmyLuaServer.ID) }),
+                listOf(Fix("现在启动") { EmmyLuaClient.getInstance(it).start() }),
             )
         }
     }
@@ -100,7 +99,7 @@ object LuaOnboarding {
                 listOf(
                     Fix("开启自动探测") {
                         LuaProjectSettings.getInstance(it).detectUnrealProject = true
-                        EmmyLuaServer.restart(it)
+                        EmmyLuaClient.getInstance(it).restart()
                     },
                     openLanguageSettings(),
                 ),

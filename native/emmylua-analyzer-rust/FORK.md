@@ -51,7 +51,7 @@ cd native/emmylua-analyzer-rust && cargo test -p emmylua_ls -p emmylua_code_anal
 | 误报：没写 `runtime.version`（`LuaLatest`）时语法仍按 5.5 解析，但默认开启的检查按 5.4 算（`CheckConfig::new`），`iter-variable-reassign` 只在明确选 Lua 5.5 时默认开 | 5.4 里给 `for` 变量赋值是合法的，原来有 `.emmyrc.json` 但没写版本的项目会被报错误 |
 | 崩溃：`signature_and_param_index_of_decl` 对方法的隐式 `self` 直接返回 None；`closure_param_vm` 加防重入（`closure_param_in_progress`）和栈预算检查 | 方法里 `self:Load(function(self) ... end)`：隐式 `self` 不在任何参数表里，按名字兜底时匹配到回调的显式 `self` 参数，而回调参数的类型又要算外层这次调用，`InferVm::run` ↔ `closure_param_vm` 无限递归（这条路不经过栈预算的入口）。用户文件 `c_UMG_Achievement_List_Main.lua` 单文件就崩；回归测试 `callback_with_explicit_self_inside_method` |
 | 性能：`merge_types` 只记下出现了哪几种会吸收别人的基础类型，不再两两比较；条件节点对某个声明的收窄结果按（流程节点，声明）缓存（`guard_narrowing`，只存完整结果） | 长 `if ... elseif ...` 链：2000 个分支 7.6 秒 → 2.1 秒；三个开源项目诊断结果不变 |
-| 启动：`load_workspace_files` 先遍历目录收集路径，再用 rayon 并行读文件 | 用户项目（Windows，3 万个声明文件 + 9200 个脚本）启动 18 秒里 14.4 秒在逐个读文件 |
+| 启动：`load_workspace_files` 用 rayon 并行读文件（现在目录也并行遍历，见下面「多线程」几行） | 用户项目（Windows，3 万个声明文件 + 9200 个脚本）启动 18 秒里 14.4 秒在逐个读文件 |
 | 内存：语法树（`FileData.tree`）和流程图（`FileCache.flow`）改成 `OnceLock`，用到时由文本和事实表重建；全量建索引不再预先建流程图。`EmmyLuaAnalysis::release_file_caches` 释放它们，语言服务器在建完索引后、诊断工作区每 2000 个文件、诊断结束时调用；`set_memory_released_hook` 让主程序对各 rayon 线程调 `mi_collect`，把内存还给系统 | 两者合计约占常驻内存三成，且只在分析某个文件时才用得上。kong 建完索引 556 MB → 415 MB；UE 样例（9000 文件）语言服务器 6.5 GB → 5.2 GB。回归测试 `test_released_file_caches_are_rebuilt_on_demand` |
 | 内存：事实表里的「使用点」（`FileUses`：每个名字、每个索引表达式的 `name_uses` / `member_uses` 和它们的查找表）改成 `OnceLock`，和语法树一起由 `release_file_caches` 释放，用到时由文本重建（`FactsBuilder::build_uses`，只走语法树、不做后处理；分析本文件前 `prepare_file_uses` 直接用已有的语法树）。释放时再把新建的事实表和导出表原样复制一遍（`compact_file_caches`，每个文件只做一次，并行） | 使用点约占事实表一半，只在分析该文件自己的代码时读。建索引时常驻数据和临时表交错分配，释放后空不出整页，复制一遍让常驻数据挨在一起、旧页还给系统。kong 建完索引 415 MB → 约 347 MB；三个语料库诊断逐条一致，全量检查用时不变。回归测试同上 |
 | 内存：成员定义位置不再存表（`FileReferences.member_defs` 和工作区引用索引里的同名表删掉，`member_definition_ranges` 由成员 id 的文件和键范围直接给出）；`OwnerMembers` 的两张查找表收进 `Option<Box<BucketLookup>>`（桶 128 → 56 字节，绝大多数桶很小、没有查找表）；`MemberExport.path_key` 改成 `Option<Box<_>>`（240 → 176 字节，只有百分之几的成员有）；批量加载后 `compact_file_caches` 把成员索引也复制整理一遍 | kong 建完索引 347 MB → 约 296 MB，诊断逐条一致。依赖索引的小集合、`Decl` / `Member` 的稀有字段也能压，但各不到 1%，没动 |
@@ -64,7 +64,7 @@ cd native/emmylua-analyzer-rust && cargo test -p emmylua_ls -p emmylua_code_anal
 | 日志：`rebuild caches` 各阶段带上常驻内存（Linux） | 量内存分布用 |
 | `workspace/executeCommand` 的 `emmy.ping`：不带参数时主循环收到就回 `{"alive": true, "loading": 是否在加载}`（`main_loop_ping`，加载期间也不排队、不拿分析锁）；带 `{"analysis": true}` 时作为普通请求拿一次分析读锁再回。日志文件启动时不再清空，上一次的改名为 `<名字>.prev.log`（`logger/mod.rs`） | IDE 回到前台时用它判断服务器是死了、在加载还是卡住（插件 `lsp/EmmyLuaServerRecovery`）；崩溃后插件自动重启，原来一重启就把崩溃前的日志清掉了。见 `docs/design/lsp-lifecycle.md` |
 | `emmylua_check`：环境变量 `EMMYLUA_CHECK_RELEASE_CACHES=1` 时建完索引先 `release_all_file_caches`，检查时语法树、流程图、使用点都由文本重建；`examples/regression_bench.rs` 按 `.emmyrc.json` 加载工作区，输出加载、空闲内存、编辑延迟、整遍诊断的 JSON | 回归把关（`tools/regression`）：每次改动对三个开源项目和生成的 UE 项目逐条对比诊断（两种方式都要和基线一样）、性能对基线卡门槛 |
-| 工作区文件按名字排序再读（`vfs/loader.rs`，`WalkDir::sort_by_file_name`）：原来按目录的物理顺序，不同文件系统顺序不同，几个文件给同一个全局变量赋值时谁说了算跟着变，同一份代码在不同机器上诊断不一样（kong 的 `ngx` 相关 unnecessary-if、param-type-mismatch 差十几条）。排序后各机器一致，回归基线才能在 CI 上对上。 | `crates/emmylua_code_analysis/src/vfs/loader.rs` |
+| 工作区文件按名字排序再读（`vfs/loader.rs`）：原来按目录的物理顺序，不同文件系统顺序不同，几个文件给同一个全局变量赋值时谁说了算跟着变，同一份代码在不同机器上诊断不一样（kong 的 `ngx` 相关 unnecessary-if、param-type-mismatch 差十几条）。排序后各机器一致，回归基线才能在 CI 上对上。 | `crates/emmylua_code_analysis/src/vfs/loader.rs` |
 | `examples/load_workspace.rs` | 量冷启动：`cargo run --release -p emmylua_code_analysis --example load_workspace -- <目录>` |
 | `examples/edit_file.rs` | 量编辑延迟：`cargo run --release -p emmylua_code_analysis --example edit_file -- <目录> <相对路径> [次数]`，每次在第 1 行后插一行再增量更新 |
 | 成员解析：前缀类型是含 `nil` 的联合（`---@field X T|nil`、`T?`）时去掉 `nil` 再找成员（`resolve_member_impl` 的 `without_nil_component`；只剩 `nil` 时不变） | 上游只认单个命名类型，`self.X:Method()` 跳转、悬停、方法高亮全失效（补全本来就行）；对 nil 取成员本身是错，由 `need-check-nil` 报（下一条起默认关闭）。kong / koreader 诊断逐条一致。回归测试 `*_nil_union_field` |
@@ -73,12 +73,37 @@ cd native/emmylua-analyzer-rust && cargo test -p emmylua_ls -p emmylua_code_anal
 | `EMMYLUA_WORKSPACE_DIAGNOSTICS=0` 时不声明 `workspaceDiagnostics`，客户端照样来要 `workspace/diagnostic` 就一直挂着到它取消；打开文件时文本和索引里的一样就不更新（`process_did_open_text_document`）；读磁盘文件时 `\r\n` 换成 `\n`（`read_file_with_encoding`） | LSP4IJ 0.30 只要服务器声明了就主动拉工作区诊断，插件关着「诊断整个工作区」也照样整遍诊断（启动时、每次保存后）。更新要拿写锁，得等所有还在跑的请求（正在诊断的文件、打开着的大文件的诊断）做完，之后的着色请求又排在更新后面：小文件打开后 2–7 秒才有函数颜色。IntelliJ 发来的文本是 `\n` 换行，磁盘上 `\r\n` 的文件原来永远对不上。样例里先开一个诊断要 4 秒的文件再开小文件，着色 4.7–5.7 秒 → 1–40 毫秒；新旧版本对 CRLF 工作区的着色、诊断、大纲、跳转、引用、悬停逐条一致 |
 | `textDocument/semanticTokens/full`：同一文件的请求排队、没有写入时共用上一次的结果（`AnalysisState::revision` 每次写入加一，结果按它存），不再由新请求取消旧请求；处理前先等更新队列里已收到的改动生效（`wait_for_queued_updates`，入队统一走 `ServerContextSnapshot::queue_update`）。`EMMYLUA_LOG_REQUESTS=1` 时日志记每个请求的进出和更新队列各项的用时（毫秒时间戳） | 上游 `RequestManager::begin` 让新请求把同一文件还在算的旧请求取消掉、回 `-32800` 错误：编辑器在上一遍高亮还没回来时再要一次（刷新、第二遍高亮），先发的那次拿到错误，文件上的语义颜色被清掉，等下一次才回来（「有颜色、变灰、又有了」）；重复的请求每次都从头算。请求和更新队列是两条路，紧跟 didChange 的请求可能先被处理、拿到改动前的结果。日志开关是排查打开文件着色时间线用的 |
 | 所有请求（`workspace/executeCommand` 和 `workspace/diagnostic` 除外）处理前先等更新队列里已收到的改动生效（`request_handler::waits_for_queued_updates`，等的时候客户端取消就回取消），原来只有 `semanticTokens/full` 等 | 改动由更新队列在自己的任务里应用，紧跟 `didChange` 的请求会拿改动前的文本算。LSP4IJ 按文件的修改戳缓存结果，这份旧结果被当成新文本的，之后不再改就一直不重新要：版本管理回退这类大改动更新慢，参数提示（`var0:`、`fmt:`）停在旧文本的位置上，直到下一次编辑。复现：3000 个函数的文件，`didChange` 后马上要 `inlayHint`，原来返回旧文本的位置 |
+| 重写（2026-12-22，以下各行）：引用表（`index/references.rs`）从几层哈希表改成按键排好序的扁平数组，依赖键只存哈希；只有本文件能看到的引用不进工作区引用索引 | UE 样例（19295 个文件）空闲 1312 → 982 MB，峰值 2230 → 1879 MB，加载 3.2 → 2.4 秒 |
+| 成员索引（`index/members.rs`）只存跨文件能看到的成员，局部变量和表字面量的成员现查所在文件的事实表；导出表不再常驻，用时从事实表算（`exports.rs`），删文件、比较新旧导出都走它 | 导出表和成员索引是事实表的第二、第三份拷贝。空闲 982 → 703 MB，峰值 1879 → 1423 MB |
+| 事实表瘦身：`Decl` / `Member` / `Signature` 不存能由文件和位置算出来的标识，少见的字段收进 `extras: Option<Box<..>>`，签名文档的列表用 `ThinVec`（新依赖 `thin-vec`）；作用域并进 `FileUses`，和使用点一起按需重建 | 空闲 703 → 约 500 MB，峰值 1423 → 约 1150 MB |
+| 查找表：一个键多个位置用 `MultiIndex`（同键的位置连着放），按起点找用 `StartIndex`；三十来处「每个元素从头扫一遍声明 / 成员 / 签名」改成查表；建事实表时已经结束的作用域里的同名声明不再走 | 开放寻址表里一个键有几千条时要逐个越过，几千个方法的文件是平方级。3000 个方法的类文件 40 秒以上 → 1 秒 |
+| 没写返回注解的函数互相调用：语义层和结构层都用 `CycleMemo` 共享结果，有环时只在这次提问内共享 | 原来把调用图的每条路径都重新推断一遍，十来个方法就要几分钟 |
+| 诊断检查共用一次语法树遍历，每个检查只登记自己关心的节点种类；`await_in_sync` 不再为每个调用扫文件 | 四十来个检查各走一遍整棵树。kong 整遍诊断约快 27% |
+| 补全：全局名字、自动 require 先比对名字，匹配上的才推类型、取模块路径；删掉早已不编译的旧补全代码 | 每次补全都把几万个全局的类型推一遍 |
+| 流程回溯（`semantic_model/flow.rs`）：`FlowTree::skip_statements` 跳过和变量无关的普通语句；有判断条件的读取也用、也填「空路径」的缓存（变量自己的类型还没算完时不填，那时读到的是未知）；同一字段路径的读取共用一份回溯（`flow/shared_access.rs`，有局部变量能指到这条路径时不共用） | 每次读都走回函数开头。5000 个全局常量 5.5 → 0.35 秒，同一字段判空 1000 次 13 → 0.15 秒，连续 4000 个 `if` 12 → 0.6 秒。单测 `flow_read_memo_tests` 按回溯步数卡线性 |
+| 链式调用：`InferVm` 把算完的调用记下来（`KnownCalls`，算的时候读到没算完的东西就不记），后一节直接用前一节的结果 | 每一节都从链头重新算。1000 节 6 → 0.15 秒 |
+| 成员按任意键查表（`members_of_owner_key`，整数键以前要扫整张表）；联合类型逐个并入用 `UnionFold`，不再每次复制整个联合 | 4000 行数字下标的导表遍历 21.5 → 0.5 秒 |
+| 线程栈统一由 `crash_context::set_up_analysis_threads` 设，`emmylua_check` 和 `regression_bench` 也用 64 MB 栈 | 检查工具以前栈小、深的推断提前放弃，结果和语言服务器不一样 |
+| 字段先写 `nil`、别处再赋值（`self.timer = nil` … `self.timer = NewTimer()`）：没有注解的字段把其他写入的类型并进来，读到的不再只是 `nil`；前缀是「类 \| 表字面量」的联合时，表字面量上没有的成员到类上找 | 面向对象的 Lua 里字段几乎都在构造函数里先置空。kong / koreader / apisix 的误报共少约 100 条 |
+| 同一字段在很多方法里反复赋值：按（类型，键）缓存成员（`member_infos_with_key`、`CallableMembersKey`），联合没变时不重建 | 上一条要看字段的所有写入，2000 个方法的类是平方级。10 → 1.2 秒，每次赋不同的表 15 → 3 秒 |
+| 多线程：跨文件查找统一走 `SemanticDatabase::search_files` / `search_files_with`（先按文本里有没有这个词筛文件，再用 rayon 一起查，结果按文件顺序）；查引用、重命名、找实现、工作区符号、派生类图标、文件改名、自动 require 补全都改用它，光标高亮只看当前文件 | 原来要么单线程把每个文件重新解析一遍，要么每个文件开一个系统线程。UE 样例（19295 个文件）：查局部变量引用 7.9 秒 → 几毫秒，工作区符号 4.9 → 0.02 秒，找实现 3.7 → 0.02 秒 |
+| 多线程：类型、成员、声明、弃用几个工作区索引同时建，成员按文件分到各核整理、按文件顺序合并；引用索引的两半同时建；目录并行遍历（`vfs/loader.rs` 的 `Walk`，顺序和单线程先序遍历一样，软链接成环会停）；准备插入的行索引并行算；`emmylua_check` 按批并行诊断、按顺序输出（带 `--profile` 时仍逐个查） | 19295 个文件：工作区索引 270 → 70 毫秒，遍历加读文件 177 → 145 毫秒，内存不变 |
+| 查找重新解析出来的语法树超过 2 MB 源码时，10 秒后释放一次（`release_rebuilt_trees_later`；诊断整个工作区时由诊断自己释放） | 原来查一次引用就多占几百 MB，不再还 |
+| 查引用、重命名成员：同一字段的所有声明（`@field`、`T.x =`、各文件里的 `self.x =`）算一个（`declarations_of_member`）；除了引用索引按名字认得的，再按类型解析文本里用到这个名字的地方（`member_uses_in`）；`require("ui/uimanager")` 这种写法按模块解析；`self.x = Mgr:get()` 不再当成 `Mgr` 的别名。重命名改全工程（库文件不动），别的表的同名字段不动 | 引用索引只认 `self`、类名这类接收者，`---@param w Window` 的 `w:show()` 查不到；重命名成员只改声明所在的文件，还会顺手改掉同名的别的字段。koreader 的 `UIManager:show` 重命名 4 → 1085 处 |
+| `textDocument/documentSymbol` 重写：只看语法树、不推类型，表的字段、函数里的函数按层级放；方法名带冒号（`M:Show`）、种类是 Method，`detail` 是参数表或初值；`M.x = …` 也列；函数里的普通局部变量、数据表的 `[1] = …` 行不列 | 上游主干给的是一整层平铺的：冒号方法写成 `M.Show`、没有参数、局部函数列两遍、每个局部变量都推一次类型。插件的 `lua_code`（Agent 找代码）第一次要问遍所有文件，9000 个文件 6.9 → 约 4 秒，还把函数里的局部变量当成文件的声明 |
+| 类型层次（`textDocument/prepareTypeHierarchy`、`typeHierarchy/supertypes`、`typeHierarchy/subtypes`，`handlers/type_hierarchy`）：光标在类名、变量、方法名或方法体里都认得是哪个类；子类用 `search_files_with(&["@class", 类名])` 找。能力 `typeHierarchyProvider` 直接写进 JSON（`lsp_types` 没有这个字段） | 上游没有，IDE 的「类型层次」菜单点开是空的。1.9 万个文件里列 3949 个子类 85 毫秒 |
+| 调用层次重写（`handlers/call_hierarchy`）：加 `outgoingCalls`（它调用了谁）；`incomingCalls` 按调用它的函数合并、不含定义自己；函数写成 `M.f = function`、`local f = function`、表字段都认得名字 | 上游只有「谁调用了它」，同一个函数调几次就列几行，还把定义那一行算进去，匿名函数写法找不到外层函数 |
+| 代码透镜的「N usages」和查引用用同一份结果（`usage_ranges`）；为了快，`self.name` 所在文件里的类自己都有这个成员时不再解析（`self_has_its_own`） | 只用引用索引时比查引用少：koreader 的 `UIManager:show` 实际有 1083 处。UE 样例首屏约 40 毫秒 |
+| 文件改名后更新 `require` 重写（`did_rename_files`）：按模块路径的段匹配，保留引号、`/` 或 `.` 写法和工作区以下的前缀；改目录名展开成里面的文件；只看工作区里的 Lua 文件 | 上游按结尾匹配，会误改尾名相同的别的模块、把引号和斜杠写法换掉，改目录名不生效，还把非 Lua 文件加进索引 |
+| 和客户端的收发自己写（`server/transport.rs`，不用 `lsp_server::Connection`）：回包在处理请求的线程上直接写成 JSON 文本，写线程只管发 | `lsp_server` 先建一棵 `serde_json::Value` 树，再到写线程上转成文本、释放。查 12.8 万处引用时这棵树约 300 MB，跨线程释放后大多不还给系统：用完空闲 861 → 541 MB，峰值 1180 → 858 MB |
+| 按模板字符串补全类名（`` `T` ``）不再逐个比对去重 | 类有几万个时是平方级 |
+| 回归把关加 `stress` 语料（`tools/regression/gen_stress_workspace.py`，12 种极端写法），`regression_bench` 多量一份和 emmylua 无关的固定计算（`calibrate_ms`），时间按它折算 | 上面这些平方级在正常项目里看不出来；GitHub 的机器快慢能差近一倍，慢机器会误报 |
 
 真实代码上的效果（`emmylua_check`，`unnecessary-if` 条数）：koreader 1818 → 595，apisix 947 → 330；`need-check-nil` 也少了约 1000 条（kong）。剩下的多是返回字面量的桩函数（`isAndroid = function() return false end`，子类运行时覆盖）这类类型上说得通的情况。
 
 插件启动 emmylua_ls 时设 `MIMALLOC_PURGE_DELAY=0`（`EmmyLuaServerConnection`，用户自己设了就不动）：建索引的临时内存马上还给系统，常驻少约 0.45 GB。
 
-内存（同一 9000 文件工作区，建完索引后的常驻）：上游主干 8.4 GB → 6.5 GB；0.25.1 是 3.6 GB，主干的新引擎（facts、flow 等按文件缓存）本身就大，要再降得改数据结构。
+内存（生成的 UE 样例，9000 个脚本 + 1 万个声明文件，建完索引后空闲）：最初导入的主干约 8.4 GB，换数据结构和按需重建之后约 500 MB，整遍诊断时最高约 1150 MB。
 
 ## 跟进上游
 

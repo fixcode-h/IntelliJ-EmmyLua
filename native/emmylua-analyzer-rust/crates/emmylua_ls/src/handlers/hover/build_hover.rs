@@ -676,12 +676,8 @@ fn decl_overload_count(
     closure_syntax: emmylua_parser::LuaSyntaxId,
 ) -> usize {
     model
-        .signatures()
-        .and_then(|signatures| {
-            signatures
-                .iter()
-                .find(|signature| signature.closure_syntax == closure_syntax)
-        })
+        .file_facts()
+        .and_then(|facts| facts.signature_by_closure(closure_syntax))
         .and_then(|signature| signature.docs.as_ref())
         .map(|docs| docs.overloads.len())
         .unwrap_or(0)
@@ -695,12 +691,9 @@ fn render_decl_overload_blocks(
     is_local: bool,
     call_bindings: Option<&HashMap<GenericTplId, LuaType>>,
 ) -> Vec<String> {
-    let Some(signatures) = model.signatures() else {
-        return Vec::new();
-    };
-    let Some(signature) = signatures
-        .iter()
-        .find(|signature| signature.closure_syntax == closure_syntax)
+    let Some(signature) = model
+        .file_facts()
+        .and_then(|facts| facts.signature_by_closure(closure_syntax))
     else {
         return Vec::new();
     };
@@ -756,12 +749,8 @@ fn signature_has_named_returns(
         return false;
     };
     model
-        .signatures()
-        .and_then(|signatures| {
-            signatures
-                .iter()
-                .find(|signature| signature.closure_syntax == closure_syntax)
-        })
+        .file_facts()
+        .and_then(|facts| facts.signature_by_closure(closure_syntax))
         .and_then(|signature| signature.docs.as_ref())
         .is_some_and(|docs| !docs.named_returns.is_empty())
 }
@@ -774,11 +763,10 @@ fn render_named_returns(
     let Some(closure_syntax) = closure_syntax else {
         return String::new();
     };
-    let Some(signature) = model.signatures().and_then(|signatures| {
-        signatures
-            .iter()
-            .find(|signature| signature.closure_syntax == closure_syntax)
-    }) else {
+    let Some(signature) = model
+        .file_facts()
+        .and_then(|facts| facts.signature_by_closure(closure_syntax))
+    else {
         return String::new();
     };
     let Some(docs) = &signature.docs else {
@@ -822,10 +810,8 @@ fn member_owner_type_and_name(
         let facts = model.file_facts_of(decl_key.file_id);
         if let Some(def) = facts.and_then(|facts| {
             let decl = facts.decl_by_id(owner)?;
-            facts
-                .type_defs
-                .iter()
-                .find(|def| def.owner_syntax.is_some() && def.owner_syntax == decl.owner_syntax)
+            decl.owner_syntax
+                .and_then(|owner| facts.type_def_by_owner_syntax(owner))
         }) {
             let ty = model.type_def_ref(&def);
             let simple_name = def
@@ -963,8 +949,8 @@ fn substitute_unbound_call_generics(
 
 fn decl_should_show_signature_tags(model: &SemanticModel<'_>, decl: &SemanticId) -> bool {
     model
-        .decls()
-        .and_then(|decls| decls.iter().find(|d| &d.id == decl))
+        .file_facts()
+        .and_then(|facts| facts.decl_by_id(decl))
         .is_some_and(|d| !matches!(d.kind, DeclKind::Param))
 }
 
@@ -975,10 +961,7 @@ fn build_decl_hover(
     call_fun: Option<&LuaFunctionType>,
     call_bindings: Option<&HashMap<GenericTplId, LuaType>>,
 ) -> (String, Option<HoverDescription>) {
-    let Some(decls) = model.decls() else {
-        return (humanize(model, typ), None);
-    };
-    let Some(decl_info) = decls.iter().find(|d| &d.id == decl) else {
+    let Some(decl_info) = model.file_facts().and_then(|facts| facts.decl_by_id(decl)) else {
         return (humanize(model, typ), None);
     };
     let name = decl_info.name.to_string();
@@ -1312,10 +1295,7 @@ fn param_generic_constraint(
         return None;
     };
     let name = tpl.get_name();
-    let signature = model
-        .signatures()?
-        .iter()
-        .find(|s| s.closure_syntax == closure_syntax)?;
+    let signature = model.file_facts()?.signature_by_closure(closure_syntax)?;
     let docs = signature.docs.as_ref()?;
     let generic = docs.generic_params.iter().find(|g| g.name == name)?;
     let constraint_syntax = generic.constraint?;
@@ -1325,7 +1305,7 @@ fn param_generic_constraint(
 
 /// Member closure signature (cross-file fallback when a runtime member type projects to `Function`).
 fn member_signature(model: &SemanticModel<'_>, member_info: &Member) -> Option<LuaFunctionType> {
-    let SemanticId::Member(member_key) = &member_info.id else {
+    let SemanticId::Member(member_key) = &member_info.id() else {
         return None;
     };
     let value_syntax = member_info.value_syntax?;
@@ -1338,10 +1318,9 @@ fn member_owner_display_name(model: &SemanticModel<'_>, owner: &SemanticId) -> O
         SemanticId::TypeDef(_) => member_owner_type_and_name(model, owner).1,
         SemanticId::Decl(decl_key) => model.file_facts_of(decl_key.file_id).and_then(|facts| {
             let decl = facts.decl_by_id(owner)?;
-            let def = facts
-                .type_defs
-                .iter()
-                .find(|def| def.owner_syntax.is_some() && def.owner_syntax == decl.owner_syntax);
+            let def = decl
+                .owner_syntax
+                .and_then(|owner| facts.type_def_by_owner_syntax(owner));
             Some(
                 def.map(|def| {
                     def.name
@@ -1387,10 +1366,7 @@ fn member_typed_field(model: &SemanticModel<'_>, member_info: &Member) -> Option
             let facts = model.file_facts_of(decl_key.file_id)?;
             let decl_info = facts.decl_by_id(&member_info.owner)?;
             if let Some(owner_syntax) = decl_info.owner_syntax
-                && let Some(def) = facts
-                    .type_defs
-                    .iter()
-                    .find(|def| def.owner_syntax == Some(owner_syntax))
+                && let Some(def) = facts.type_def_by_owner_syntax(owner_syntax)
             {
                 model.type_def_ref(def)
             } else {
@@ -1469,7 +1445,7 @@ fn runtime_non_nil_value_type(
     if !matches!(direct, LuaType::Unknown | LuaType::Nil | LuaType::Any) {
         return Some(direct);
     }
-    let file_id = match &runtime_member.id {
+    let file_id = match &runtime_member.id() {
         SemanticId::Member(key) => key.file_id,
         _ => model.file_id(),
     };
@@ -1502,7 +1478,10 @@ fn build_member_hover(
     let Some(members) = model.members() else {
         return (humanize(model, typ), None);
     };
-    let Some(member_info) = members.iter().find(|m| &m.id == member) else {
+    let Some(member_info) = model
+        .file_facts()
+        .and_then(|facts| facts.member_by_id(member))
+    else {
         return (humanize(model, typ), None);
     };
     let mut runtime_member = member_info.clone();
@@ -1634,11 +1613,11 @@ fn build_member_hover(
     let member_info = typed_member.as_ref().unwrap_or(&runtime_member);
     let display_member_id = typed_member
         .as_ref()
-        .map(|m| m.id.clone())
-        .unwrap_or_else(|| runtime_member.id.clone());
+        .map(|m| m.id())
+        .unwrap_or_else(|| runtime_member.id());
     let member_name = member_info.key.to_path();
     let mut description = member_description(model, &display_member_id);
-    let doc_effective_typ = match &member_info.id {
+    let doc_effective_typ = match &member_info.id() {
         SemanticId::Member(key) => member_info.doc_type_syntax.and_then(|syntax| {
             let ty = model.doc_type_lua_in(key.file_id, syntax, &[]);
             if !matches!(ty, LuaType::Unknown) {
@@ -1650,7 +1629,7 @@ fn build_member_hover(
         _ => None,
     };
     let class_assoc_ty = (|| {
-        let SemanticId::Member(key) = &runtime_member.id else {
+        let SemanticId::Member(key) = &runtime_member.id() else {
             return None;
         };
         let facts = model.file_facts_of(key.file_id)?;

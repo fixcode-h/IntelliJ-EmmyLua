@@ -19,11 +19,7 @@ impl Checker for NeedCheckNilChecker {
     const CODES: &[DiagnosticCode] = &[DiagnosticCode::NeedCheckNil];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        for expr in root.descendants().filter_map(LuaExpr::cast) {
+        for expr in context.nodes::<LuaExpr>() {
             match expr {
                 LuaExpr::CallExpr(call_expr) => check_call(context, semantic_model, &call_expr),
                 LuaExpr::IndexExpr(index_expr) => check_index(context, semantic_model, &index_expr),

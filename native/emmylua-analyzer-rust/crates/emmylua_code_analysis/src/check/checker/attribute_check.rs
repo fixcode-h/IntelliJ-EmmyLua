@@ -30,11 +30,7 @@ impl Checker for AttributeCheckChecker {
     ];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        for tag_use in root.descendants().filter_map(LuaDocTagAttributeUse::cast) {
+        for tag_use in context.nodes::<LuaDocTagAttributeUse>() {
             for attribute_use in tag_use.get_attribute_uses() {
                 check_attribute_use(context, semantic_model, &attribute_use);
             }

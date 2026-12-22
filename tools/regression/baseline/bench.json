@@ -1,16 +1,25 @@
 {
   "kong": {
-    "load_ms": 290,
-    "idle_mb": 220,
-    "edit_ms": 0.4,
-    "diagnose_ms": 3071,
-    "peak_mb": 452
+    "calibrate_ms": 166,
+    "load_ms": 375,
+    "idle_mb": 94,
+    "edit_ms": 0.52,
+    "diagnose_ms": 2479,
+    "peak_mb": 344
+  },
+  "stress": {
+    "calibrate_ms": 168,
+    "load_ms": 103,
+    "idle_mb": 47,
+    "diagnose_ms": 753,
+    "peak_mb": 175
   },
   "ue-large": {
-    "load_ms": 1700,
-    "idle_mb": 1415,
-    "edit_ms": 0.19,
-    "diagnose_ms": 4749,
-    "peak_mb": 1595
+    "calibrate_ms": 167,
+    "load_ms": 1958,
+    "idle_mb": 556,
+    "edit_ms": 0.18,
+    "diagnose_ms": 7012,
+    "peak_mb": 741
   }
 }

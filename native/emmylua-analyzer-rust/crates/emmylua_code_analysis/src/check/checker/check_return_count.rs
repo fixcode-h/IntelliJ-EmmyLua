@@ -121,10 +121,7 @@ fn return_expectation_of(
 /// Preserve the zero-return convention for a field that omits the list.
 fn field_omits_return_list(model: &SemanticModel<'_>, closure: &LuaClosureExpr) -> Option<bool> {
     let facts = model.file_facts()?;
-    let member = facts
-        .members
-        .iter()
-        .find(|member| member.value_syntax == Some(closure.get_syntax_id()))?;
+    let member = facts.member_by_value_syntax(closure.get_syntax_id())?;
     let key = member.key.name()?;
     let owner_ty = model.type_of_decl(&member.owner)?;
     let (LuaType::Ref(id) | LuaType::Def(id)) = &owner_ty else {

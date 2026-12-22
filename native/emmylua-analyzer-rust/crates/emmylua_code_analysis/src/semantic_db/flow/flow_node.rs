@@ -37,7 +37,7 @@ pub enum FlowEffect {
 }
 
 /// Unique identifier for flow nodes
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct FlowId(pub u32);
 
 /// Represents how flow nodes are connected

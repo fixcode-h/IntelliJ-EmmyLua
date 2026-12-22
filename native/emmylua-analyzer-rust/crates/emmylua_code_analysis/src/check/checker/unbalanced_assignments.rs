@@ -12,11 +12,8 @@ pub struct UnbalancedAssignmentsChecker;
 impl Checker for UnbalancedAssignmentsChecker {
     const CODES: &[DiagnosticCode] = &[DiagnosticCode::UnbalancedAssignments];
 
-    fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(chunk) = semantic_model.chunk() else {
-            return;
-        };
-        for stat in chunk.descendants::<LuaStat>() {
+    fn check(context: &mut CheckContext<'_>, _semantic_model: &SemanticModel<'_>) {
+        for stat in context.nodes::<LuaStat>() {
             match stat {
                 LuaStat::LocalStat(local) => {
                     let vars = local.get_local_name_list().collect::<Vec<_>>();

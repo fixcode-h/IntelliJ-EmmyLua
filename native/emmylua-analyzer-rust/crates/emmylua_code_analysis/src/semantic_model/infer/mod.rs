@@ -64,8 +64,9 @@ pub fn closure_param_lua(
 /// full semantic model, preserving structures TypeShell cannot express such as `never`
 /// and intersection members.
 pub(crate) fn closure_return_lua(model: &SemanticModel, closure_syntax: LuaSyntaxId) -> LuaType {
-    let vm = vm::InferVm::new(model, &[]);
-    vm.closure_return_type_with_env(closure_syntax)
+    model.closure_return_cached(closure_syntax, || {
+        vm::InferVm::new(model, &[]).compute_closure_return_type_with_env(closure_syntax)
+    })
 }
 
 /// Call type plus generic bindings (`T -> actual argument type`; consumed by the

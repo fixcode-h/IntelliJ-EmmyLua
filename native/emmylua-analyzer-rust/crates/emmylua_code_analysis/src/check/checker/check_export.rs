@@ -19,12 +19,8 @@ impl Checker for CheckExportChecker {
     const CODES: &[DiagnosticCode] = &[DiagnosticCode::InjectField, DiagnosticCode::UndefinedField];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
         let mut checked_index_exprs = HashSet::new();
-        for node in root.descendants().filter_map(LuaAst::cast) {
+        for node in context.nodes::<LuaAst>() {
             match node {
                 LuaAst::LuaAssignStat(assign) => {
                     let (vars, _) = assign.get_var_and_expr_list();
@@ -97,7 +93,7 @@ fn check_index_expr(
     // `local a = require("mod"); a.newField = 1` is still an injection.
     let is_surface_member = semantic_model
         .member_infos_with_key(&export_ty, &key)
-        .into_iter()
+        .iter()
         .any(|info| info.file_id.is_none_or(|file_id| file_id == module_file));
     if is_surface_member {
         return;

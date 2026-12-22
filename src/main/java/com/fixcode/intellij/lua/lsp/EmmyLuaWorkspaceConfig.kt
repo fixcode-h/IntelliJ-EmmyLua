@@ -49,11 +49,10 @@ object EmmyLuaWorkspaceConfig {
     }
 
     /**
-     * 默认关掉的诊断。emmylua_ls 0.25.1 把字段第一次赋的字面量当成字段类型（`self.bFlag = false` → `false`，
-     * `self.Timer = nil` → `nil`），后面赋别的值也不放宽，于是 `if self.bFlag then` 报「永远为假」。
-     * 面向对象写法里字段几乎都这样初始化，这条诊断误报远多于有用的提示，所以默认关。
+     * 默认关掉的诊断。emmylua_ls 把字段第一次赋的 `nil` 当成字段类型（`self.Timer = nil` → `nil`），别处赋别的值也不放宽，
+     * 于是 `if self.Timer then` 报「永远为假」。面向对象写法里字段常这样初始化，这条诊断误报远多于有用的提示，所以默认关。
      * `disable` 优先于 `enables`，而数组和用户配置取并集：用户在配置文件的 `diagnostics.enables` 里写了的就不下发，
-     * 留给用户自己打开。上游主干（未发版）已修好 true/false，但 `self.x = nil` 初始化的字段仍报；升级 emmylua_ls 后两种都不报了再去掉。
+     * 留给用户自己打开。emmylua_ls 修好以后再去掉（`self.x = false` 初始化的已经不报了）。
      */
     internal val DEFAULT_DISABLED_DIAGNOSTICS = listOf("unnecessary-if")
 
@@ -90,8 +89,8 @@ object EmmyLuaWorkspaceConfig {
         return allLibraries(project).filterNot { root != null && it.startsWith(root) }
     }
 
-    /** 同上，含工作区里面的（剪目录时它们和上级都要留着）。 */
-    private fun allLibraries(project: Project): List<Path> {
+    /** 同上，含工作区里面的（剪目录时它们和上级都要留着；查代码时算库）。 */
+    fun allLibraries(project: Project): List<Path> {
         val root = projectRoot(project)
         val settings = LuaProjectSettings.getInstance(project)
         val result = LinkedHashSet<Path>()

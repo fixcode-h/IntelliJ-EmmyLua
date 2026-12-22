@@ -39,11 +39,7 @@ impl Checker for ParamTypeChecker {
     ];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        for node in root.descendants().filter_map(LuaAst::cast) {
+        for node in context.nodes::<LuaAst>() {
             let LuaAst::LuaCallExpr(call_expr) = node else {
                 continue;
             };
@@ -182,7 +178,7 @@ fn index_expr_callable_candidates(
             ),
             None => CallableCandidateSet::from_prefix_type(semantic_model, &prefix_ty, &key),
         };
-        let mut candidates = candidates.into_candidates();
+        let mut candidates = candidates.candidates().to_vec();
         // A partial class can have both `@field` overloads and runtime methods on its local owner.
         let runtime_members = resolved
             .receiver

@@ -49,9 +49,9 @@ impl<'db> SemanticModel<'db> {
         if let SemanticId::Decl(key) = id
             && let Some(facts) = self.file_facts_of(key.file_id)
             && let Some(decl) = facts.decl_by_id(id)
-            && !decl.version_conds.is_empty()
+            && !decl.version_conds().is_empty()
         {
-            return self.versions_visible(&decl.version_conds);
+            return self.versions_visible(&decl.version_conds());
         }
         let Some((file_id, signature_syntax)) = self.versioned_signature_syntax(id) else {
             return true;
@@ -195,6 +195,20 @@ impl<'db> SemanticModel<'db> {
     pub fn main_workspace_file_ids(&self) -> Vec<FileId> {
         self.db().main_workspace_file_ids()
     }
+    /// See `SemanticDatabase::search_files`.
+    pub fn search_files<T: Send>(
+        &self,
+        search: impl Fn(&SemanticModel<'_>) -> Vec<T> + Sync,
+    ) -> Vec<T> {
+        self.db().search_files(search)
+    }
+    /// See `SemanticDatabase::search_main_files`.
+    pub fn search_main_files<T: Send>(
+        &self,
+        search: impl Fn(&SemanticModel<'_>) -> Vec<T> + Sync,
+    ) -> Vec<T> {
+        self.db().search_main_files(search)
+    }
     pub fn file_path_of(&self, file_id: FileId) -> Option<std::path::PathBuf> {
         self.db().file_path(file_id)
     }
@@ -259,15 +273,6 @@ impl<'db> SemanticModel<'db> {
     pub fn file_facts_of(&self, file_id: FileId) -> Option<&'db FileFacts> {
         self.analysis().file_facts(file_id)
     }
-    /// Exported facts for a file (types/globals/runtime_values/members/module identity layer).
-    /// Cross-file consumption entry: computed only on the defining file's facts, never entering the defining file's function bodies.
-    pub fn file_exports(&self, file_id: FileId) -> Option<&'db FileExports> {
-        self.analysis().file_exports(file_id)
-    }
-    /// Exported facts for the current file.
-    pub fn file_exports_current(&self) -> Option<&'db FileExports> {
-        self.file_exports(self.view.file_id())
-    }
     pub fn decls(&self) -> Option<&'db [Decl]> {
         self.view.decls()
     }
@@ -308,36 +313,48 @@ impl<'db> SemanticModel<'db> {
 
     /// Members of an owner with a specific name.
     pub fn members_of_owner_named(&self, owner: &SemanticId, name: &str) -> MemberList {
-        let key = (owner.clone(), SmolStr::new(name));
-        if let Some(cached) = self.cache.borrow().members_of_owner_named.get(&key) {
+        self.members_of_owner_key(owner, &LuaMemberKey::Name(SmolStr::new(name)))
+    }
+
+    /// Members of an owner with a specific key.
+    pub fn members_of_owner_key(&self, owner: &SemanticId, key: &LuaMemberKey) -> MemberList {
+        let cache_key = (owner.clone(), key.clone());
+        if let Some(cached) = self.cache.borrow().members_of_owner_key.get(&cache_key) {
             return cached.clone();
         }
-        let result = self
-            .analysis()
-            .members_of_owner_named(owner.clone(), SmolStr::new(name));
+        let result = self.analysis().members_of_owner_key(owner, key);
+        // Of the tables that a value may be, most do not have the key.
+        if result.is_empty() && owner.file_id().is_some() {
+            return result;
+        }
         self.cache
             .borrow_mut()
-            .members_of_owner_named
-            .insert(key, result.clone());
+            .members_of_owner_key
+            .insert(cache_key, result.clone());
         result
     }
 
-    pub fn members_of_owner_key(&self, owner: &SemanticId, key: &LuaMemberKey) -> MemberList {
-        match key {
-            LuaMemberKey::Name(name) => self.members_of_owner_named(owner, name),
-            LuaMemberKey::None => MemberList::default(),
-            LuaMemberKey::Integer(_) => self
-                .members_of_owner(owner)
-                .iter()
-                .filter(|member| {
-                    self.file_facts_of(member.file_id)
-                        .and_then(|facts| facts.member_by_id(&member.id))
-                        .is_some_and(|member| &member.key == key)
-                })
-                .cloned()
-                .collect::<Vec<_>>()
-                .into(),
+    pub fn self_cast_member(&self, name: &str) -> Option<SemanticId> {
+        self.analysis().self_cast_member(name)
+    }
+    /// Every declaration of the field that `member` declares: `---@field x`, `T.x = …` and
+    /// `self.x = …` of one class, in any file.
+    pub fn declarations_of_member(&self, member: &SemanticId) -> Vec<SemanticId> {
+        let mut out = vec![member.clone()];
+        let facts = member
+            .file_id()
+            .and_then(|file_id| self.file_facts_of(file_id));
+        let Some(declared) = facts.and_then(|facts| facts.member_by_id(member)) else {
+            return out;
+        };
+        for owner in self.analysis().resolve_owner_set(declared.owner.clone()) {
+            for other in self.members_of_owner_key(&owner, &declared.key).iter() {
+                if !out.contains(&other.id) {
+                    out.push(other.id.clone());
+                }
+            }
         }
+        out
     }
 
     pub fn members_of_receiver_key(&self, receiver: &AccessPath, key: &LuaMemberKey) -> MemberList {
@@ -372,7 +389,7 @@ impl<'db> SemanticModel<'db> {
         let name_use = facts.name_use_at_offset(offset)?;
         facts
             .find_visible_decl_before_offset(&name_use.name, offset)
-            .map(|decl| decl.id.clone())
+            .map(|decl| decl.id())
     }
     /// Workspace global declaration (cross-file). The `Decl` key carries the declaring file.
     pub fn global_decl(&self, name: &str) -> Option<SemanticId> {
@@ -410,14 +427,14 @@ impl<'db> SemanticModel<'db> {
         if let Some(facts) = self.file_facts()
             && let Some(decl) = facts.decl_at_offset(offset)
         {
-            return Some(decl.id.clone());
+            return Some(decl.id());
         }
 
         // 1.5 Member key (definition site: the `x` in `{ x = 1 }` / `@field x` / `@field [1]` / `T.x = v`) -> Member.
         if let Some(facts) = self.file_facts()
             && let Some(member) = facts.member_at_offset(offset)
         {
-            return Some(member.id.clone());
+            return Some(member.id());
         }
 
         let parent = token.parent()?;
@@ -474,8 +491,8 @@ impl<'db> SemanticModel<'db> {
             && let Some(decl) = facts.decl_at_offset(offset)
         {
             return Some(SemanticInfo {
-                typ: self.type_of_decl(&decl.id).unwrap_or(LuaType::Unknown),
-                decl: Some(decl.id.clone()),
+                typ: self.type_of_decl(&decl.id()).unwrap_or(LuaType::Unknown),
+                decl: Some(decl.id()),
             });
         }
 
@@ -484,8 +501,10 @@ impl<'db> SemanticModel<'db> {
             && let Some(member) = facts.member_at_offset(offset)
         {
             return Some(SemanticInfo {
-                typ: self.type_of_member(&member.id).unwrap_or(LuaType::Unknown),
-                decl: Some(member.id.clone()),
+                typ: self
+                    .type_of_member(&member.id())
+                    .unwrap_or(LuaType::Unknown),
+                decl: Some(member.id()),
             });
         }
 
@@ -734,10 +753,7 @@ impl<'db> SemanticModel<'db> {
             return None;
         }
         let closure_syntax = decl_info.owner_syntax?;
-        let signature = facts
-            .signatures
-            .iter()
-            .find(|sig| sig.closure_syntax == closure_syntax)?;
+        let signature = facts.signature_by_closure(closure_syntax)?;
         let param_index = signature
             .param_names
             .iter()
@@ -746,8 +762,14 @@ impl<'db> SemanticModel<'db> {
     }
     /// Whether the union member is missing from some components: when `A|C` has `handle` only on A,
     /// `target.handle` should report a missing member in parameter checks rather than silently taking A's field type.
+    /// Only parts with a known set of members count: nil is up to `need-check-nil`, and an empty
+    /// table literal is filled later.
     pub fn member_missing_in_union(&self, index_expr: &LuaIndexExpr) -> bool {
-        let Some(index_key) = index_expr.get_index_key() else {
+        let Some(key) = index_expr
+            .get_index_key()
+            .as_ref()
+            .and_then(static_index_member_key)
+        else {
             return false;
         };
         let Some(prefix) = index_expr.get_prefix_expr() else {
@@ -760,11 +782,15 @@ impl<'db> SemanticModel<'db> {
         let LuaType::Union(union) = &prefix_ty else {
             return false;
         };
-        let key = LuaMemberKey::Name(SmolStr::new(index_key.get_path_part()));
         union
             .into_vec()
             .iter()
-            .any(|component| self.member_type(component, &key).is_none())
+            .filter(|part| match part {
+                LuaType::Nil | LuaType::Unknown | LuaType::Any => false,
+                LuaType::TableConst(_) => !self.member_infos(part).is_empty(),
+                _ => true,
+            })
+            .any(|part| self.member_type(part, &key).is_none())
     }
     /// Resolves member references in index expressions (single member resolution entry point):
     /// same-file member -> same-file class `@field` -> cross-file runtime member (resolve owner -> merge members).
@@ -1077,6 +1103,151 @@ impl<'db> SemanticModel<'db> {
         let ty = self.type_of_member(&member_id)?;
         (!matches!(ty, LuaType::Unknown | LuaType::Any)).then_some(ty)
     }
+    /// The field `name` that one of the functions in `owner`'s fields writes on its own
+    /// `self` declaration (`T.f = function(self) self.name = 1 end`).
+    fn self_member_of_functions(
+        &self,
+        owner: &SemanticId,
+        name: &str,
+        methods_only: bool,
+    ) -> Option<&'db Member> {
+        // The members of one owner are mostly of one file, and there are few
+        // files with such a field at all.
+        let mut file: Option<(FileId, Option<&'db FileFacts>)> = None;
+        for function in self.members_of_owner(owner).iter() {
+            if file.is_none_or(|(file_id, _)| file_id != function.file_id) {
+                let facts = self.file_facts_of(function.file_id);
+                let facts = facts.filter(|facts| facts.has_self_member(name));
+                file = Some((function.file_id, facts));
+            }
+            let Some((_, Some(facts))) = file else {
+                continue;
+            };
+            if let Some(function) = facts.member_by_id(&function.id)
+                && (function.is_method || !methods_only)
+                && let Some(closure) = function.value_syntax
+                && let Some(member) = facts.self_member_of_closure(closure, name)
+            {
+                return Some(member);
+            }
+        }
+        None
+    }
+
+    /// The member that `prefix_ty.key` reaches when the prefix is a named type or a table.
+    fn member_of_type(
+        &self,
+        prefix_ty: &LuaType,
+        owner: &SemanticId,
+        member_use: &MemberUse,
+        name: &str,
+    ) -> Option<ResolvedMember> {
+        // A named type -> its `@field` members (cross-file, e.g. `c.secret` where c: C).
+        // Also look up the runtime value declaration for that type (`---@class Game` + `local Game = {}`),
+        // otherwise dot access like `game.add` cannot resolve `function Game:add()`.
+        let type_id = match prefix_ty {
+            LuaType::Ref(id) | LuaType::Def(id) => Some(id),
+            LuaType::Generic(generic) => Some(generic.get_base_type_id_ref()),
+            LuaType::TplRef(tpl) => match tpl.get_constraint() {
+                Some(LuaType::Ref(id)) | Some(LuaType::Def(id)) => Some(id),
+                Some(LuaType::Generic(generic)) => Some(generic.get_base_type_id_ref()),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(id) = type_id
+            && let Some(def) = self.type_def_of(id)
+        {
+            // Class types also consider runtime implementations (`---@class Game` + `local Game = {}` +
+            // `function Game:add()`); enums/aliases only look at the `@field` surface to avoid
+            // treating fields in enum implementations as valid members.
+            let owners = if def.kind == TypeDefKind::Class {
+                self.analysis().resolve_owner_set(def.id.clone())
+            } else {
+                vec![def.id.clone()]
+            };
+            for resolved in owners {
+                if let Some(member_ref) = self
+                    .members_of_owner_key(&resolved, &member_use.key)
+                    .first()
+                {
+                    return Some(self.resolved_member(
+                        Some(member_ref.id.clone()),
+                        Some(member_ref.file_id),
+                        owner.clone(),
+                        member_use,
+                    ));
+                }
+                // Runtime members from `self.x = ...` in method bodies: attach members on the implicit self parameter
+                // to the class/runtime owner of that method (fields assigned in `function T:init`,
+                // then `p.x` from a `T` instance should resolve).
+                if let Some(member) = self.self_member_of_functions(&resolved, name, false) {
+                    return Some(self.resolved_member(
+                        Some(member.id()),
+                        Some(member.file_id),
+                        owner.clone(),
+                        member_use,
+                    ));
+                }
+            }
+            // Alias types have no `@field` surface of their own. Resolve through the alias
+            // target so `---@type SomeAlias` values can still find class/table members.
+            if def.kind == TypeDefKind::Alias
+                && let Some(info) = self.member_info(prefix_ty, &member_use.key)
+                && let Some(member_id) = info.id
+            {
+                let file_id = match &member_id {
+                    SemanticId::Member(key) => Some(key.file_id),
+                    _ => None,
+                };
+                return Some(self.resolved_member(
+                    Some(member_id),
+                    file_id,
+                    owner.clone(),
+                    member_use,
+                ));
+            }
+        }
+
+        // An anonymous table (TableConst) -> its table-field members.
+        // Handles the `y` in `T.x.y` after `local T = { x = { y = 1 } }`.
+        if let LuaType::TableConst(in_field) = prefix_ty {
+            let table_owner = SemanticId::member(in_field.file_id, in_field.value);
+            let mut table_owners = vec![table_owner];
+            // TableConst for named local tables (`local checker = { ... }`) must also resolve
+            // members like `function checker:is_player()`, not only the synthetic owner of anonymous tables.
+            if let Some(decl) = self
+                .file_facts_of(in_field.file_id)
+                .and_then(|facts| facts.decl_by_value_range(in_field.value))
+            {
+                table_owners.push(decl.id());
+            }
+            for table_owner in table_owners {
+                if let Some(member) = self
+                    .members_of_owner_key(&table_owner, &member_use.key)
+                    .first()
+                {
+                    return Some(self.resolved_member(
+                        Some(member.id.clone()),
+                        Some(member.file_id),
+                        owner.clone(),
+                        member_use,
+                    ));
+                }
+                // Runtime members defined by `self.x = ...` in that table's method bodies are also attached to the table.
+                if let Some(member) = self.self_member_of_functions(&table_owner, name, true) {
+                    return Some(self.resolved_member(
+                        Some(member.id()),
+                        Some(member.file_id),
+                        owner.clone(),
+                        member_use,
+                    ));
+                }
+            }
+        }
+        None
+    }
+
     pub(crate) fn resolve_member_impl(&self, index_expr: &LuaIndexExpr) -> Option<ResolvedMember> {
         let member_use = self.member_use(index_expr.get_syntax_id())?;
         let owner = member_use.owner.clone()?;
@@ -1097,7 +1268,7 @@ impl<'db> SemanticModel<'db> {
                     }
                     ty
                 })
-                .map(without_nil_component)
+                .map(known_component)
         });
         let module_owner = LazyCell::new(|| self.require_module_owner(index_expr));
 
@@ -1127,7 +1298,7 @@ impl<'db> SemanticModel<'db> {
                     }));
             if !prefer_typed && let Some(member) = same_file_member {
                 return Some(self.resolved_member(
-                    Some(member.id.clone()),
+                    Some(member.id()),
                     Some(self.view.file_id()),
                     owner,
                     member_use,
@@ -1142,7 +1313,7 @@ impl<'db> SemanticModel<'db> {
             && let Some(def) = facts.type_def_by_name(&prefix_text)
             && let Some(member_id) = facts
                 .field_members_of_type(&def.id, &name)
-                .map(|member| member.id.clone())
+                .map(|member| member.id())
         {
             return Some(self.resolved_member(
                 Some(member_id),
@@ -1152,158 +1323,11 @@ impl<'db> SemanticModel<'db> {
             ));
         }
 
-        // 3. Prefix type is a named type -> its `@field` members (cross-file, e.g. `c.secret` where c: C).
-        //    Also look up the runtime value declaration for that type (`---@class Game` + `local Game = {}`),
-        //    otherwise dot access like `game.add` cannot resolve `function Game:add()`.
-        if let Some(prefix_ty) = prefix_ty.as_ref() {
-            let type_id = match prefix_ty {
-                LuaType::Ref(id) | LuaType::Def(id) => Some(id),
-                LuaType::Generic(generic) => Some(generic.get_base_type_id_ref()),
-                LuaType::TplRef(tpl) => match tpl.get_constraint() {
-                    Some(LuaType::Ref(id)) | Some(LuaType::Def(id)) => Some(id),
-                    Some(LuaType::Generic(generic)) => Some(generic.get_base_type_id_ref()),
-                    _ => None,
-                },
-                _ => None,
-            };
-            if let Some(id) = type_id
-                && let Some(def) = self.type_def_of(id)
-            {
-                // Class types also consider runtime implementations (`---@class Game` + `local Game = {}` +
-                // `function Game:add()`); enums/aliases only look at the `@field` surface to avoid
-                // treating fields in enum implementations as valid members.
-                let owners = if def.kind == TypeDefKind::Class {
-                    self.analysis().resolve_owner_set(def.id.clone())
-                } else {
-                    vec![def.id.clone()]
-                };
-                for resolved in owners {
-                    if let Some(member_ref) = self
-                        .members_of_owner_key(&resolved, &member_use.key)
-                        .first()
-                    {
-                        return Some(self.resolved_member(
-                            Some(member_ref.id.clone()),
-                            Some(member_ref.file_id),
-                            owner,
-                            member_use,
-                        ));
-                    }
-                    // Runtime members from `self.x = ...` in method bodies: attach members on the implicit self parameter
-                    // to the class/runtime owner of that method (fields assigned in `function T:init`,
-                    // then `p.x` from a `T` instance should resolve).
-                    for method_ref in self.members_of_owner(&resolved).iter() {
-                        let Some(method_facts) = self.file_facts_of(method_ref.file_id) else {
-                            continue;
-                        };
-                        let Some(method_member) = method_facts.member_by_id(&method_ref.id) else {
-                            continue;
-                        };
-                        let Some(closure_syntax) = method_member.value_syntax else {
-                            continue;
-                        };
-                        let Some(self_decl) = method_facts
-                            .decls
-                            .iter()
-                            .find(|d| d.name == "self" && d.owner_syntax == Some(closure_syntax))
-                        else {
-                            continue;
-                        };
-                        let self_members = method_facts
-                            .members_of_owner_named(&self_decl.id, name.as_str())
-                            .collect::<Vec<_>>();
-                        if let Some(self_member_ref) = self_members.into_iter().next() {
-                            let file_id = match &self_member_ref.id {
-                                SemanticId::Member(key) => Some(key.file_id),
-                                _ => None,
-                            };
-                            return Some(self.resolved_member(
-                                Some(self_member_ref.id.clone()),
-                                file_id,
-                                owner,
-                                member_use,
-                            ));
-                        }
-                    }
-                }
-                // Alias types have no `@field` surface of their own. Resolve through the alias
-                // target so `---@type SomeAlias` values can still find class/table members.
-                if def.kind == TypeDefKind::Alias
-                    && let Some(info) = self.member_info(prefix_ty, &member_use.key)
-                    && let Some(member_id) = info.id
-                {
-                    let file_id = match &member_id {
-                        SemanticId::Member(key) => Some(key.file_id),
-                        _ => None,
-                    };
-                    return Some(self.resolved_member(Some(member_id), file_id, owner, member_use));
-                }
-            }
-        }
-
-        // 3.5 Prefix type is an anonymous table (TableConst) -> its table-field members.
-        //     Handles the `y` in `T.x.y` after `local T = { x = { y = 1 } }`.
-        if let Some(LuaType::TableConst(in_field)) = prefix_ty.as_ref() {
-            let table_owner = SemanticId::member(in_field.file_id, in_field.value);
-            let mut table_owners = vec![table_owner];
-            // TableConst for named local tables (`local checker = { ... }`) must also resolve
-            // members like `function checker:is_player()`, not only the synthetic owner of anonymous tables.
-            if let Some(decl) = self
-                .file_facts_of(in_field.file_id)
-                .and_then(|facts| facts.decl_by_value_range(in_field.value))
-            {
-                table_owners.push(decl.id.clone());
-            }
-            for table_owner in table_owners {
-                if let Some(member) = self
-                    .members_of_owner_key(&table_owner, &member_use.key)
-                    .first()
-                {
-                    return Some(self.resolved_member(
-                        Some(member.id.clone()),
-                        Some(member.file_id),
-                        owner,
-                        member_use,
-                    ));
-                }
-                // Runtime members defined by `self.x = ...` in that table's method bodies are also attached to the table.
-                for method_ref in self.members_of_owner(&table_owner).iter() {
-                    let Some(method_facts) = self.file_facts_of(method_ref.file_id) else {
-                        continue;
-                    };
-                    let Some(method_member) = method_facts.member_by_id(&method_ref.id) else {
-                        continue;
-                    };
-                    if !method_member.is_method {
-                        continue;
-                    }
-                    let Some(closure_syntax) = method_member.value_syntax else {
-                        continue;
-                    };
-                    let Some(self_decl) = method_facts
-                        .decls
-                        .iter()
-                        .find(|d| d.name == "self" && d.owner_syntax == Some(closure_syntax))
-                    else {
-                        continue;
-                    };
-                    let self_members = method_facts
-                        .members_of_owner_named(&self_decl.id, name.as_str())
-                        .collect::<Vec<_>>();
-                    if let Some(self_member_ref) = self_members.into_iter().next() {
-                        let file_id = match &self_member_ref.id {
-                            SemanticId::Member(key) => Some(key.file_id),
-                            _ => None,
-                        };
-                        return Some(self.resolved_member(
-                            Some(self_member_ref.id.clone()),
-                            file_id,
-                            owner,
-                            member_use,
-                        ));
-                    }
-                }
-            }
+        // 3. The type of the prefix.
+        if let Some(prefix_ty) = prefix_ty.as_ref()
+            && let Some(found) = self.member_of_type(prefix_ty, &owner, member_use, &name)
+        {
+            return Some(found);
         }
 
         // 4. Cross-file runtime members + require module export members.
@@ -1362,7 +1386,7 @@ impl<'db> SemanticModel<'db> {
                     .and_then(|facts| facts.member_definition(&member.id))
                 {
                     let mut member = member.clone();
-                    member.id = def.id.clone();
+                    member.id = def.id();
                     consider(&def.owner, &member, def);
                 }
             }
@@ -1389,6 +1413,19 @@ impl<'db> SemanticModel<'db> {
                 owner,
                 member_use,
             ));
+        }
+
+        // `self.timer = { Other = 1 }`, later `self.timer = NewTimer()`: the literal does not have
+        // the member, the one other type may.
+        if let Some(LuaType::Union(union)) = prefix_ty.as_ref() {
+            let mut others = union
+                .iter()
+                .filter(|part| !matches!(part, LuaType::TableConst(_)));
+            if let (Some(part), None) = (others.next(), others.next())
+                && let Some(found) = self.member_of_type(part, &owner, member_use, &name)
+            {
+                return Some(found);
+            }
         }
 
         // Inherited/cross-class members: `member_info` projects along parent types, enabled only for class types;
@@ -1475,7 +1512,7 @@ impl<'db> SemanticModel<'db> {
                 let name = name_expr.get_name_text()?;
                 let decl =
                     facts.find_visible_decl_before_offset(&name, name_expr.get_position())?;
-                Some(decl.id.clone())
+                Some(decl.id())
             }
             _ => Some(member.id.clone()),
         }
@@ -1572,11 +1609,12 @@ fn member_surface_is_enumerable(ty: &LuaType) -> bool {
 }
 
 /// `T|nil` / `T?` -> `T` for member resolution: indexing nil is an error anyway, so the
-/// member (definition, highlight, hover) comes from the non-nil part. Only-nil stays as is.
-fn without_nil_component(ty: LuaType) -> LuaType {
+/// member (definition, highlight, hover) comes from the non-nil part. So it does from the
+/// known part of `T|unknown`, a field with a write that could not be worked out.
+fn known_component(ty: LuaType) -> LuaType {
     if !matches!(ty, LuaType::Union(_)) {
         return ty;
     }
-    let filtered = ty.filter_components(|component| !component.is_nil());
-    if filtered.is_never() { ty } else { filtered }
+    let known = ty.filter_components(|part| !matches!(part, LuaType::Nil | LuaType::Unknown));
+    if known.is_never() { ty } else { known }
 }

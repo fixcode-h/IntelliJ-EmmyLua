@@ -15,6 +15,7 @@ pub use loader::{LuaFileInfo, load_workspace_files, read_file_with_encoding};
 use lsp_types::Uri;
 use rowan::NodeCache;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 pub use virtual_url::VirtualUrlGenerator;
 
@@ -29,6 +30,8 @@ pub struct Vfs {
     path_map: HashMap<PathBuf, FileId>,
     emmyrc: Option<Arc<Emmyrc>>,
     node_cache: NodeCache,
+    /// See `rebuilt_tree_bytes`.
+    rebuilt: AtomicUsize,
 }
 
 impl Default for Vfs {
@@ -47,6 +50,7 @@ impl Vfs {
             path_map: HashMap::new(),
             emmyrc: None,
             node_cache: NodeCache::default(),
+            rebuilt: AtomicUsize::new(0),
         }
     }
 
@@ -95,36 +99,14 @@ impl Vfs {
         path: Option<PathBuf>,
         text: String,
     ) {
-        let index = file_id.id as usize;
-        if file_id.id >= self.next_file_id {
-            self.next_file_id = file_id.id + 1;
-        }
-
-        if index < self.files.len() {
-            let old_uri = self.files[index].uri.clone();
-            let old_path = self.files[index].path.clone();
-            if let Some(uri) = old_uri {
-                self.uri_map.remove(&uri);
-            }
-            if let Some(path) = old_path {
-                self.path_map.remove(&path);
-            }
-        }
-
         let line_index = Arc::new(LineIndex::parse(&text));
         let tree = self.emmyrc.as_ref().map(|emmyrc| {
             let parse_config = emmyrc.get_parse_config(&mut self.node_cache);
             Arc::new(LuaParser::parse(&text, parse_config))
         });
-        self.insert_parsed(file_id, uri, path, text, line_index, tree);
+        self.insert(FileData::new(file_id, uri, path, text, line_index, tree));
     }
 
-    /// Insert many files, parsing them in parallel (IntelliJ-EmmyLua: the
-    /// workspace load used to parse every file one by one).
-    ///
-    /// Each rayon job parses with its own `NodeCache`, so syntax nodes are only
-    /// shared between files parsed by the same job; the shared cache is still
-    /// used for single-file updates.
     /// IntelliJ-EmmyLua: copies every file's text and line index into fresh
     /// allocations (see `SemanticDatabase::compact_indexes`). Returns the
     /// old and the new text of each file, for the facts that share it.
@@ -140,6 +122,12 @@ impl Vfs {
         copied
     }
 
+    /// Insert many files, parsing them in parallel (IntelliJ-EmmyLua: the
+    /// workspace load used to parse every file one by one).
+    ///
+    /// Each rayon job parses with its own `NodeCache`, so syntax nodes are only
+    /// shared between files parsed by the same job; the shared cache is still
+    /// used for single-file updates.
     pub(crate) fn insert_many(
         &mut self,
         inserts: Vec<(FileId, Option<Uri>, Option<PathBuf>, String)>,
@@ -166,66 +154,40 @@ impl Vfs {
                         let parse_config = emmyrc.get_parse_config(node_cache);
                         Arc::new(LuaParser::parse(&text, parse_config))
                     });
-                    (file_id, uri, path, text, line_index, tree)
+                    FileData::new(file_id, uri, path, text, line_index, tree)
                 },
             )
             .collect();
-        for (file_id, uri, path, text, line_index, tree) in parsed {
-            self.insert_parsed(file_id, uri, path, text, line_index, tree);
+        self.files.reserve(parsed.len());
+        for file in parsed {
+            self.insert(file);
         }
     }
 
-    fn insert_parsed(
-        &mut self,
-        file_id: FileId,
-        uri: Option<Uri>,
-        path: Option<PathBuf>,
-        text: String,
-        line_index: Arc<LineIndex>,
-        tree: Option<Arc<LuaSyntaxTree>>,
-    ) {
+    fn insert(&mut self, file: FileData) {
+        let file_id = file.file_id;
         let index = file_id.id as usize;
-        if file_id.id >= self.next_file_id {
-            self.next_file_id = file_id.id + 1;
-        }
-
-        if index < self.files.len() {
-            let old_uri = self.files[index].uri.clone();
-            let old_path = self.files[index].path.clone();
-            if let Some(uri) = old_uri {
-                self.uri_map.remove(&uri);
+        self.next_file_id = self.next_file_id.max(file_id.id + 1);
+        if let Some(old) = self.files.get(index) {
+            if let Some(uri) = &old.uri {
+                self.uri_map.remove(uri);
             }
-            if let Some(path) = old_path {
-                self.path_map.remove(&path);
+            if let Some(path) = &old.path {
+                self.path_map.remove(path);
             }
-        }
-
-        let file_data = FileData::new(file_id, uri, path, text, line_index, tree);
-        if index < self.files.len() {
-            self.files[index] = file_data;
-        } else if index == self.files.len() {
-            self.files.push(file_data);
         } else {
-            self.files.resize_with(index, || {
-                FileData::new(
-                    FileId::VIRTUAL,
-                    None,
-                    None,
-                    "",
-                    Arc::new(LineIndex::parse("")),
-                    None,
-                )
+            self.files.resize_with(index + 1, || {
+                let line_index = Arc::new(LineIndex::parse(""));
+                FileData::new(FileId::VIRTUAL, None, None, "", line_index, None)
             });
-            self.files.push(file_data);
         }
-
-        let file = &self.files[index];
         if let Some(uri) = &file.uri {
             self.uri_map.insert(uri.clone(), file_id);
         }
         if let Some(path) = &file.path {
             self.path_map.insert(path.clone(), file_id);
         }
+        self.files[index] = file;
     }
 
     pub(crate) fn remove(&mut self, file_id: FileId) {
@@ -323,9 +285,16 @@ impl Vfs {
             let emmyrc = self.parse_emmyrc();
             let mut node_cache = NodeCache::default();
             let parse_config = emmyrc.get_parse_config(&mut node_cache);
+            self.rebuilt.fetch_add(file.text.len(), Ordering::Relaxed);
             Arc::new(LuaParser::parse(&file.text, parse_config))
         });
         Some(tree.as_ref())
+    }
+
+    /// Source size of the files whose released tree was parsed again since the last
+    /// `release_syntax_trees`. A tree takes about twenty times the size of its source.
+    pub(crate) fn rebuilt_tree_bytes(&self) -> usize {
+        self.rebuilt.load(Ordering::Relaxed)
     }
 
     /// The configuration files are parsed with.
@@ -346,6 +315,7 @@ impl Vfs {
         }
         // The shared cache holds a reference to every node it has interned.
         self.node_cache = NodeCache::default();
+        self.rebuilt = AtomicUsize::new(0);
         released
     }
 

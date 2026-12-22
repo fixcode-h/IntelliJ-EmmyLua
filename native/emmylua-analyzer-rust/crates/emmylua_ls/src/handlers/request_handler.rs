@@ -10,8 +10,8 @@ use lsp_types::request::{
     GotoDefinition, GotoImplementation, HoverRequest, InlayHintRequest, InlayHintResolveRequest,
     InlineValueRequest, OnTypeFormatting, PrepareRenameRequest, RangeFormatting, References,
     Rename, Request as LspRequest, ResolveCompletionItem, SelectionRangeRequest,
-    SemanticTokensFullRequest, SignatureHelpRequest, WorkspaceDiagnosticRequest,
-    WorkspaceSymbolRequest,
+    SemanticTokensFullRequest, SignatureHelpRequest, TypeHierarchyPrepare, TypeHierarchySubtypes,
+    TypeHierarchySupertypes, WorkspaceDiagnosticRequest, WorkspaceSymbolRequest,
 };
 
 use crate::{
@@ -53,6 +53,10 @@ use super::{
     rename::{on_prepare_rename_handler, on_rename_handler},
     semantic_token::on_semantic_token_handler,
     signature_helper::on_signature_helper_handler,
+    type_hierarchy::{
+        on_prepare_type_hierarchy_handler, on_type_hierarchy_subtypes_handler,
+        on_type_hierarchy_supertypes_handler,
+    },
     workspace_symbol::on_workspace_symbol_handler,
 };
 
@@ -148,6 +152,9 @@ pub async fn on_request_handler(
         CallHierarchyPrepare => on_prepare_call_hierarchy_handler,
         CallHierarchyIncomingCalls => on_incoming_calls_handler,
         CallHierarchyOutgoingCalls => on_outgoing_calls_handler,
+        TypeHierarchyPrepare => on_prepare_type_hierarchy_handler,
+        TypeHierarchySupertypes => on_type_hierarchy_supertypes_handler,
+        TypeHierarchySubtypes => on_type_hierarchy_subtypes_handler,
         DocumentDiagnosticRequest => on_pull_document_diagnostic,
         WorkspaceDiagnosticRequest => on_pull_workspace_diagnostic,
     });

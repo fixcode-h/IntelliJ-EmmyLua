@@ -777,8 +777,7 @@ class LuaDebugTools(
         val filter = args.string("filter")?.takeIf { it.isNotBlank() }
         // 不带 cursor 时取最后 200 条（和 UEToVS 一样），带上次的 next 只取新增
         val page = b.getOutput(sessionId, cursor, if (cursor == 0L) 200 else 1000)
-        val entries = page.entries.let { if (cursor == 0L) it.takeLast(200) else it }
-            .filter { filter == null || it.text.contains(filter, ignoreCase = true) }
+        val entries = page.entries.filter { filter == null || it.text.contains(filter, ignoreCase = true) }
         val (items, truncated) = ResultJson.fitTail(entries, maxChars) { ResultJson.output(it) }
         val m = obj("count" to items.size, "truncated" to truncated)
         m["count"] = items.size

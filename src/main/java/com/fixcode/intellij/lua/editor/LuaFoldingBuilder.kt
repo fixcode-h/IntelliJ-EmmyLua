@@ -1,6 +1,6 @@
 package com.fixcode.intellij.lua.editor
 
-import com.fixcode.intellij.lua.lsp.LuaSelectionRangeHandler
+import com.fixcode.intellij.lua.lsp.EmmyLuaClient
 import com.intellij.codeInsight.folding.CodeFoldingSettings
 import com.intellij.lang.ASTNode
 import com.intellij.lang.folding.CustomFoldingBuilder
@@ -62,12 +62,11 @@ class LuaFoldingBuilder : CustomFoldingBuilder() {
     /** 向 emmylua_ls 要 foldingRange；服务器没起来、不支持或超时返回 null。 */
     private fun fetch(file: PsiFile): List<FoldingRange>? {
         val vf = file.virtualFile ?: return null
-        val item = LuaSelectionRangeHandler.runningServer(file.project) ?: return null
-        val provider = item.serverCapabilities?.foldingRangeProvider ?: return null
-        if (provider.isLeft && provider.left != true) return null
-        val server = item.server ?: return null
-        val params = FoldingRangeRequestParams(TextDocumentIdentifier(item.serverWrapper.toUriString(vf)))
-        val ranges = LuaSelectionRangeHandler.await(server.textDocumentService.foldingRange(params), TIMEOUT_MS) ?: return null
+        val ranges = EmmyLuaClient.getInstance(file.project).ask(file, TIMEOUT_MS) { item ->
+            val provider = item.serverCapabilities?.foldingRangeProvider
+            if (provider == null || provider.isLeft && provider.left != true) return@ask null
+            item.server.textDocumentService.foldingRange(FoldingRangeRequestParams(TextDocumentIdentifier(item.serverWrapper.toUriString(vf))))
+        } ?: return null
         file.putUserData(LAST_RANGES, ranges)
         return ranges
     }

@@ -611,7 +611,9 @@ class LuaCodeTools(
         val all = b.luaFiles()
         val byPath = HashMap<String, FileCtx>()
         for (f in all) byPath[norm(f.path)] = FileCtx(f, LuaSymbols.moduleName(f.path, bases))
-        val result = all.filter { !it.library }.map { f -> byPath.getValue(norm(f.path)).let { it to LuaSymbols.textDeclarations(b.readText(f)) } }
+        // 每次都整个项目读一遍，各核分着读；结果仍按文件顺序
+        val result = all.filter { !it.library }.parallelStream()
+            .map { f -> byPath.getValue(norm(f.path)) to LuaSymbols.textDeclarations(b.readText(f)) }.toList()
         return ProjectIndex(result, byPath, bases, 0, 0, emptyList())
     }
 
@@ -623,13 +625,17 @@ class LuaCodeTools(
                 chunk.forEach { ctx -> onSkip(); result += ctx to LuaSymbols.textDeclarations(b.readText(ctx.file)) }
                 continue
             }
-            val futures = chunk.map { it to b.documentSymbols(it.file) }
-            for ((ctx, future) in futures) {
+            // 第一次查要问几千个文件：回包到了就在线程池里读文本、认声明，这里只按顺序收
+            val futures = chunk.map { ctx ->
+                val symbols = b.documentSymbols(ctx.file)
+                Triple(ctx, symbols, symbols.thenApplyAsync { found -> found?.let { scanned(b, ctx, it) } })
+            }
+            for ((ctx, request, future) in futures) {
                 val left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).coerceAtLeast(1)
-                val symbols = try {
+                val scanned = try {
                     future.get(minOf(left, timeouts.requestMillis), TimeUnit.MILLISECONDS)
                 } catch (e: TimeoutException) {
-                    future.cancel(true); onSkip(); result += ctx to LuaSymbols.textDeclarations(b.readText(ctx.file)); continue
+                    request.cancel(true); onSkip(); result += ctx to LuaSymbols.textDeclarations(b.readText(ctx.file)); continue
                 } catch (e: ExecutionException) {
                     // 请求本身失败不是「没索引到」：不进等待、也不会被记成不收，算进跳过的，note 里会说结果不全；这次按文本认
                     onSkip(); result += ctx to LuaSymbols.textDeclarations(b.readText(ctx.file)); continue
@@ -637,17 +643,22 @@ class LuaCodeTools(
                     Thread.currentThread().interrupt()
                     throw ToolException("cancelled", "调用被客户端取消。")
                 }
-                if (symbols == null) { notYet += ctx; continue }
-                val text = b.readText(ctx.file)
-                val lsp = LuaSymbols.declarations(symbols, text)
-                // emmylua_ls 不列表外赋值（M.Foo = function、M.x = 1），按文本补上
-                val decls = LuaSymbols.merge(lsp, LuaSymbols.textDeclarations(text))
-                // 服务器给了空表、文件却不空：多半是还没索引到，别缓存
-                if (symbols.isNotEmpty() || lsp.isNotEmpty()) cache[norm(ctx.file.path)] = CachedFile(ctx.file.stamp, decls)
-                result += ctx to decls
+                if (scanned == null) { notYet += ctx; continue }
+                if (scanned.complete) cache[norm(ctx.file.path)] = CachedFile(ctx.file.stamp, scanned.decls)
+                result += ctx to scanned.decls
             }
         }
         return notYet
+    }
+
+    /** [complete] 为假：服务器给了空表、文件却不空，多半是还没索引到，别缓存。 */
+    private class Scanned(val decls: List<LuaDecl>, val complete: Boolean)
+
+    private fun scanned(b: LuaCodeBackend, ctx: FileCtx, symbols: List<DocSymbol>): Scanned {
+        val text = b.readText(ctx.file)
+        val lsp = LuaSymbols.declarations(symbols, text)
+        // emmylua_ls 不列表外赋值（M.Foo = function、M.x = 1），按文本补上
+        return Scanned(LuaSymbols.merge(lsp, LuaSymbols.textDeclarations(text)), symbols.isNotEmpty() || lsp.isNotEmpty())
     }
 
     /** 等索引时睡一会儿；客户端取消时中断。 */

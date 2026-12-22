@@ -3,10 +3,10 @@ use emmylua_parser::{
     LuaAstNode, LuaDocNameType, LuaSyntaxKind, LuaSyntaxNode, LuaSyntaxToken, LuaTokenKind,
 };
 use lsp_types::{DocumentHighlight, DocumentHighlightKind};
-use rowan::NodeOrToken;
+use rowan::{NodeOrToken, TextRange};
 
 use crate::handlers::common::{
-    decl_reference_ranges, member_reference_ranges, type_def_reference_ranges,
+    decl_reference_ranges, indexed_member_ranges, member_name, member_uses_in, type_def_uses_in,
 };
 
 pub fn highlight_tokens(
@@ -20,10 +20,16 @@ pub fn highlight_tokens(
         if let Some(name) = name_type.get_name_text()
             && let Some(def) = model.resolve_type_def(&name)
         {
-            for (file_id, range) in type_def_reference_ranges(db, &def, true) {
-                if file_id != model.file_id() {
-                    continue;
-                }
+            let definitions = model
+                .file_facts()
+                .into_iter()
+                .flat_map(|facts| facts.type_defs.iter())
+                .filter(|other| other.id == def.id)
+                .map(|other| other.name_range);
+            let uses = type_def_uses_in(model, &def)
+                .into_iter()
+                .map(|(range, _)| range);
+            for range in definitions.chain(uses) {
                 push_highlight(
                     model,
                     db,
@@ -44,10 +50,7 @@ pub fn highlight_tokens(
             match &decl {
                 SemanticId::Decl(_) => highlight_decl_references(model, db, &decl, &mut result),
                 SemanticId::Member(_) => {
-                    for (file_id, range) in member_reference_ranges(db, &decl, true) {
-                        if file_id != model.file_id() {
-                            continue;
-                        }
+                    for range in member_ranges_in(model, db, &decl) {
                         push_highlight(model, db, range, None, &mut result);
                     }
                 }
@@ -191,7 +194,7 @@ fn highlight_node_keywords(
 fn push_highlight(
     model: &SemanticModel<'_>,
     db: &SemanticDatabase,
-    range: rowan::TextRange,
+    range: TextRange,
     kind: Option<DocumentHighlightKind>,
     result: &mut Vec<DocumentHighlight>,
 ) {
@@ -208,4 +211,23 @@ fn push_highlight(
         range: lsp_range,
         kind,
     });
+}
+
+/// Where the model's file declares or uses the field that `member` declares.
+fn member_ranges_in(
+    model: &SemanticModel<'_>,
+    db: &SemanticDatabase,
+    member: &SemanticId,
+) -> Vec<TextRange> {
+    let declarations = model.declarations_of_member(member);
+    let mut out: Vec<TextRange> = declarations
+        .iter()
+        .flat_map(|declaration| indexed_member_ranges(db, declaration, true))
+        .filter(|(file_id, _)| *file_id == model.file_id())
+        .map(|(_, range)| range)
+        .collect();
+    if let Some(name) = member_name(model, member) {
+        out.extend(member_uses_in(model, name, &declarations));
+    }
+    out
 }

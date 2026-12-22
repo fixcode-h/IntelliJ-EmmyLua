@@ -30,7 +30,7 @@ class EmmyLuaProgressFeature : LSPProgressFeature() {
     override fun getProgressTaskTitle(title: String): String = super.getProgressTaskTitle(localizedTitle(title))
 
     override fun onProgressBegin(begin: WorkDoneProgressBegin, progressIndicator: ProgressIndicator) {
-        EmmyLuaServerEvents.progressStarted(project, progressIndicator)
+        EmmyLuaServerEvents.getInstance(project).progressStarted(progressIndicator)
         if (begin.title == WorkspaceLoadEstimate.TITLE) startLoad(progressIndicator)
         super.onProgressBegin(begin, progressIndicator)
         loads[progressIndicator]?.let { refresh(progressIndicator, it) }
@@ -43,7 +43,7 @@ class EmmyLuaProgressFeature : LSPProgressFeature() {
             report.percentage?.let { progressIndicator.text = "${serverName()}: ${LuaBundle.message("lsp.progress.diagnose.percent", it)}" }
             // 诊断工作区跑完在 IDEA 通知里说一声；结果在「问题」窗口
             if (report.percentage == 100 && report.message?.trim()?.startsWith("diagnostic") == true) {
-                EmmyLuaServerEvents.diagnoseFinished(project)
+                EmmyLuaServerEvents.getInstance(project).diagnoseFinished()
             }
             return
         }

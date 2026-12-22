@@ -3467,7 +3467,7 @@ return t
                 .expect("facts")
                 .decl_named("value")
                 .expect("value");
-            let ty = model.type_of_decl(&value.id).expect("value type");
+            let ty = model.type_of_decl(&value.id()).expect("value type");
             let member_type = model
                 .member_info(&ty, &LuaMemberKey::Name("x".into()))
                 .expect("member")
@@ -3657,6 +3657,117 @@ return t
                 ),
                 (mismatches, nil_checks),
                 "{value}"
+            );
+        }
+    }
+
+    /// A field first set to `nil` has the types of its other writes, and none of them is a
+    /// promise about the next write; an annotated write is.
+    #[test]
+    fn test_field_first_set_to_nil() {
+        for (writes, use_field, code, expected) in [
+            // It is not always nil.
+            (
+                "self.f = make()",
+                "if self.f then end",
+                DiagnosticCode::UnnecessaryIf,
+                0,
+            ),
+            (
+                "self.f = arg",
+                "if self.f then end",
+                DiagnosticCode::UnnecessaryIf,
+                0,
+            ),
+            ("", "if self.f then end", DiagnosticCode::UnnecessaryIf, 1),
+            // Its members are there, nil or not.
+            (
+                "self.f = make()",
+                "take(self.f.name)",
+                DiagnosticCode::ParamTypeMismatch,
+                0,
+            ),
+            (
+                "self.f = make()",
+                "take(self.f.size)",
+                DiagnosticCode::ParamTypeMismatch,
+                1,
+            ),
+            (
+                "self.f = make() self.f = arg",
+                "take(self.f.x)",
+                DiagnosticCode::ParamTypeMismatch,
+                1,
+            ),
+            // Any value can be written to it.
+            (
+                "self.f = 1",
+                "self.f = 'a'",
+                DiagnosticCode::AssignTypeMismatch,
+                0,
+            ),
+            (
+                "---@type integer\n self.f = 1",
+                "self.f = 'a'",
+                DiagnosticCode::AssignTypeMismatch,
+                1,
+            ),
+        ] {
+            let source = format!(
+                r#"
+                ---@class Item
+                ---@field name string
+                ---@field size integer
+                ---@return Item
+                local function make() end
+                ---@param s string
+                local function take(s) end
+
+                local M = {{}}
+                function M:Ctor()
+                    self.f = nil
+                end
+                function M:Set(arg)
+                    {writes}
+                end
+                function M:Use(arg)
+                    {use_field}
+                end
+                return M
+                "#
+            );
+            let diagnostics = check_source(&source);
+            assert_eq!(
+                count_by_code(&diagnostics, code),
+                expected,
+                "{writes} / {use_field}: {diagnostics:#?}"
+            );
+        }
+    }
+
+    /// An inferred field can be cleared; one with another type still does not fit.
+    #[test]
+    fn test_inferred_field_can_be_cleared() {
+        for (value, expected) in [("maybe()", 0), ("maybe_text()", 1)] {
+            let source = format!(
+                r#"
+                ---@return integer?
+                local function maybe() end
+                ---@return string?
+                local function maybe_text() end
+
+                local M = {{ time = 0 }}
+                function M:Set()
+                    self.time = {value}
+                end
+                return M
+                "#
+            );
+            let diagnostics = check_source(&source);
+            assert_eq!(
+                count_by_code(&diagnostics, DiagnosticCode::AssignTypeMismatch),
+                expected,
+                "{value}: {diagnostics:#?}"
             );
         }
     }

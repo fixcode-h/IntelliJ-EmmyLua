@@ -188,8 +188,8 @@ impl SemanticDatabase {
                     facts,
                     uses,
                     has_uses,
-                    exports: heap_of(cache.exports.as_ref()),
-                    references: heap_of(cache.references.as_ref()),
+                    exports: heap_of(&cache.exports),
+                    references: heap_of(&cache.references),
                 };
                 Some((file_id, cache.workspace_id, stats))
             })
@@ -299,17 +299,13 @@ impl SemanticDatabase {
             ),
             section(
                 "referenceIndex",
-                index
-                    .references
-                    .values()
-                    .map(|references| references.memory_bytes())
-                    .sum(),
-                index.references.len(),
+                self.reference_index.users.memory_bytes(),
+                self.reference_index.users.len(),
             ),
             section(
                 "dependencyIndex",
-                map_heap(&self.dependency_index),
-                self.dependency_index.len(),
+                self.reference_index.dependents.memory_bytes(),
+                self.reference_index.dependents.len(),
             ),
         ];
         MemoryReport {

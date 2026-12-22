@@ -157,11 +157,10 @@ fn add_desc_types_by_prefix(
     let mut file_ids = builder.semantic_model.main_workspace_file_ids();
     file_ids.sort();
     for file_id in file_ids {
-        let model = builder.semantic_model.model_for(file_id);
-        let Some(exports) = model.file_exports_current() else {
+        let Some(facts) = builder.semantic_model.file_facts_of(file_id) else {
             continue;
         };
-        for def in exports.types.iter() {
+        for def in facts.type_defs.iter() {
             if def.flags.meta {
                 continue;
             }
@@ -205,19 +204,17 @@ fn add_desc_globals(builder: &mut CompletionBuilder, seen: &mut HashSet<String>)
     let mut file_ids = builder.semantic_model.file_ids();
     file_ids.sort();
     for file_id in file_ids {
-        let model = builder.semantic_model.model_for(file_id);
-
-        let Some(exports) = model.file_exports_current() else {
+        let Some(facts) = builder.semantic_model.file_facts_of(file_id) else {
             continue;
         };
-        for global in exports.globals.iter() {
+        for global in facts.globals() {
             let name = global.name.to_string();
             if !seen.insert(name.clone()) {
                 continue;
             }
             let typ = builder
                 .semantic_model
-                .type_of_decl(&global.decl)
+                .type_of_decl(&global.id())
                 .unwrap_or(emmylua_code_analysis::LuaType::Unknown);
             let kind = if typ.is_const() {
                 CompletionItemKind::CONSTANT

@@ -9,7 +9,7 @@ use tokio::sync::Semaphore;
 
 use emmylua_code_analysis::EmmyLuaAnalysis;
 
-use crate::context::RequestOutcome;
+use crate::context::{RequestOutcome, workspace_diagnostics_enabled};
 
 pub struct AnalysisState {
     inner: Arc<RwLock<EmmyLuaAnalysis>>,
@@ -35,7 +35,15 @@ pub struct AnalysisState {
     /// `wait_for_queued_updates`).
     queued_updates: std::sync::atomic::AtomicUsize,
     updates_applied: tokio::sync::Notify,
+    /// IntelliJ-EmmyLua: a task that releases the trees a search parsed is waiting.
+    release_pending: std::sync::atomic::AtomicBool,
 }
+
+/// Source size of re-parsed files that is worth releasing: their trees take some 50 MB.
+const REBUILT_TREES_LIMIT: usize = 2 << 20;
+
+/// How long re-parsed trees are kept for the next search.
+const REBUILT_TREES_KEPT: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl AnalysisState {
     pub fn new() -> Self {
@@ -55,7 +63,30 @@ impl AnalysisState {
             semantic_tokens: Default::default(),
             queued_updates: Default::default(),
             updates_applied: tokio::sync::Notify::new(),
+            release_pending: Default::default(),
         }
+    }
+
+    /// IntelliJ-EmmyLua: searching the workspace (references, rename) parses the files that
+    /// mention the name again. Called after every request; when their trees have added up,
+    /// they are released a little later. A workspace diagnosis releases its own as it goes.
+    pub fn release_rebuilt_trees_later(self: &Arc<Self>) {
+        use std::sync::atomic::Ordering;
+        let Ok(analysis) = self.inner.try_read() else {
+            return;
+        };
+        if analysis.db.rebuilt_tree_bytes() < REBUILT_TREES_LIMIT
+            || workspace_diagnostics_enabled()
+            || self.release_pending.swap(true, Ordering::AcqRel)
+        {
+            return;
+        }
+        let state = Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(REBUILT_TREES_KEPT).await;
+            state.release_pending.store(false, Ordering::Release);
+            state.release_file_caches(true).await;
+        });
     }
 
     pub fn set_file_open(&self, uri: &lsp_types::Uri, open: bool) {

@@ -2,7 +2,6 @@ mod emmy_gutter_detail_request;
 mod emmy_gutter_request;
 
 use std::str::FromStr;
-use std::sync::Mutex;
 
 use crate::{
     context::{RequestOutcome, ServerContextSnapshot, analysis_query, snapshot_query},
@@ -184,38 +183,39 @@ pub async fn on_emmy_gutter_detail_handler(
         return RequestOutcome::Missing;
     };
     snapshot_query(context.analysis(), cancel_token, move |analysis| {
-        let locations = Mutex::new(Vec::new());
-        analysis.db.parallel_for_each_file(|file_id, model| {
-            let Some(facts) = model.file_facts() else {
-                return;
-            };
-            let Some(document) = model.document(file_id) else {
-                return;
-            };
-            let Some(uri) = document.get_uri() else {
-                return;
-            };
-            let mut locations = locations.lock().expect("gutter locations lock");
-            for def in facts.type_defs.iter() {
-                if !model
-                    .base_type_defs(&def.type_decl_id())
-                    .iter()
-                    .any(|base| base.type_decl_id() == type_id)
-                {
-                    continue;
-                }
-                if let Some(lsp_range) = document.to_lsp_range(def.name_range) {
-                    locations.push(GutterLocation {
-                        uri: uri.to_string(),
-                        line: lsp_range.start.line as i32,
-                        kind: GutterKind::Class,
-                    });
-                }
-            }
-        });
-        Some(GutterDetailResponse {
-            locations: locations.into_inner().expect("gutter locations lock"),
-        })
+        let locations = analysis
+            .db
+            .search_files(|model| derived_classes_in(model, &type_id).unwrap_or_default());
+        Some(GutterDetailResponse { locations })
     })
     .await
+}
+
+/// The classes in the model's file that extend `type_id` directly.
+fn derived_classes_in(
+    model: &SemanticModel<'_>,
+    type_id: &LuaTypeDeclId,
+) -> Option<Vec<GutterLocation>> {
+    let derived: Vec<_> = model
+        .file_facts()?
+        .type_defs
+        .iter()
+        .filter(|def| {
+            let bases = model.base_type_defs(&def.type_decl_id());
+            bases.iter().any(|base| base.type_decl_id() == *type_id)
+        })
+        .collect();
+    if derived.is_empty() {
+        return None;
+    }
+    let document = model.document(model.file_id())?;
+    let uri = document.get_uri()?.to_string();
+    let locations = derived.into_iter().filter_map(|def| {
+        Some(GutterLocation {
+            uri: uri.clone(),
+            line: document.to_lsp_range(def.name_range)?.start.line as i32,
+            kind: GutterKind::Class,
+        })
+    });
+    Some(locations.collect())
 }

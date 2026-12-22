@@ -18,7 +18,7 @@ impl Checker for DuplicateRequireChecker {
             return;
         };
         let mut requires: Vec<(TextRange, String)> = Vec::new();
-        for call_expr in chunk.descendants::<LuaCallExpr>() {
+        for call_expr in context.nodes::<LuaCallExpr>() {
             if !call_expr.is_require() || call_expr.get_parent::<LuaIndexExpr>().is_some() {
                 continue;
             }

@@ -21,6 +21,7 @@ mod callable_tests;
 mod guards;
 mod metatable;
 mod receiver;
+mod shared_access;
 
 pub(crate) use metatable::metatable_type_at;
 
@@ -48,7 +49,6 @@ use crate::{
 
 use super::SemanticModel;
 use super::cache::{self, DeclTracePurpose};
-use super::member::find_self_return_cast_member;
 use crate::semantic_model::infer::infer_call_with_bindings;
 use crate::semantic_model::infer::unify::substitute;
 use crate::semantic_model::infer::vm::{binary_type, unary_type, widen_const};
@@ -56,6 +56,8 @@ use crate::signature::LuaSignatureId;
 use guards::{guarded_on_all_paths, literal_comparison, normalize_condition, unparenthesized};
 pub(super) use receiver::LocalTableFlow;
 use receiver::{member_type_after_receiver_assignment, receiver_assignment_keeps_value};
+pub(super) use shared_access::LocalAliases;
+use shared_access::shared_access;
 
 /// Backtracking mode: point queries (within a path) versus branch-merge contributions (unreachable branches do not merge).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -775,9 +777,9 @@ fn member_type_at(
                 let receiver = usage.receiver.as_ref()?;
                 let facts = facts?;
                 facts
-                    .members_of_receiver_key(receiver, &usage.key)
+                    .members_of_receiver_key(receiver.borrowed(), &usage.key)
                     .filter(|candidate| runtime_member_matches_use(facts, candidate, usage))
-                    .filter_map(|candidate| tree.latest_member_assignment(&candidate.id, offset))
+                    .filter_map(|candidate| tree.latest_member_assignment(&candidate.id(), offset))
                     .max_by_key(|(position, _)| *position)
             })
             .or_else(|| tree.latest_member_assignment(member, offset));
@@ -988,8 +990,8 @@ pub(super) fn type_of_expr_at_node(
                     let key = member_key_from_index_expr(model, index_expr)?;
                     model
                         .member_infos_with_key(&prefix_ty, &key)
-                        .into_iter()
-                        .find_map(|info| info.id)
+                        .iter()
+                        .find_map(|info| info.id.clone())
                 })
             {
                 let mut member_ty = if let Some(flow_tree) = model.flow_tree()
@@ -2521,6 +2523,10 @@ fn trace_decl(
     visited: &mut HashSet<FlowId>,
     path: &mut PathState,
 ) -> Option<LuaType> {
+    if crate::crash_context::stack_exhausted() {
+        model.cache.borrow().mark_incomplete();
+        return decl_trace_base(model, decl, purpose, path);
+    }
     // Only nodes on a cycle depend on the visited path. Cache the other states
     // so repeated branches do not walk the same history exponentially often.
     if tree.is_in_cycle(flow_id) {
@@ -2612,6 +2618,15 @@ fn guard_narrowing(
     narrowing
 }
 
+/// Whether the type of `decl` is what an outer query is working out right now.
+fn decl_type_in_progress(model: &SemanticModel, decl: &SemanticId) -> bool {
+    let cache = model.cache.borrow();
+    matches!(
+        cache.decl_type.get(&(model.file_id(), decl.clone())),
+        Some(cache::CacheEntry::InProgress)
+    )
+}
+
 fn trace_decl_uncached(
     model: &SemanticModel,
     decl: &SemanticId,
@@ -2630,7 +2645,18 @@ fn trace_decl_uncached(
     // Set when the walk skipped a merge whose branches leave `decl` alone (below), and
     // consumed on the very next iteration, where the walk lands on the merge's predecessor.
     let mut just_skipped_merge = false;
+    let skips_statements = matches!(
+        purpose,
+        DeclTracePurpose::ReadValue | DeclTracePurpose::ReadContract(_)
+    );
+    let mut declared_at = None;
     let result = 'trace: loop {
+        // Outside a merge, only writes, guards and casts matter: go straight to the next one.
+        if skips_statements && mode == TraceMode::Point && !tree.is_in_cycle(current) {
+            let declared_at =
+                *declared_at.get_or_insert_with(|| decl_owner_syntax_start(model, decl));
+            current = tree.skip_statements(current, decl, declared_at);
+        }
         // A value read that lands here after skipping a merge, or that reaches a write of
         // `decl`, uses and fills the memo, as `trace_decl` does at its start: the memo holds
         // the state for an empty incoming path, and the guards collected so far narrow it.
@@ -2671,6 +2697,24 @@ fn trace_decl_uncached(
                     key,
                     revision: model.cache.borrow().revision(),
                 });
+            } else if absent
+                && !decl_type_in_progress(model, decl)
+                && !crate::crash_context::stack_exhausted()
+            {
+                // Otherwise every read behind a guard walks back to the start on its own.
+                // While the declaration's own type is being worked out, reads see it as
+                // unknown, and that must not end up in the memo.
+                let state = trace_decl(
+                    model,
+                    decl,
+                    tree,
+                    current,
+                    purpose,
+                    mode,
+                    visited,
+                    &mut PathState::default(),
+                );
+                break 'trace state.map(|state| finalize(model, state, path));
             }
         }
         // trace_decl owns the starting node's cache entry. Save intermediate
@@ -2845,13 +2889,16 @@ fn trace_decl_uncached(
             }
             FlowNodeKind::TrueCondition(cond_ptr) | FlowNodeKind::FalseCondition(cond_ptr) => {
                 let truthy = matches!(node.kind, FlowNodeKind::TrueCondition(_));
-                if let Some(cond) = flow_condition_expr(model, cond_ptr)
+                // IntelliJ-EmmyLua: only a merge asks whether the branch is reachable. Finding
+                // the condition's node for every guard passed made a long `or` chain slow.
+                if (mode == TraceMode::MergeBranch
+                    || matches!(purpose, DeclTracePurpose::OriginalSignatures(_)))
+                    && let Some(cond) = flow_condition_expr(model, cond_ptr)
                     && match purpose {
                         DeclTracePurpose::ReadValue
                         | DeclTracePurpose::ReadContract(_)
                         | DeclTracePurpose::AssignTarget(_) => {
-                            mode == TraceMode::MergeBranch
-                                && condition_branch_unreachable(model, &cond, truthy)
+                            condition_branch_unreachable(model, &cond, truthy)
                         }
                         DeclTracePurpose::OriginalSignatures(_) => {
                             original_condition_unreachable(model, tree, cond, truthy)
@@ -2998,6 +3045,12 @@ fn trace_member(
     visited: &mut HashSet<FlowId>,
     path: &mut PathState,
 ) -> MemberTrace {
+    // IntelliJ-EmmyLua: consecutive `if self.x then ... end` joins nest one walk
+    // per join; a couple of thousand of them overflowed the stack.
+    if crate::crash_context::stack_exhausted() {
+        model.cache.borrow().mark_incomplete();
+        return Ok(flow_member_value_type(model, member).map(|ty| finalize(model, ty, path)));
+    }
     if tree.is_in_cycle(flow_id)
         || path
             .narrowings
@@ -3028,7 +3081,7 @@ fn trace_member(
         file_id: model.file_id(),
         subject: cache::TraceSubject::Member {
             member: member.clone(),
-            access: access.map(|access| access.get_syntax_id()),
+            access: access.map(|access| shared_access(model, access)),
             ignore_guards: path.ignore_guards,
         },
         flow_id: flow_id.0,
@@ -3693,7 +3746,7 @@ fn class_has_required_named_field(model: &SemanticModel, def: &TypeDef) -> bool 
             let Some(member) = facts.member_by_id(&member_ref.id) else {
                 continue;
             };
-            if member.index_key_syntax.is_none() && !member.is_nullable {
+            if member.index_key_syntax().is_none() && !member.is_nullable {
                 return true;
             }
         }
@@ -3962,7 +4015,7 @@ fn is_unreferenced_local_function(model: &SemanticModel, closure: LuaClosureId) 
         .and_then(|facts| facts.decl_by_value_range(closure.get_range()))
         .is_some_and(|decl| {
             matches!(decl.kind, DeclKind::Local { .. })
-                && model.decl_references(&decl.id).is_empty()
+                && model.decl_references(&decl.id()).is_empty()
         })
 }
 
@@ -4351,7 +4404,7 @@ fn widen_consts_to_target(model: &SemanticModel, ty: LuaType, target: &LuaType) 
 }
 
 /// After generic binding substitution, widen literal constants to their base type (`1` → `integer`).
-fn widen_const_type(ty: LuaType) -> LuaType {
+pub(super) fn widen_const_type(ty: LuaType) -> LuaType {
     match ty {
         LuaType::IntegerConst(_) | LuaType::DocIntegerConst(_) => LuaType::Integer,
         LuaType::FloatConst(_) => LuaType::Number,
@@ -5165,7 +5218,7 @@ fn return_cast_for_call_uncached(
             model
                 .resolve_member(index)
                 .and_then(|r| r.member_id)
-                .or_else(|| find_self_return_cast_member(model, &name))?
+                .or_else(|| model.self_cast_member(&name))?
         }
         _ => return None,
     };
@@ -5184,10 +5237,7 @@ fn return_cast_for_call_uncached(
         _ => return None,
     };
     let facts = model.file_facts_of(callee_file)?;
-    let signature = facts
-        .signatures
-        .iter()
-        .find(|signature| signature.closure_syntax == closure_syntax)?;
+    let signature = facts.signature_by_closure(closure_syntax)?;
     let docs = signature.docs.as_ref()?;
     let return_cast = docs.return_cast.as_ref()?;
     // In a colon call `obj:m(x)`, self is the implicit receiver and is not in the args list;

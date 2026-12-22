@@ -33,15 +33,11 @@ impl Checker for ParamCountChecker {
     ];
 
     fn check(context: &mut CheckContext<'_>, semantic_model: &SemanticModel<'_>) {
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
-        for call_expr in root.descendants().filter_map(LuaCallExpr::cast) {
+        for call_expr in context.nodes::<LuaCallExpr>() {
             check_call(context, semantic_model, &call_expr);
         }
         // Closure argument count vs expected `fun(...)` parameter count (`with_local(function(a) end)`).
-        for closure_expr in root.descendants().filter_map(LuaClosureExpr::cast) {
+        for closure_expr in context.nodes::<LuaClosureExpr>() {
             check_closure_param_count(context, semantic_model, &closure_expr);
         }
     }

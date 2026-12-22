@@ -1,6 +1,6 @@
 package com.fixcode.intellij.lua.lsp.memory
 
-import com.fixcode.intellij.lua.lsp.EmmyLuaServer
+import com.fixcode.intellij.lua.lsp.EmmyLuaClient
 import com.fixcode.intellij.lua.lsp.memory.LuaMemoryReport.Companion.formatBytes
 import com.fixcode.intellij.lua.lsp.memory.LuaMemoryReport.Companion.percent
 import com.intellij.openapi.application.ApplicationManager
@@ -17,7 +17,6 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTabbedPane
 import com.intellij.ui.table.JBTable
 import com.intellij.util.ui.JBUI
-import com.redhat.devtools.lsp4ij.LanguageServerManager
 import org.eclipse.lsp4j.ExecuteCommandParams
 import java.awt.BorderLayout
 import java.awt.event.ActionEvent
@@ -97,13 +96,11 @@ internal class LuaMemoryDialog(private val project: Project) : DialogWrapper(pro
 
     /** 只问已经起来的服务器，不为了看内存去启动它。 */
     private fun request(): LuaMemoryReport? {
-        val item = LanguageServerManager.getInstance(project).getLanguageServer(EmmyLuaServer.ID)
-            .get(SERVER_TIMEOUT_SECONDS, TimeUnit.SECONDS) ?: return null
-        val response = item.server.workspaceService
-            .executeCommand(ExecuteCommandParams(LuaMemoryReport.COMMAND, emptyList()))
-            .get(REPORT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        val command = ExecuteCommandParams(LuaMemoryReport.COMMAND, emptyList())
+        val response = EmmyLuaClient.getInstance(project).send { it.server.workspaceService.executeCommand(command) }
+            ?.get(REPORT_TIMEOUT_SECONDS, TimeUnit.SECONDS) ?: return null
         return LuaMemoryReport.parseResult(response)
-            ?: error("emmylua_ls 的回包认不出：${response?.javaClass?.name}")
+            ?: error("emmylua_ls 的回包认不出：${response.javaClass.name}")
     }
 
     private fun display(loaded: LuaMemoryReport) {
@@ -165,7 +162,6 @@ internal class LuaMemoryDialog(private val project: Project) : DialogWrapper(pro
 
     companion object {
         private val LOG = logger<LuaMemoryDialog>()
-        private const val SERVER_TIMEOUT_SECONDS = 5L
         private const val REPORT_TIMEOUT_SECONDS = 60L
     }
 }

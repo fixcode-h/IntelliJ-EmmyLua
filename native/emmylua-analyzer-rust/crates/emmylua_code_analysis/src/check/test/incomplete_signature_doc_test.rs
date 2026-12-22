@@ -208,8 +208,7 @@ mod tests {
                 .iter()
                 .find(|decl| decl.name == "line")
                 .expect("param decl")
-                .id
-                .clone();
+                .id();
             let ty = model.type_of_decl(&decl).unwrap_or(LuaType::Unknown);
             ws.humanize_type(ty)
         }

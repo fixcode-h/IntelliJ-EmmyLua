@@ -40,13 +40,9 @@ impl Checker for AnalyzeErrorChecker {
             }
         }
 
-        let Some(tree) = semantic_model.syntax_tree() else {
-            return;
-        };
-        let root = tree.get_red_root();
         // File-level generic name approximation (T declared in type defs and function signature docs).
         let file_generics = file_generic_names(semantic_model);
-        for doc_type in root.descendants().filter_map(LuaDocType::cast) {
+        for doc_type in context.nodes::<LuaDocType>() {
             check_doc_type(context, semantic_model, &doc_type, &file_generics);
         }
     }

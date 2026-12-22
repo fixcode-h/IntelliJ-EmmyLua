@@ -13,20 +13,12 @@ pub enum ScopeKind {
     Repeat,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum ScopeChild {
-    Scope(u32),
-    /// Position in `FileFacts.decls` (IntelliJ-EmmyLua: was the decl's
-    /// `SemanticId`, 32 bytes a child instead of 8).
-    Decl(u32),
-}
-
+/// A lexical scope. The scopes of a file are listed in source order, a scope
+/// before the ones inside it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Scope {
-    pub id: u32,
     pub parent: Option<u32>,
     pub kind: ScopeKind,
     pub start: TextSize,
     pub end: TextSize,
-    pub children: Vec<ScopeChild>,
 }

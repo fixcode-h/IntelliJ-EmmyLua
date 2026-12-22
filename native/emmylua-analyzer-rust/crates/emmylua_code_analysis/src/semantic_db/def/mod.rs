@@ -27,9 +27,11 @@ pub use async_state::AsyncState;
 pub use builtin_attribute::*;
 pub use decl::{Decl, DeclKind};
 pub use generic_param::DocGenericParam;
-pub use identity::{ChangedKeys, DependencyKey, ExportKey, FileDependencies, OwnerId};
+pub use identity::{ChangedKeys, DependencyKey, OwnerId};
 pub use lua_type::*;
-pub use member::{AccessPath, Member, MemberPathKey, MemberRef, MemberSource, MemberUse};
+pub use member::{
+    AccessPath, AccessPathRef, Member, MemberPathKey, MemberRef, MemberSource, MemberUse,
+};
 pub use member_key::LuaMemberKey;
 pub use module_export::ModuleExport;
 pub use module_info::{ModuleInfo, ModuleNode, ModuleNodeId};
@@ -37,7 +39,7 @@ pub use module_visibility::ModuleVisibility;
 pub use name_use::NameUse;
 pub use operator::OperatorDef;
 pub use render_level::RenderLevel;
-pub use scope::{Scope, ScopeChild, ScopeKind};
+pub use scope::{Scope, ScopeKind};
 pub use semantic_id::SemanticId;
 pub use signature::{
     ConstructorAttribute, ConstructorReturnMode, LuaSignatureId, Signature, SignatureDoc,
