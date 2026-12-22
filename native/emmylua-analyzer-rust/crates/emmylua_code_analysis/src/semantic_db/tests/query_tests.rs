@@ -2770,7 +2770,7 @@ local result = t.value
             .collect();
         assert_eq!(expected.len(), 2);
         assert_eq!(
-            ws.analysis.db.member_reference_ranges(&member),
+            ws.analysis.db.reference_ranges(&member),
             expected,
             "{source}"
         );
@@ -2811,7 +2811,7 @@ local result = M.value
         .collect();
     expected.push((file, usage.key_range));
     assert_eq!(expected.len(), 2);
-    assert_eq!(ws.analysis.db.member_reference_ranges(&member), expected);
+    assert_eq!(ws.analysis.db.reference_ranges(&member), expected);
 }
 
 /// `resolve_member_id` reads the by-name bucket for a name key on the claim that it is the full

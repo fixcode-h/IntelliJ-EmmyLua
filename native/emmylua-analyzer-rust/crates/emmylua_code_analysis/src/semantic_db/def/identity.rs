@@ -50,9 +50,11 @@ pub enum ExportKey {
     RuntimeMember(MemberPathKey),
     Module(FileId),
 }
+
 /// Identity-level dependency key (P7).
 ///
-/// A file's references register the canonical keys they read; workspace writes
+/// A file's references register the canonical keys they read (by hash, see
+/// `index::references`); workspace writes
 /// publish the canonical keys they changed. Invalidation is the intersection of
 /// the two, not a string-name scan.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -77,26 +79,6 @@ pub enum DependencyKey {
     /// owner uses. Adding, renaming or removing a matching type publishes it,
     /// so the reference index can re-resolve without editing the consumer.
     TypeName(SmolStr),
-}
-
-/// Canonical dependency set of one file.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct FileDependencies {
-    pub keys: hashbrown::HashSet<DependencyKey>,
-}
-
-impl FileDependencies {
-    pub fn insert(&mut self, key: DependencyKey) {
-        self.keys.insert(key);
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.keys.is_empty()
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = &DependencyKey> {
-        self.keys.iter()
-    }
 }
 
 /// Canonical keys changed by a file write (export surface delta).

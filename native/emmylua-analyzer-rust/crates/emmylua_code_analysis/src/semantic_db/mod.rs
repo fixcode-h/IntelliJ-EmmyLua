@@ -44,7 +44,7 @@ pub(crate) struct FileCache {
     /// and droppable again (`release_file_caches`), like the syntax tree itself.
     flow: std::sync::OnceLock<flow::FlowTree>,
     exports: Arc<exports::FileExportContribution>,
-    references: Arc<query::FileReferences>,
+    references: query::FileReferences,
     /// Per-file module entry, replacing ModuleShard lookup during indexing.
     pub(crate) module_entry: Option<query::ModuleEntry>,
     /// Per-file deprecated facts, replacing DeprecatedShard lookup.
@@ -92,8 +92,9 @@ pub struct SemanticDatabase {
     /// Plain merged workspace indexes (type/member/decl/module/reference).
     workspace_index: query::WorkspaceIndexCache,
 
-    /// Reverse identity-level dependency index: key -> files that read it.
-    dependency_index: HashMap<DependencyKey, HashSet<FileId>>,
+    /// Which files use a declaration or depend on a key: the reverse of the
+    /// files' reference tables.
+    reference_index: query::ReferenceIndex,
 
     /// IntelliJ-EmmyLua: files whose reference tables still point at the
     /// previous ids of a module that was edited. Only filled while
@@ -117,7 +118,7 @@ impl Default for SemanticDatabase {
             files: HashMap::new(),
             module_fallback_root: None,
             workspace_index: query::WorkspaceIndexCache::new(),
-            dependency_index: HashMap::new(),
+            reference_index: Default::default(),
             stale_references: HashSet::new(),
             defer_dependent_references: false,
         }
@@ -233,8 +234,8 @@ impl SemanticDatabase {
         released
     }
 
-    /// IntelliJ-EmmyLua: copies the facts and exports built since the last call
-    /// into fresh, exactly sized allocations. Building leaves them scattered
+    /// IntelliJ-EmmyLua: copies the facts, exports and reference tables built since
+    /// the last call into fresh, exactly sized allocations. Building leaves them scattered
     /// between short-lived tables, so the pages those tables occupied never
     /// become free as a whole; the copies sit together and the old pages go
     /// back to the system (about 15% of the resident size after indexing).
@@ -254,6 +255,7 @@ impl SemanticDatabase {
             chunk.par_iter_mut().for_each(|cache| {
                 memory::resident(|| {
                     cache.facts = cache.facts.compacted();
+                    cache.references = cache.references.clone();
                     if let Some(exports) = Arc::get_mut(&mut cache.exports) {
                         *exports = exports.clone();
                     }
@@ -264,24 +266,23 @@ impl SemanticDatabase {
             crate::return_freed_memory();
         }
         // After a bulk load, and after a workspace diagnosis, the workspace
-        // indexes and the reference tables are scattered the same way; a few
-        // edited files are not worth copying them for.
+        // indexes are scattered the same way; a few edited files are not
+        // worth copying them for.
         if fresh * 2 >= self.files.len().max(2) {
             self.compact_indexes();
             crate::return_freed_memory();
         }
     }
 
-    /// The workspace indexes, the reference tables, the dependency index and
-    /// the file texts, copied like `compact_file_caches` copies the facts, side
-    /// by side. A reference table is shared with its workspace's reference
-    /// index, and a text with the facts' use-site source: both take the copy.
+    /// The workspace indexes and the file texts, copied like
+    /// `compact_file_caches` copies the facts, side by side. A text is shared
+    /// with the facts' use-site source: both take the copy.
     fn compact_indexes(&mut self) {
         let Self {
             vfs,
             files,
             workspace_index,
-            dependency_index,
+            reference_index,
             ..
         } = self;
         let query::WorkspaceIndexCache {
@@ -293,12 +294,9 @@ impl SemanticDatabase {
             decls,
             modules,
             deprecated,
-            references,
         } = workspace_index;
         rayon::scope(|scope| {
-            scope.spawn(|_| {
-                memory::resident(|| compact_references_and_texts(vfs, files, references))
-            });
+            scope.spawn(|_| memory::resident(|| compact_texts(vfs, files)));
             for members in members.values_mut() {
                 scope.spawn(move |_| memory::resident(|| *members = members.clone()));
             }
@@ -321,7 +319,7 @@ impl SemanticDatabase {
                     *owner_members_named = owner_members_named.clone();
                 })
             });
-            scope.spawn(|_| memory::resident(|| *dependency_index = dependency_index.clone()));
+            scope.spawn(|_| memory::resident(|| *reference_index = reference_index.clone()));
         });
     }
 
@@ -447,7 +445,7 @@ impl SemanticDatabase {
         file_id: FileId,
         old_workspace: Option<WorkspaceId>,
         old_exports: Option<Arc<exports::FileExportContribution>>,
-        old_references: Option<Arc<query::FileReferences>>,
+        old_references: Option<query::FileReferences>,
         old_module_entry: Option<query::ModuleEntry>,
     ) {
         update::rebuild_file_after_remove(
@@ -833,7 +831,7 @@ impl SemanticDatabase {
 
         self.module_fallback_root = None;
         self.workspace_index = query::WorkspaceIndexCache::new();
-        self.dependency_index = HashMap::new();
+        self.reference_index = Default::default();
         self.rebuild_all_caches();
     }
 
@@ -954,34 +952,26 @@ impl SemanticDatabase {
         update::flush_stale_references(self)
     }
 
-    /// All use sites of a declaration (Decl) (cross-file, aggregated through sharded reference index).
-    pub fn decl_reference_ranges(&self, decl: &SemanticId) -> Vec<(FileId, rowan::TextRange)> {
-        let Some(_config) = self.config() else {
+    /// All use sites of a declaration (Decl) or a member (Member), cross-file.
+    pub fn reference_ranges(&self, target: &SemanticId) -> Vec<(FileId, rowan::TextRange)> {
+        let Some(target) = query::UseTarget::of(target) else {
             return Vec::new();
         };
-        let mut out = Vec::new();
-        for &ws_id in self.all_workspace_ids() {
-            let index = query::workspace_reference_index_for(self, ws_id);
-            if let Some(ranges) = index.decl_refs.get(decl) {
-                out.extend(ranges.iter().copied());
-            }
-        }
-        out
-    }
-
-    /// All use sites of a member (Member) (cross-file, aggregated through sharded reference index).
-    pub fn member_reference_ranges(&self, member: &SemanticId) -> Vec<(FileId, rowan::TextRange)> {
-        let Some(_config) = self.config() else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        for &ws_id in self.all_workspace_ids() {
-            let index = query::workspace_reference_index_for(self, ws_id);
-            if let Some(ranges) = index.member_refs.get(member) {
-                out.extend(ranges.iter().copied());
-            }
-        }
-        out
+        let mut files = self.reference_index.files_using(&target);
+        // Workspace by workspace, and in file order in each.
+        files.sort_by_cached_key(|file_id| {
+            let ws_id = self.workspace_id_of(*file_id).unwrap_or(WorkspaceId::Main);
+            let position = self.all_workspace_ids().iter().position(|id| *id == ws_id);
+            (position, file_id.id)
+        });
+        files
+            .into_iter()
+            .filter_map(|file_id| Some((file_id, &self.file_cache(file_id)?.references)))
+            .flat_map(|(file_id, references)| {
+                let uses = references.uses_of(&target);
+                uses.iter().map(move |range| (file_id, *range))
+            })
+            .collect()
     }
 
     /// All definition sites of a member (Member) (cross-file, aggregated through sharded reference index).
@@ -1096,42 +1086,11 @@ const COMPACT_BATCHES: usize = 8;
 const COMPACT_MIN_BATCH: usize = 256;
 
 /// Part of `SemanticDatabase::compact_indexes`.
-fn compact_references_and_texts(
-    vfs: &mut Vfs,
-    files: &mut HashMap<FileId, FileCache>,
-    references: &mut HashMap<WorkspaceId, index::references::WorkspaceReferenceIndex>,
-) {
+fn compact_texts(vfs: &mut Vfs, files: &mut HashMap<FileId, FileCache>) {
     let texts = vfs.compact_texts();
     for (file_id, cache) in files.iter_mut() {
         if let Some((old, new)) = texts.get(file_id) {
             cache.facts.relink_text(old, new);
         }
-    }
-    drop(texts);
-    let copies: Vec<(
-        FileId,
-        Arc<query::FileReferences>,
-        Arc<query::FileReferences>,
-    )> = files
-        .iter()
-        .map(|(file_id, cache)| (*file_id, Arc::clone(&cache.references)))
-        .collect::<Vec<_>>()
-        .into_par_iter()
-        .map(|(file_id, old)| {
-            let copy = memory::resident(|| Arc::new(old.as_ref().clone()));
-            (file_id, old, copy)
-        })
-        .collect();
-    let copied: HashMap<FileId, (Arc<query::FileReferences>, Arc<query::FileReferences>)> = copies
-        .into_iter()
-        .map(|(file_id, old, copy)| (file_id, (old, copy)))
-        .collect();
-    for (file_id, cache) in files.iter_mut() {
-        if let Some((_, copy)) = copied.get(file_id) {
-            cache.references = Arc::clone(copy);
-        }
-    }
-    for index in references.values_mut() {
-        *index = index.compacted(&copied);
     }
 }

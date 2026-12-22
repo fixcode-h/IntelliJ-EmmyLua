@@ -27,7 +27,7 @@ pub use async_state::AsyncState;
 pub use builtin_attribute::*;
 pub use decl::{Decl, DeclKind};
 pub use generic_param::DocGenericParam;
-pub use identity::{ChangedKeys, DependencyKey, ExportKey, FileDependencies, OwnerId};
+pub use identity::{ChangedKeys, DependencyKey, ExportKey, OwnerId};
 pub use lua_type::*;
 pub use member::{AccessPath, Member, MemberPathKey, MemberRef, MemberSource, MemberUse};
 pub use member_key::LuaMemberKey;

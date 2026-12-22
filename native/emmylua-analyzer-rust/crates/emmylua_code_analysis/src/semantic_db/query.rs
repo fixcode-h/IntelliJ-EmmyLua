@@ -12,9 +12,8 @@ use super::def::Decl;
 use super::def::TypeScope;
 use super::def::{
     AccessPath, ChangedKeys, ConstructorAttribute, DeclKind, DependencyKey, DocGenericParam,
-    ExportKey, LuaMemberKey, MemberPathKey, MemberRef, MemberSource, MemberUse, ModuleExport,
-    ModuleInfo, ModuleNode, ModuleNodeId, ModuleVisibility, OwnerId, SemanticId, TypeDef,
-    TypeDefKind,
+    ExportKey, LuaMemberKey, MemberRef, MemberSource, MemberUse, ModuleExport, ModuleInfo,
+    ModuleNode, ModuleNodeId, ModuleVisibility, OwnerId, SemanticId, TypeDef, TypeDefKind,
 };
 use super::exports::{
     FileExports, GlobalExport, MemberExport, module_export_owner_file, owner_id_from_semantic_id,
@@ -38,7 +37,7 @@ pub(crate) use super::index::members::{
     build_workspace_member_index,
 };
 pub(crate) use super::index::references::{
-    FileReferences, WorkspaceReferenceIndex, build_file_references, build_workspace_reference_index,
+    FileReferences, ReferenceIndex, UseTarget, build_file_references,
 };
 pub(crate) use super::index::types::{
     DeprecatedFileData, DeprecatedIndex, WorkspaceTypeIndex, build_deprecated_file,
@@ -420,16 +419,6 @@ pub(crate) fn workspace_member_index_for(
         .expect("workspace member index must be built before read")
 }
 
-pub(crate) fn workspace_reference_index_for(
-    db: &SemanticDatabase,
-    ws_id: WorkspaceId,
-) -> &WorkspaceReferenceIndex {
-    db.workspace_index_cache()
-        .references
-        .get(&ws_id)
-        .expect("workspace reference index must be built before read")
-}
-
 /// Whether `resolve_member_id` can be trusted directly for this owner/name pair.
 ///
 /// Name-rooted owners are unambiguous. Local declarations are trusted only when they
@@ -491,21 +480,6 @@ pub(crate) fn resolve_member_id(
         }
     }
     None
-}
-
-pub(crate) fn member_path_key(
-    db: &SemanticDatabase,
-    receiver: &AccessPath,
-    key: &LuaMemberKey,
-) -> Option<MemberPathKey> {
-    if !receiver.is_exact() || key.is_none() {
-        return None;
-    }
-    Some(MemberPathKey::new(
-        canonical_owner_id(db, &receiver.root)?,
-        &receiver.keys,
-        key.clone(),
-    ))
 }
 
 /// 返回接收者指定键的成员候选.
@@ -1724,7 +1698,6 @@ pub(crate) struct WorkspaceIndexCache {
     pub(crate) decls: HashMap<WorkspaceId, WorkspaceDeclIndex>,
     pub(crate) modules: HashMap<WorkspaceId, ModuleIndex>,
     pub(crate) deprecated: HashMap<WorkspaceId, DeprecatedIndex>,
-    pub(crate) references: HashMap<WorkspaceId, WorkspaceReferenceIndex>,
 }
 
 impl WorkspaceIndexCache {

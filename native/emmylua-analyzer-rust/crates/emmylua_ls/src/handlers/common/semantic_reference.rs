@@ -21,7 +21,7 @@ pub fn decl_reference_ranges(
     include_declaration: bool,
 ) -> Vec<(FileId, TextRange)> {
     let mut out = Vec::new();
-    for range in db.decl_reference_ranges(decl) {
+    for range in db.reference_ranges(decl) {
         push_unique(&mut out, range);
     }
     if include_declaration && let SemanticId::Decl(key) = decl {
@@ -37,8 +37,8 @@ pub fn member_reference_ranges(
     include_declaration: bool,
 ) -> Vec<(FileId, TextRange)> {
     let mut out = Vec::new();
-    // Use sites: sharded reference index.
-    for range in db.member_reference_ranges(member) {
+    // Use sites.
+    for range in db.reference_ranges(member) {
         push_unique(&mut out, range);
     }
     // Definition sites: the sharded reference index already contains all member key declaration sites.
