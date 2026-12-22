@@ -338,7 +338,7 @@ class EmmyLuaIdeTest {
         poll("the offer to update require after renaming $relativePath", 1.minutes) {
             val offer = utility(ActionCenterRef::class).getNotifications(project)
                 .firstOrNull { !it.isExpired() && "require" in it.getContent() } ?: return@poll null
-            withContext(OnDispatcher.EDT) { utility(NotificationActionsRef::class).fire(offer, offer.getActions().first()) }
+            withContext(OnDispatcher.EDT) { utility(NotificationActionsRef::class).fire(offer, offer.getActions().first(), null) }
             true
         }
         poll("'$expected' after renaming $relativePath to $newName", 1.minutes) { if (expected in editorText(project)) true else null }
@@ -542,11 +542,14 @@ interface NotificationRef {
 /** [NotificationRef] 的静态方法：像点通知里的按钮那样执行它的动作。 */
 @Remote("com.intellij.notification.Notification")
 interface NotificationActionsRef {
-    fun fire(notification: NotificationRef, action: AnActionRef)
+    fun fire(notification: NotificationRef, action: AnActionRef, context: DataContextRef?)
 }
 
 @Remote("com.intellij.openapi.actionSystem.AnAction")
 interface AnActionRef
+
+@Remote("com.intellij.openapi.actionSystem.DataContext")
+interface DataContextRef
 
 @Remote(
     serviceInterface = "com.intellij.codeInsight.daemon.DaemonCodeAnalyzer",
