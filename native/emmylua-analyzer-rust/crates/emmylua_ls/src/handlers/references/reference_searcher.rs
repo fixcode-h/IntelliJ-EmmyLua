@@ -220,15 +220,15 @@ fn module_alias_decls_of_decl(
     let mut module_files = Vec::new();
     for file_id in db.file_ids() {
         let model = SemanticModel::new(db, file_id);
-        let Some(exports) = model.file_exports(file_id) else {
+        let Some(facts) = model.file_facts_of(file_id) else {
             continue;
         };
         if matches!(
-            &exports.module,
-            Some(emmylua_code_analysis::ModuleExport::Decl {
+            &facts.module_export,
+            emmylua_code_analysis::ModuleExport::Decl {
                 decl: exported,
                 ..
-            }) if exported == decl
+            } if exported == decl
         ) {
             module_files.push(file_id);
         }

@@ -395,7 +395,7 @@ fn check_self_member_assign(
         .unwrap_or(LuaType::Unknown);
     // The owner's VM type may be Unknown: directly take the declaration type of the same-named runtime member on the owner.
     let target = facts
-        .members_of_receiver_key(receiver, &usage.key)
+        .members_of_receiver_key(receiver.borrowed(), &usage.key)
         .chain(facts.members_of_owner(&method.owner).filter(|member| {
             usage.has_direct_owner()
                 && member.key == usage.key

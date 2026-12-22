@@ -188,7 +188,7 @@ impl SemanticDatabase {
                     facts,
                     uses,
                     has_uses,
-                    exports: heap_of(cache.exports.as_ref()),
+                    exports: heap_of(&cache.exports),
                     references: heap_of(&cache.references),
                 };
                 Some((file_id, cache.workspace_id, stats))

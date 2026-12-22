@@ -248,6 +248,8 @@ fn collect_named_indexes(
 mod tests {
     use std::rc::Rc;
 
+    use crate::semantic_db::exports::FileSurface;
+    use crate::semantic_db::query::changed_keys;
     use crate::semantic_model::cache::{CacheEntry, QueryCacheScope};
     use crate::semantic_model::type_check::TypeCheckFailReason;
     use crate::{GenericTpl, GenericTplId, LuaMemberKey, LuaType, VirtualWorkspace};
@@ -525,7 +527,7 @@ mod tests {
         }
     }
 
-    /// 键语法 id 不变(等长改动)时, `surface_eq` 仍能通过键域文本感知变化.
+    /// 键语法 id 不变(等长改动)时, 对外成员仍能通过键域文本感知变化.
     #[test]
     fn index_signatures_export_surface_tracks_same_length_key_edits() {
         let mut ws = VirtualWorkspace::new();
@@ -536,12 +538,12 @@ mod tests {
 ---@field [integer] string
 "#,
         );
-        let before = ws
-            .analysis
-            .semantic_model(file)
-            .file_exports(file)
-            .unwrap()
-            .clone();
+        let before = ws.analysis.db.file_surface(file).unwrap();
+        let (facts, exports) = (before.facts.clone(), before.exports.clone());
+        let before = FileSurface {
+            facts: &facts,
+            exports: &exports,
+        };
         ws.def_file(
             "record.lua",
             r#"
@@ -549,13 +551,13 @@ mod tests {
 ---@field [boolean] string
 "#,
         );
-        let model = ws.analysis.semantic_model(file);
-        let after = model.file_exports(file).unwrap();
+        let after = ws.analysis.db.file_surface(file).unwrap();
         assert_eq!(
-            before.members[0].index_key_syntax,
-            after.members[0].index_key_syntax
+            facts.members[0].index_key_syntax,
+            after.facts.members[0].index_key_syntax
         );
-        assert!(!before.surface_eq(after));
+        assert!(changed_keys(Some(after), Some(after)).is_empty());
+        assert!(!changed_keys(Some(before), Some(after)).is_empty());
     }
 
     /// 同名类型跨文件分别声明时, 每个索引签名按各自声明的泛型参数名完成替换.

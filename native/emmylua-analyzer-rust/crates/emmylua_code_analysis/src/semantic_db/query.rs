@@ -4,7 +4,9 @@
 
 use super::facts;
 use hashbrown::{HashMap, HashSet};
+use std::hash::Hash;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use super::SemanticDatabase;
@@ -12,11 +14,11 @@ use super::def::Decl;
 use super::def::TypeScope;
 use super::def::{
     AccessPath, ChangedKeys, ConstructorAttribute, DeclKind, DependencyKey, DocGenericParam,
-    ExportKey, LuaMemberKey, MemberRef, MemberSource, MemberUse, ModuleExport, ModuleInfo,
-    ModuleNode, ModuleNodeId, ModuleVisibility, OwnerId, SemanticId, TypeDef, TypeDefKind,
+    LuaMemberKey, Member, MemberRef, MemberSource, MemberUse, ModuleExport, ModuleInfo, ModuleNode,
+    ModuleNodeId, ModuleVisibility, OwnerId, SemanticId, TypeDef, TypeDefKind,
 };
 use super::exports::{
-    FileExports, GlobalExport, MemberExport, module_export_owner_file, owner_id_from_semantic_id,
+    FileSurface, MemberExport, module_export_owner_file, owner_id_from_semantic_id, type_export_key,
 };
 use super::facts::{FactsBuilder, FileFacts};
 use super::inputs::WorkspaceRoot;
@@ -71,107 +73,68 @@ pub(crate) fn build_file_facts(
 ///
 /// This is the only place where the per-file and shard caches are populated.
 /// Read-side query functions perform pure map lookups and never call `get_or_init`.
-pub(crate) fn changed_keys(old: Option<&FileExports>, new: Option<&FileExports>) -> ChangedKeys {
-    let empty = FileExports::default();
-    let old = old.unwrap_or(&empty);
-    let new = new.unwrap_or(&empty);
+pub(crate) fn changed_keys(
+    old: Option<FileSurface<'_>>,
+    new: Option<FileSurface<'_>>,
+) -> ChangedKeys {
     let mut changed = ChangedKeys::default();
 
     // Globals: same-name declaration identity/payload changes.
-    let old_globals: HashMap<&str, &GlobalExport> = old
-        .globals
-        .iter()
-        .map(|global| (global.name.as_str(), global))
-        .collect();
-    let new_globals: HashMap<&str, &GlobalExport> = new
-        .globals
-        .iter()
-        .map(|global| (global.name.as_str(), global))
-        .collect();
-    for (name, old_global) in &old_globals {
-        if new_globals.get(name) != Some(old_global) {
-            changed.insert(DependencyKey::Global(SmolStr::new(*name)));
-        }
+    fn global_map(surface: Option<FileSurface<'_>>) -> HashMap<&SmolStr, &SemanticId> {
+        let globals = surface.into_iter().flat_map(|surface| surface.globals());
+        globals.map(|decl| (&decl.name, &decl.id)).collect()
     }
-    for name in new_globals.keys() {
-        if !old_globals.contains_key(name) {
-            changed.insert(DependencyKey::Global(SmolStr::new(*name)));
-        }
+    let old_globals = global_map(old);
+    let new_globals = global_map(new);
+    for name in different_keys(&old_globals, &new_globals) {
+        changed.insert(DependencyKey::Global((*name).clone()));
     }
 
     // Named types: canonical `(scope, full_name)` key.
-    fn type_map(exports: &FileExports) -> HashMap<ExportKey, Vec<&TypeDef>> {
-        let mut map: HashMap<ExportKey, Vec<&TypeDef>> = HashMap::new();
-        for def in &exports.types {
-            map.entry(def.export_key()).or_default().push(def);
+    fn type_map(surface: Option<FileSurface<'_>>) -> HashMap<(TypeScope, SmolStr), Vec<&TypeDef>> {
+        let mut map: HashMap<_, Vec<&TypeDef>> = HashMap::new();
+        for def in surface.iter().flat_map(FileSurface::types) {
+            map.entry(type_export_key(def)).or_default().push(def);
         }
         map
     }
     let old_types = type_map(old);
     let new_types = type_map(new);
-    for (key, old_defs) in &old_types {
-        if new_types.get(key) != Some(old_defs)
-            && let ExportKey::Type(scope, name) = key
-        {
-            insert_type_changed_keys(&mut changed, *scope, name);
-        }
-    }
-    for key in new_types.keys() {
-        if !old_types.contains_key(key)
-            && let ExportKey::Type(scope, name) = key
-        {
-            insert_type_changed_keys(&mut changed, *scope, name);
-        }
+    for (scope, name) in different_keys(&old_types, &new_types) {
+        insert_type_changed_keys(&mut changed, *scope, name);
     }
 
     // Runtime values: `local M = {}` implementing `@class M`.
-    let runtime_map = |exports: &FileExports| {
-        exports
-            .runtime_values
+    fn runtime_map(surface: Option<FileSurface<'_>>) -> HashMap<&SmolStr, &SemanticId> {
+        surface
             .iter()
-            .map(|(name, decl)| (name.clone(), decl.clone()))
-            .collect::<HashMap<SmolStr, SemanticId>>()
-    };
+            .flat_map(FileSurface::runtime_values)
+            .collect()
+    }
     let old_runtime = runtime_map(old);
     let new_runtime = runtime_map(new);
-    for (name, old_decl) in &old_runtime {
-        if new_runtime.get(name) != Some(old_decl) {
-            changed.insert(DependencyKey::RuntimeValue(name.clone()));
-            changed.insert(DependencyKey::Global(name.clone()));
-        }
-    }
-    for name in new_runtime.keys() {
-        if !old_runtime.contains_key(name) {
-            changed.insert(DependencyKey::RuntimeValue(name.clone()));
-            changed.insert(DependencyKey::Global(name.clone()));
-        }
+    for name in different_keys(&old_runtime, &new_runtime) {
+        changed.insert(DependencyKey::RuntimeValue((*name).clone()));
+        changed.insert(DependencyKey::Global((*name).clone()));
     }
 
-    // Members: canonical `(OwnerId, LuaMemberKey)`.
-    fn member_map(exports: &FileExports) -> HashMap<DependencyKey, Vec<&MemberExport>> {
-        let mut map: HashMap<DependencyKey, Vec<&MemberExport>> = HashMap::new();
-        for member in &exports.members {
-            let key = match member.export_key() {
-                ExportKey::Member(owner_id, key) => DependencyKey::Member(owner_id, key),
-                ExportKey::RuntimeMember(key) => DependencyKey::RuntimeMember(key),
-                _ => continue,
-            };
-            map.entry(key).or_default().push(member);
-            if member.path_key.is_some() && member.is_direct {
-                map.entry(DependencyKey::Member(
-                    member.owner_id.clone(),
-                    member.key.clone(),
-                ))
-                .or_default()
-                .push(member);
+    // Members, by every key a file that uses them depends on.
+    fn member_map(
+        surface: Option<FileSurface<'_>>,
+    ) -> HashMap<DependencyKey, Vec<Rc<MemberExport<'_>>>> {
+        let mut map: HashMap<_, Vec<Rc<MemberExport<'_>>>> = HashMap::new();
+        for member in surface.into_iter().flat_map(FileSurface::members) {
+            let member = Rc::new(member);
+            for key in member.dependency_keys() {
+                map.entry(key).or_default().push(Rc::clone(&member));
             }
         }
         map
     }
     let old_members = member_map(old);
-    let new_members = member_map(new);
-    for (key, old_entries) in &old_members {
-        let same = new_members.get(key).is_some_and(|new_entries| {
+    let mut new_members = member_map(new);
+    for (key, old_entries) in old_members {
+        let same = new_members.remove(&key).is_some_and(|new_entries| {
             new_entries.len() == old_entries.len()
                 && new_entries
                     .iter()
@@ -179,19 +142,20 @@ pub(crate) fn changed_keys(old: Option<&FileExports>, new: Option<&FileExports>)
                     .all(|(new_member, old_member)| new_member.surface_eq(old_member))
         });
         if !same {
-            changed.insert(key.clone());
+            changed.insert(key);
         }
     }
-    for key in new_members.keys() {
-        if !old_members.contains_key(key) {
-            changed.insert(key.clone());
-        }
-    }
+    changed.extend(new_members.into_keys());
 
     // Module export identity.
-    if old.module != new.module {
-        changed.insert(DependencyKey::Module(old.file_id));
-        changed.insert(DependencyKey::Module(new.file_id));
+    let module =
+        |surface: Option<FileSurface<'_>>| surface.and_then(|surface| surface.module().cloned());
+    if module(old) != module(new) {
+        let files = [old, new]
+            .into_iter()
+            .flatten()
+            .map(|surface| surface.file_id());
+        changed.extend(files.map(DependencyKey::Module));
     }
 
     // Require aliases: consumers of the aliased module must refresh.
@@ -203,10 +167,10 @@ pub(crate) fn changed_keys(old: Option<&FileExports>, new: Option<&FileExports>)
     // (238 files per keystroke in koreader). The alias declaration is only
     // resolved inside this file, which is rebuilt anyway; members it attaches to
     // the module are compared above as `Member(Module(_), _)` keys.
-    let alias_modules = |exports: &FileExports| {
-        let mut modules: Vec<FileId> = exports
-            .aliases
+    let alias_modules = |surface: Option<FileSurface<'_>>| {
+        let mut modules: Vec<FileId> = surface
             .iter()
+            .flat_map(|surface| &surface.exports.aliases)
             .map(|alias| alias.module_file)
             .collect();
         modules.sort_unstable_by_key(|file| file.id);
@@ -232,6 +196,18 @@ pub(crate) fn changed_keys(old: Option<&FileExports>, new: Option<&FileExports>)
     }
 
     changed
+}
+
+/// The keys whose values differ between two maps, or that only one of them has.
+fn different_keys<'a, K: Eq + Hash, V: PartialEq>(
+    old: &'a HashMap<K, V>,
+    new: &'a HashMap<K, V>,
+) -> impl Iterator<Item = &'a K> {
+    let changed = old
+        .iter()
+        .filter(|(key, value)| new.get(*key) != Some(value))
+        .map(|(key, _)| key);
+    changed.chain(new.keys().filter(|key| !old.contains_key(*key)))
 }
 
 /// Publish the positive Type key plus negative TypeName keys for a changed type.
@@ -491,50 +467,62 @@ pub(crate) fn members_of_receiver_key(
     if !receiver.is_exact() || key.is_none() {
         return Arc::default();
     }
-    let mut result: Option<Arc<[MemberRef]>> = None;
-    let mut merged = Vec::new();
-    if db.config().is_some()
-        && let Some(root) = canonical_owner_id(db, &receiver.root)
-    {
-        for &workspace in db.workspace_lookup_order() {
-            let index = workspace_member_index_for(db, workspace);
-            if let Some(bucket) = index.members_of_receiver_key(&root, &receiver.keys, key) {
-                match &result {
-                    None => result = Some(bucket),
-                    Some(previous) => {
-                        if merged.is_empty() {
-                            merged.reserve(previous.len() + bucket.len());
-                            merged.extend_from_slice(previous);
-                        }
-                        merged.extend_from_slice(&bucket);
-                    }
-                }
-            }
+    let root = db
+        .config()
+        .and_then(|_| canonical_owner_id(db, &receiver.root))
+        .filter(|root| root.file_local().is_none());
+    if let Some(root) = root {
+        let found = merge_buckets(db.workspace_lookup_order().iter().filter_map(|&ws_id| {
+            workspace_member_index_for(db, ws_id).members_of_receiver_key(
+                &root,
+                &receiver.keys,
+                key,
+            )
+        }));
+        if !found.is_empty() {
+            return found;
         }
     }
-    if !merged.is_empty() {
-        result = Some(Arc::from(merged));
-    }
-    result.unwrap_or_else(|| {
-        let SemanticId::Decl(root) = &receiver.root else {
-            return Arc::default();
-        };
-        let Some(facts) = db.file_facts_of(root.file_id) else {
-            return Arc::default();
-        };
-        let members: Vec<_> = facts
-            .members_of_receiver_key(receiver, key)
-            .map(|member| MemberRef {
-                file_id: facts.file_id,
-                id: member.id.clone(),
-                name: match &member.key {
-                    LuaMemberKey::Name(name) => name.clone(),
-                    key => key.to_path().into(),
-                },
-            })
-            .collect();
-        Arc::from(members)
+    file_members(db, &receiver.root, |facts| {
+        facts.members_of_receiver_key(receiver.borrowed(), key)
     })
+}
+
+/// Members read from the facts of the file `owner` is in; none for an owner
+/// that is not of a single file.
+fn file_members<'db, I: Iterator<Item = &'db Member>>(
+    db: &'db SemanticDatabase,
+    owner: &SemanticId,
+    members: impl FnOnce(&'db FileFacts) -> I,
+) -> Arc<[MemberRef]> {
+    let Some(facts) = owner
+        .file_id()
+        .and_then(|file_id| db.file_facts_of(file_id))
+    else {
+        return Arc::default();
+    };
+    members(facts)
+        .map(|member| MemberRef {
+            file_id: facts.file_id,
+            id: member.id.clone(),
+            name: member.key.to_path().into(),
+        })
+        .collect()
+}
+
+/// One list out of the workspaces' buckets. Nearly always only one workspace
+/// has any, and its shared list is returned as it is.
+fn merge_buckets(buckets: impl Iterator<Item = Arc<[MemberRef]>>) -> Arc<[MemberRef]> {
+    let mut buckets = buckets.filter(|bucket| !bucket.is_empty());
+    let Some(first) = buckets.next() else {
+        return Arc::default();
+    };
+    let Some(second) = buckets.next() else {
+        return first;
+    };
+    let mut merged = [&*first, &*second].concat();
+    buckets.for_each(|bucket| merged.extend_from_slice(&bucket));
+    Arc::from(merged)
 }
 
 /// Canonical module owner for a raw file-local owner identity.
@@ -551,7 +539,7 @@ fn logical_module_owner_id(db: &SemanticDatabase, owner: &SemanticId) -> Option<
     if let Some(module_file) = module_export_owner_file(facts, file_id, owner) {
         return Some(OwnerId::Module(module_file));
     }
-    let exports = db.file_cache(file_id)?.exports.as_ref();
+    let exports = db.file_surface(file_id)?.exports;
     exports
         .aliases
         .iter()
@@ -602,148 +590,63 @@ fn merge_canonical_members(
     out.extend(extra);
     Arc::from(out)
 }
-/// Read the raw (non-canonical) member bucket for an owner.
+/// Read the raw (non-canonical) members of an owner, all or the ones with a name.
 ///
-/// Prefers the workspace member index, whose buckets are shared `Arc` values;
-/// falls back to the owner's `FileFacts` when the index has no contribution
-/// (e.g. an unconfigured database or a facts-only test setup).
-fn raw_owner_members(db: &SemanticDatabase, owner: &SemanticId) -> Arc<[MemberRef]> {
-    let from_index = if db.config().is_some() {
-        members_from_workspaces(db, owner, None)
-    } else {
-        Arc::from(Vec::new())
-    };
-    if !from_index.is_empty() {
-        return from_index;
-    }
-    let owner_file = match owner {
-        SemanticId::Decl(key) => Some(key.file_id),
-        SemanticId::Member(key) => Some(key.file_id),
-        _ => None,
-    };
-    if let Some(owner_file_id) = owner_file {
-        let facts = db
-            .file_facts_of(owner_file_id)
-            .expect("Failed to get file facts for owner file");
-        return Arc::from(
-            facts
-                .members_of_owner(owner)
-                .map(|member| MemberRef {
-                    file_id: owner_file_id,
-                    id: member.id.clone(),
-                    name: member.key.to_path().into(),
-                })
-                .collect::<Vec<_>>(),
-        );
-    }
-    from_index
-}
-
-fn raw_owner_members_named(
-    db: &SemanticDatabase,
-    owner: &SemanticId,
-    name: &str,
-) -> Arc<[MemberRef]> {
-    let from_index = if db.config().is_some() {
-        members_from_workspaces(db, owner, Some(name))
-    } else {
-        Arc::from(Vec::new())
-    };
-    if !from_index.is_empty() {
-        return from_index;
-    }
-    let owner_file = match owner {
-        SemanticId::Decl(key) => Some(key.file_id),
-        SemanticId::Member(key) => Some(key.file_id),
-        _ => None,
-    };
-    if let Some(owner_file_id) = owner_file {
-        let facts = db
-            .file_facts_of(owner_file_id)
-            .expect("Failed to get file facts for owner file");
-        return Arc::from(
-            facts
-                .members_of_owner_named(owner, name)
-                .map(|member| MemberRef {
-                    file_id: owner_file_id,
-                    id: member.id.clone(),
-                    name: member.key.to_path().into(),
-                })
-                .collect::<Vec<_>>(),
-        );
-    }
-    from_index
-}
-
-/// Collect one raw owner bucket from the workspace member indexes.
-///
-/// When only one workspace has a non-empty bucket (the common case), its cached
-/// `Arc` is returned directly instead of cloning every member.
-fn members_from_workspaces(
+/// A declaration or table has them in its own file's facts; for named types and
+/// global names they are collected from the workspaces.
+fn raw_owner_members(
     db: &SemanticDatabase,
     owner: &SemanticId,
     named: Option<&str>,
 ) -> Arc<[MemberRef]> {
-    let cache = db.workspace_index_cache();
-    if let Some(name) = named {
-        if let Some(bucket) = cache
-            .owner_members_named
-            .get(&(owner.clone(), SmolStr::new(name)))
-        {
-            return Arc::clone(bucket);
-        }
-    } else if let Some(bucket) = cache.owner_members.get(owner) {
-        return Arc::clone(bucket);
+    if owner.file_id().is_some() {
+        return match named {
+            Some(name) => {
+                file_members(db, owner, |facts| facts.members_of_owner_named(owner, name))
+            }
+            None => file_members(db, owner, |facts| facts.members_of_owner(owner)),
+        };
     }
-
-    // Fallback for buckets not present in the aggregate cache (facts-only test
-    // setups / owner without contributions): merge in workspace order.
-    let mut single: Option<Arc<[MemberRef]>> = None;
-    let mut extra: Vec<MemberRef> = Vec::new();
-    for &ws_id in db.all_workspace_ids() {
+    if db.config().is_none() {
+        return Arc::default();
+    }
+    // Buckets that more than one workspace contributes to are merged beforehand.
+    let cache = db.workspace_index_cache();
+    let merged = match named {
+        Some(name) => cache
+            .owner_members_named
+            .get(&(owner.clone(), SmolStr::new(name))),
+        None => cache.owner_members.get(owner),
+    };
+    if let Some(merged) = merged {
+        return Arc::clone(merged);
+    }
+    merge_buckets(db.all_workspace_ids().iter().filter_map(|&ws_id| {
         let index = workspace_member_index_for(db, ws_id);
-        let members = match named {
+        match named {
             Some(name) => index.members_of_owner_named(owner, name),
             None => index.members_of_owner(owner),
-        };
-        let Some(members) = members else {
-            continue;
-        };
-        if members.is_empty() {
-            continue;
         }
-        if single.is_none() && extra.is_empty() {
-            single = Some(members);
-        } else {
-            if let Some(first) = single.take() {
-                extra.extend(first.iter().cloned());
-            }
-            extra.extend(members.iter().cloned());
-        }
-    }
-    match single {
-        Some(members) => members,
-        None => Arc::from(extra),
-    }
+    }))
 }
 
 /// Members of an owner `SemanticId` (cross-file; reads cached workspace buckets,
 /// falling back to the declaring file's `FileFacts`).
 pub(crate) fn members_of_owner(db: &SemanticDatabase, owner: SemanticId) -> Arc<[MemberRef]> {
-    let raw = raw_owner_members(db, &owner);
+    let raw = raw_owner_members(db, &owner, None);
     merge_canonical_members(db, &owner, raw, None)
 }
 
 /// Members of an owner with a specific name.
 ///
-/// Uses the workspace member index's `by_name` cache when available; file-local
-/// owners fall back to their own `FileFacts` (which already indexes by name).
+/// Read from the workspace member index, or for a file-local owner from its
+/// file's facts; both look a name up directly.
 pub(crate) fn members_of_owner_named(
     db: &SemanticDatabase,
     owner: SemanticId,
     name: SmolStr,
 ) -> Arc<[MemberRef]> {
-    let raw = raw_owner_members_named(db, &owner, name.as_str());
+    let raw = raw_owner_members(db, &owner, Some(name.as_str()));
     merge_canonical_members(db, &owner, raw, Some(name.as_str()))
 }
 
@@ -881,18 +784,19 @@ impl WorkspaceDeclIndex {
         }
     }
 
-    pub(crate) fn add_file(&mut self, file_id: FileId, exports: &FileExports) {
+    pub(crate) fn add_file(&mut self, surface: FileSurface<'_>) {
+        let file_id = surface.file_id();
         let mut contribution = FileDeclContribution::default();
-        for global in &exports.globals {
+        for global in surface.globals() {
             contribution
                 .globals
-                .push((global.name.clone(), global.decl.clone()));
+                .push((global.name.clone(), global.id.clone()));
             self.global_by_name
                 .entry(global.name.clone())
                 .or_default()
-                .push(global.decl.clone());
+                .push(global.id.clone());
         }
-        for def in &exports.types {
+        for def in surface.types() {
             contribution.types.push((def.id.clone(), def.name.clone()));
             // 稳定排序
             let locations = self.type_def_locations.entry(def.id.clone()).or_default();
@@ -900,7 +804,7 @@ impl WorkspaceDeclIndex {
                 locations.insert(position, (file_id, def.name.clone()));
             }
         }
-        for (name, decl) in &exports.runtime_values {
+        for (name, decl) in surface.runtime_values() {
             contribution
                 .runtime_values
                 .push((name.clone(), decl.clone()));
@@ -922,11 +826,10 @@ pub(crate) fn build_workspace_decl_index(
 ) -> WorkspaceDeclIndex {
     let mut index = WorkspaceDeclIndex::default();
     for file_id in db.vfs().file_ids() {
-        let Some(cache) = db.file_cache(file_id) else {
-            continue;
-        };
-        if file_matches_workspace_id(db, file_id, ws_id) {
-            index.add_file(file_id, cache.exports.as_ref());
+        if let Some(surface) = db.file_surface(file_id)
+            && file_matches_workspace_id(db, file_id, ws_id)
+        {
+            index.add_file(surface);
         }
     }
     index
@@ -1852,6 +1755,9 @@ pub(crate) fn members_of_owner_id_named_all(
     owner_id: &OwnerId,
     name: &str,
 ) -> Vec<MemberRef> {
+    if let Some(owner) = owner_id.file_local() {
+        return raw_owner_members(db, &owner, Some(name)).to_vec();
+    }
     let mut out: Vec<MemberRef> = Vec::new();
     for &ws_id in db.workspace_lookup_order() {
         let index = workspace_member_index_for(db, ws_id);
@@ -1950,9 +1856,8 @@ pub(crate) fn resolve_owner_ids(db: &SemanticDatabase, owner: &SemanticId) -> Ve
             let name_str = SmolStr::new(name.as_str());
             // Named type + its runtime value (`---@class M` + `local M = {}`).
             for def in type_defs_in_scope(db, TypeScope::Global, name_str.clone()).iter() {
-                if let ExportKey::Type(scope, full_name) = def.export_key() {
-                    push_unique_owner_id(&mut out, OwnerId::Type(scope, full_name));
-                }
+                let (scope, full_name) = type_export_key(def);
+                push_unique_owner_id(&mut out, OwnerId::Type(scope, full_name));
                 push_type_associated_owner_ids(db, &def.id, &mut out);
             }
             // Global runtime declaration (`_G[name]`, std globals, ...).
@@ -1976,9 +1881,8 @@ pub(crate) fn resolve_owner_ids(db: &SemanticDatabase, owner: &SemanticId) -> Ve
                         for def in facts.type_defs_by_owner_syntax(owner_syntax).filter(|def| {
                             matches!(def.kind, TypeDefKind::Class | TypeDefKind::Enum)
                         }) {
-                            if let ExportKey::Type(scope, full_name) = def.export_key() {
-                                push_unique_owner_id(&mut out, OwnerId::Type(scope, full_name));
-                            }
+                            let (scope, full_name) = type_export_key(def);
+                            push_unique_owner_id(&mut out, OwnerId::Type(scope, full_name));
                         }
                     }
                 }
@@ -2008,9 +1912,8 @@ pub(crate) fn resolve_owner_ids(db: &SemanticDatabase, owner: &SemanticId) -> Ve
                     .type_defs_by_owner_syntax(owner_syntax)
                     .filter(|def| matches!(def.kind, TypeDefKind::Class | TypeDefKind::Enum))
                 {
-                    if let ExportKey::Type(scope, full_name) = def.export_key() {
-                        push_unique_owner_id(&mut out, OwnerId::Type(scope, full_name));
-                    }
+                    let (scope, full_name) = type_export_key(def);
+                    push_unique_owner_id(&mut out, OwnerId::Type(scope, full_name));
                 }
             }
         }
@@ -2993,7 +2896,7 @@ fn callee_closure_syntax(facts: &FileFacts, callee: LuaExpr) -> Option<LuaSyntax
             let member_use = facts.member_use(index_expr.get_syntax_id())?;
             let receiver = member_use.receiver.as_ref()?;
             let member = facts
-                .members_of_receiver_key(receiver, &member_use.key)
+                .members_of_receiver_key(receiver.borrowed(), &member_use.key)
                 .next()
                 .or_else(|| {
                     member_use.has_direct_owner().then_some(())?;

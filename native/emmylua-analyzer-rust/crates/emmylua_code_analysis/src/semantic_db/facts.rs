@@ -28,10 +28,10 @@ use super::position_index::{PositionIndex, VisibleEntry, key_hash};
 
 use super::def::operator::is_operator_name;
 use super::def::{
-    AccessPath, ConstructorAttribute, ConstructorReturnMode, Decl, DeclKind, DocGenericParam,
-    LuaMemberKey, Member, MemberSource, MemberUse, ModuleExport, ModuleVisibility, NameUse,
-    OperatorDef, Scope, ScopeChild, ScopeKind, SemanticId, Signature, SignatureDoc, TypeDef,
-    TypeDefFlags, TypeDefKind, TypeScope, TypeVisibility,
+    AccessPath, AccessPathRef, ConstructorAttribute, ConstructorReturnMode, Decl, DeclKind,
+    DocGenericParam, LuaMemberKey, Member, MemberSource, MemberUse, ModuleExport, ModuleVisibility,
+    NameUse, OperatorDef, Scope, ScopeChild, ScopeKind, SemanticId, Signature, SignatureDoc,
+    TypeDef, TypeDefFlags, TypeDefKind, TypeScope, TypeVisibility,
 };
 use crate::Emmyrc;
 use crate::WorkspaceId;
@@ -132,14 +132,14 @@ pub struct FileFacts {
     decl_by_name: Vec<Bucket<SmolStr>>,
     decl_by_id: PositionIndex,
     member_by_id: PositionIndex,
-    members_by_receiver: HashMap<AccessPath, HashMap<LuaMemberKey, Vec<usize>>>,
     member_by_value_syntax: PositionIndex,
     type_def_by_id: HashMap<SemanticId, usize>,
-    /// Direct members only (`is_direct_member`).
+    /// Direct members only (`Member::is_direct`).
     members_by_owner: PositionIndex,
-    /// Direct members by `(owner, name)`.
-    members_by_owner_name: PositionIndex,
-    members_by_name: PositionIndex,
+    /// Direct members by `(owner, key)`, those without a key left out.
+    members_by_owner_key: PositionIndex,
+    /// Runtime members with a `nested_receiver`, by `(receiver, key)`.
+    members_by_nested_receiver: PositionIndex,
     type_def_by_full_name: HashMap<SmolStr, usize>,
     type_def_by_name: HashMap<SmolStr, usize>,
     type_defs_by_name_end: Vec<(TextSize, usize)>,
@@ -216,16 +216,11 @@ impl FileFacts {
         self.file_diagnostic_enabled.shrink_to_fit();
         self.unconstrained_generic_names.shrink_to_fit();
         self.generic_param_constraints_by_name.shrink_to_fit();
-        self.members_by_receiver.shrink_to_fit();
         self.type_def_by_id.shrink_to_fit();
         self.type_def_by_full_name.shrink_to_fit();
         self.type_def_by_name.shrink_to_fit();
         self.type_defs_by_owner_syntax.shrink_to_fit();
         self.operator_by_owner_name.shrink_to_fit();
-        for by_key in self.members_by_receiver.values_mut() {
-            by_key.shrink_to_fit();
-            by_key.values_mut().for_each(Vec::shrink_to_fit);
-        }
         self.type_defs_by_owner_syntax
             .values_mut()
             .for_each(Vec::shrink_to_fit);
@@ -428,56 +423,67 @@ impl FileFacts {
         })
     }
 
-    pub fn member_receiver(&self, member: &Member) -> Option<&AccessPath> {
-        let MemberSource::Runtime { access } = member.source else {
-            return None;
-        };
-        self.member_use(access)?.receiver.as_ref()
-    }
-
+    /// The runtime members written as `receiver.key`, for an exact receiver.
     pub fn members_of_receiver_key(
         &self,
-        receiver: &AccessPath,
+        receiver: AccessPathRef<'_>,
         key: &LuaMemberKey,
     ) -> impl Iterator<Item = &Member> {
-        self.members_by_receiver
-            .get(receiver)
-            .and_then(|members| members.get(key))
-            .into_iter()
-            .flatten()
-            .map(|&index| &self.members[index])
+        // Without keys the receiver is the member's owner, and the member direct.
+        let (index, hash) = match receiver.keys {
+            [] => (&self.members_by_owner_key, key_hash(&(receiver.root, key))),
+            _ => (&self.members_by_nested_receiver, key_hash(&(receiver, key))),
+        };
+        index
+            .candidates(hash)
+            .map(|index| &self.members[index])
+            .filter(move |member| member.key == *key && member.receiver() == Some(receiver))
     }
 
     /// 在本文件内为一次索引访问选定成员; 候选不唯一时以显式注解优先, 其次取源码靠前的声明.
     pub(crate) fn member_for_use(&self, usage: &MemberUse) -> Option<&Member> {
+        self.member_accessed_by(
+            usage.receiver.as_ref().map(AccessPath::borrowed),
+            &usage.key,
+            usage.key_expr,
+            usage.owner.as_ref(),
+        )
+    }
+
+    fn member_accessed_by(
+        &self,
+        receiver: Option<AccessPathRef<'_>>,
+        key: &LuaMemberKey,
+        key_expr: Option<LuaSyntaxId>,
+        owner: Option<&SemanticId>,
+    ) -> Option<&Member> {
         let priority = |member: &&Member| {
             (
                 member.doc_type_syntax.is_none(),
                 member.id.member_key_range().map(|range| range.start()),
             )
         };
-        let runtime = usage.receiver.as_ref().and_then(|receiver| {
-            self.members_of_receiver_key(receiver, &usage.key)
-                .min_by_key(priority)
-        });
-        let Some(owner) = usage.owner.as_ref().filter(|_| usage.has_direct_owner()) else {
+        let receiver = receiver?;
+        let runtime = self
+            .members_of_receiver_key(receiver, key)
+            .min_by_key(priority);
+        let Some(owner) = owner.filter(|_| receiver.has_direct_owner()) else {
             return runtime;
         };
-        let is_non_runtime =
-            |member: &&Member| !matches!(member.source, MemberSource::Runtime { .. });
-        let declared = match (&usage.key, usage.key_expr) {
-            (LuaMemberKey::Name(name), _) => self
-                .members_of_owner_named(owner, name)
-                .filter(is_non_runtime)
-                .min_by_key(priority),
+        let is_non_runtime = |member: &&Member| !member.is_runtime();
+        let declared = match (key, key_expr) {
             (LuaMemberKey::None, Some(key_expr)) => self
                 .members_of_owner_computed_key(owner, key_expr)
                 .filter(is_non_runtime)
                 .min_by_key(priority),
-            _ => self
+            (LuaMemberKey::None, None) => self
                 .members_of_owner(owner)
                 .filter(is_non_runtime)
-                .filter(|member| member.key == usage.key)
+                .filter(|member| member.key.is_none())
+                .min_by_key(priority),
+            _ => self
+                .members_of_owner_key(owner, key.clone())
+                .filter(is_non_runtime)
                 .min_by_key(priority),
         };
         runtime.into_iter().chain(declared).min_by_key(priority)
@@ -486,18 +492,10 @@ impl FileFacts {
     /// 成员的规范定义; 运行时写入的成员解析到该写入所指向的成员, 其余成员即为自身.
     pub(crate) fn member_definition(&self, id: &SemanticId) -> Option<&Member> {
         let member = self.member_by_id(id)?;
-        match member.source {
-            MemberSource::Runtime { access } => self.member_for_use(self.member_use(access)?),
-            _ => Some(member),
+        if !member.is_runtime() {
+            return Some(member);
         }
-    }
-
-    /// 成员是否直接属于根容器; 局部变量的嵌套写入 (`local t; t.a.b = 1`) 只算接收者上的成员.
-    pub fn is_direct_member(&self, member: &Member) -> bool {
-        match self.member_receiver(member) {
-            Some(receiver) => receiver.is_exact() && receiver.has_direct_owner(),
-            None => !matches!(member.source, MemberSource::Runtime { .. }),
-        }
+        self.member_accessed_by(member.receiver(), &member.key, None, Some(&member.owner))
     }
 
     pub fn member_by_value_syntax(&self, syntax: LuaSyntaxId) -> Option<&Member> {
@@ -517,24 +515,25 @@ impl FileFacts {
             .filter(move |member| member.owner == *owner)
     }
 
-    /// All members with a given name in this file (used for overload/same-name candidate scans).
-    pub fn members_named(&self, name: &str) -> impl Iterator<Item = &Member> {
-        self.members_by_name
-            .candidates(key_hash(name))
-            .map(|index| &self.members[index])
-            .filter(move |member| member.key.name() == Some(name))
-    }
-
     /// Members of a specific owner with a specific field name.
     pub fn members_of_owner_named(
         &self,
         owner: &SemanticId,
         name: &str,
     ) -> impl Iterator<Item = &Member> {
-        self.members_by_owner_name
-            .candidates(key_hash(&(owner, name)))
+        self.members_of_owner_key(owner, LuaMemberKey::Name(SmolStr::new(name)))
+    }
+
+    /// Members of a specific owner with a specific key.
+    fn members_of_owner_key(
+        &self,
+        owner: &SemanticId,
+        key: LuaMemberKey,
+    ) -> impl Iterator<Item = &Member> {
+        self.members_by_owner_key
+            .candidates(key_hash(&(owner, &key)))
             .map(|index| &self.members[index])
-            .filter(move |member| member.owner == *owner && member.key.name() == Some(name))
+            .filter(move |member| member.owner == *owner && member.key == key)
     }
 
     /// Type operator overloads (by owner + operator name).
@@ -1553,12 +1552,11 @@ impl FactsBuilder {
             decl_by_name,
             decl_by_id,
             member_by_id,
-            members_by_receiver: HashMap::new(),
             member_by_value_syntax,
             type_def_by_id,
             members_by_owner: PositionIndex::default(),
-            members_by_owner_name: PositionIndex::default(),
-            members_by_name: PositionIndex::default(),
+            members_by_owner_key: PositionIndex::default(),
+            members_by_nested_receiver: PositionIndex::default(),
             type_def_by_full_name,
             type_def_by_name,
             type_defs_by_name_end,
@@ -1571,37 +1569,27 @@ impl FactsBuilder {
             operator_by_owner_name,
         };
 
-        let mut by_name = Vec::new();
         let mut by_owner = Vec::new();
-        let mut by_owner_name = Vec::new();
+        let mut by_owner_key = Vec::new();
+        let mut by_nested_receiver = Vec::new();
         for (index, member) in facts.members.iter().enumerate() {
-            if let Some(receiver) = facts.member_receiver(member)
+            if member.is_direct() {
+                by_owner.push((key_hash(&member.owner), index));
+                if !member.key.is_none() {
+                    by_owner_key.push((key_hash(&(&member.owner, &member.key)), index));
+                }
+            }
+            if let Some(receiver) = &member.nested_receiver
                 && receiver.is_exact()
                 && !member.key.is_none()
             {
-                let receiver = receiver.clone();
-                facts
-                    .members_by_receiver
-                    .entry(receiver)
-                    .or_default()
-                    .entry(member.key.clone())
-                    .or_default()
-                    .push(index);
-            }
-            if let Some(name) = member.key.name() {
-                by_name.push((key_hash(name), index));
-            }
-            if !facts.is_direct_member(member) {
-                continue;
-            }
-            by_owner.push((key_hash(&member.owner), index));
-            if let Some(name) = member.key.name() {
-                by_owner_name.push((key_hash(&(&member.owner, name)), index));
+                let hash = key_hash(&(receiver.borrowed(), &member.key));
+                by_nested_receiver.push((hash, index));
             }
         }
-        facts.members_by_name = PositionIndex::build(by_name);
         facts.members_by_owner = PositionIndex::build(by_owner);
-        facts.members_by_owner_name = PositionIndex::build(by_owner_name);
+        facts.members_by_owner_key = PositionIndex::build(by_owner_key);
+        facts.members_by_nested_receiver = PositionIndex::build(by_nested_receiver);
         facts.shrink_to_fit();
         facts
     }
@@ -2427,6 +2415,11 @@ impl FactsBuilder {
             return;
         };
         let key_range = member_use.key_range;
+        let nested_receiver = member_use
+            .receiver
+            .clone()
+            .filter(|receiver| !receiver.keys.is_empty())
+            .map(Box::new);
         let implicit_self = member_use
             .access_path
             .as_ref()
@@ -2453,6 +2446,7 @@ impl FactsBuilder {
                 access: index_expr.get_syntax_id(),
             },
         );
+        member.nested_receiver = nested_receiver;
         member.value_syntax = value_syntax;
         member.is_method = is_method;
         member.implicit_self = implicit_self;

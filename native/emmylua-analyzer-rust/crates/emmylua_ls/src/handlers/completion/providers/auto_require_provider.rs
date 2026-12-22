@@ -60,7 +60,7 @@ fn complete_provider(builder: &mut CompletionBuilder) -> Option<()> {
         let Some(module_name) = builder.semantic_model.module_name_of(file_id) else {
             continue;
         };
-        let Some(exports) = builder.semantic_model.file_exports(file_id) else {
+        let Some(facts) = builder.semantic_model.file_facts_of(file_id) else {
             continue;
         };
 
@@ -72,14 +72,12 @@ fn complete_provider(builder: &mut CompletionBuilder) -> Option<()> {
             .map(|stem| stem.to_string_lossy().to_string())
             .unwrap_or_else(|| module_name.clone());
 
-        let exported_name = match &exports.module {
-            Some(ModuleExport::Decl { name, .. }) | Some(ModuleExport::Global { name }) => {
-                Some(name.as_str())
-            }
+        let exported_name = match &facts.module_export {
+            ModuleExport::Decl { name, .. } | ModuleExport::Global { name } => Some(name.as_str()),
             _ => None,
         };
 
-        for def in exports.types.iter() {
+        for def in facts.type_defs.iter() {
             let label = def.name.to_string();
             if !label.to_lowercase().starts_with(&partial.to_lowercase()) {
                 continue;
@@ -240,19 +238,17 @@ fn complete_provider(builder: &mut CompletionBuilder) -> Option<()> {
         let Some(module_name) = builder.semantic_model.module_name_of(file_id) else {
             continue;
         };
-        let Some(exports) = builder.semantic_model.file_exports(file_id) else {
+        let Some(facts) = builder.semantic_model.file_facts_of(file_id) else {
             continue;
         };
-        if exports.module.is_none() {
+        if matches!(facts.module_export, ModuleExport::None) {
             continue;
         }
-        if let Some(exported_name) = match &exports.module {
-            Some(ModuleExport::Decl { name, .. }) | Some(ModuleExport::Global { name }) => {
-                Some(name.as_str())
-            }
+        if let Some(exported_name) = match &facts.module_export {
+            ModuleExport::Decl { name, .. } | ModuleExport::Global { name } => Some(name.as_str()),
             _ => None,
-        } && exports
-            .types
+        } && facts
+            .type_defs
             .iter()
             .any(|def| def.full_name.as_str() == exported_name)
         {

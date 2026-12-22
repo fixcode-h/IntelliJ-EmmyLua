@@ -9,7 +9,7 @@ use crate::FileId;
 use crate::WorkspaceId;
 use crate::semantic_db::SemanticDatabase;
 use crate::semantic_db::def::{DeclKind, SemanticId, TypeDef, TypeScope, TypeVisibility};
-use crate::semantic_db::exports::FileExports;
+use crate::semantic_db::exports::FileSurface;
 use crate::semantic_db::query::file_matches_workspace_id;
 
 /// Workspace type index: plain `(scope, full_name)` -> all type definitions.
@@ -73,9 +73,9 @@ impl WorkspaceTypeIndex {
         }
     }
 
-    pub(crate) fn add_file(&mut self, ws_id: WorkspaceId, file_id: FileId, exports: &FileExports) {
+    pub(crate) fn add_file(&mut self, ws_id: WorkspaceId, surface: FileSurface<'_>) {
         let mut keys = Vec::new();
-        for def in &exports.types {
+        for def in surface.types() {
             let key = Self::type_key(def, ws_id);
             let mut new_defs = self
                 .by_scope_name
@@ -86,7 +86,7 @@ impl WorkspaceTypeIndex {
             self.by_scope_name.insert(key.clone(), Arc::from(new_defs));
             keys.push((key, def.id.clone()));
         }
-        self.by_file.insert(file_id, keys);
+        self.by_file.insert(surface.file_id(), keys);
     }
 }
 
@@ -97,15 +97,14 @@ pub(crate) fn build_workspace_type_index(
     let mut by_scope_name: HashMap<(TypeScope, SmolStr), Vec<TypeDef>> = HashMap::new();
     let mut by_file = HashMap::new();
     for file_id in db.vfs().file_ids() {
-        let Some(cache) = db.file_cache(file_id) else {
+        let Some(surface) = db.file_surface(file_id) else {
             continue;
         };
-        let exports = cache.exports.as_ref();
         if !file_matches_workspace_id(db, file_id, ws_id) {
             continue;
         }
         let mut keys = Vec::new();
-        for def in &exports.types {
+        for def in surface.types() {
             let key = WorkspaceTypeIndex::type_key(def, ws_id);
             by_scope_name
                 .entry(key.clone())

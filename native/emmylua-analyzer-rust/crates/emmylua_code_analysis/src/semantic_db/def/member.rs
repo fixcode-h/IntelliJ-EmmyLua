@@ -40,6 +40,10 @@ pub struct Member {
     pub doc_type_syntax: Option<LuaSyntaxId>,
     /// Module name from `---@module "name"` (resolved as ModuleRef type).
     pub module_path: Option<SmolStr>,
+    /// Where a runtime member is written, when that is not on `owner` itself:
+    /// `a.b.c = 1` writes `c` on `a` + `[b]`, and `t.x.y = 1` with a local `t` on
+    /// `t` + `[x]` (see [`Member::receiver`]). Boxed: few members have one.
+    pub(crate) nested_receiver: Option<Box<AccessPath>>,
     /// Method definition (`:`).
     pub is_method: bool,
     /// Written through an implicit `self`. Record the syntax id of the function in which it is located.
@@ -72,6 +76,7 @@ impl Member {
             value_syntax: None,
             doc_type_syntax: None,
             module_path: None,
+            nested_receiver: None,
             is_method: false,
             implicit_self: None,
             deprecated: false,
@@ -80,6 +85,27 @@ impl Member {
             index_key_syntax: None,
             is_nullable: false,
         }
+    }
+
+    pub fn is_runtime(&self) -> bool {
+        matches!(self.source, MemberSource::Runtime { .. })
+    }
+
+    /// The access path a runtime member is written on (`a.b` of `a.b.c = 1`).
+    pub fn receiver(&self) -> Option<AccessPathRef<'_>> {
+        self.is_runtime().then(|| match &self.nested_receiver {
+            Some(path) => path.as_ref().borrowed(),
+            None => AccessPathRef {
+                root: &self.owner,
+                keys: &[],
+            },
+        })
+    }
+
+    /// 成员是否直接属于根容器; 局部变量的嵌套写入 (`local t; t.a.b = 1`) 只算接收者上的成员.
+    pub fn is_direct(&self) -> bool {
+        self.receiver()
+            .is_none_or(|receiver| receiver.is_exact() && receiver.has_direct_owner())
     }
 }
 
@@ -90,6 +116,30 @@ pub struct AccessPath {
 }
 
 impl AccessPath {
+    pub fn borrowed(&self) -> AccessPathRef<'_> {
+        AccessPathRef {
+            root: &self.root,
+            keys: &self.keys,
+        }
+    }
+
+    pub fn is_exact(&self) -> bool {
+        self.borrowed().is_exact()
+    }
+
+    pub fn has_direct_owner(&self) -> bool {
+        self.borrowed().has_direct_owner()
+    }
+}
+
+/// A borrowed [`AccessPath`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AccessPathRef<'a> {
+    pub root: &'a SemanticId,
+    pub keys: &'a [LuaMemberKey],
+}
+
+impl AccessPathRef<'_> {
     pub fn is_exact(&self) -> bool {
         !self.keys.iter().any(LuaMemberKey::is_none)
     }

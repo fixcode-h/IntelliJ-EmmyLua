@@ -533,35 +533,6 @@ pub(crate) fn table_metatable_index_info(
     member_info(model, &metatable_ty, &key)
 }
 
-/// Finds a member with a `self` return_cast by method name.
-/// Cross-file supported: scans same-named members in the workspace.
-pub fn find_self_return_cast_member(model: &SemanticModel, name: &str) -> Option<SemanticId> {
-    for file_id in model.file_ids() {
-        let Some(facts) = model.file_facts_of(file_id) else {
-            continue;
-        };
-        for member in facts.members_named(name) {
-            let Some(value_syntax) = member.value_syntax else {
-                continue;
-            };
-            let Some(signature) = facts.signature_by_closure(value_syntax) else {
-                continue;
-            };
-            let Some(docs) = signature.docs.as_ref() else {
-                continue;
-            };
-            if docs
-                .return_cast
-                .as_ref()
-                .is_some_and(|cast| cast.name == "self")
-            {
-                return Some(member.id.clone());
-            }
-        }
-    }
-    None
-}
-
 /// Owner member refs for a query.
 ///
 /// For a named key this uses the owner/name bucket (O(matches)); only unkeyed or

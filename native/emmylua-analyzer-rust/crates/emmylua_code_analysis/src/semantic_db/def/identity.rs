@@ -9,10 +9,6 @@
 //! - a module export is always `OwnerId::Module(file_id)`;
 //! - a local table / declaration stays file-local, but keeps a stable
 //!   `(file_id, range)` pair.
-//!
-//! `ExportKey` is the canonical map key for a single file contribution. It is
-//! the unit the incremental workspace-index layer will add/remove/replace in
-//! later phases.
 
 use rowan::TextRange;
 use smol_str::SmolStr;
@@ -40,15 +36,17 @@ pub enum OwnerId {
     Concrete(SemanticId),
 }
 
-/// Canonical key for one contribution entry.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum ExportKey {
-    Type(TypeScope, SmolStr),
-    Global(SmolStr),
-    RuntimeValue(SmolStr, SemanticId),
-    Member(OwnerId, LuaMemberKey),
-    RuntimeMember(MemberPathKey),
-    Module(FileId),
+impl OwnerId {
+    /// The declaration or table this owner is, if it is one of a single file.
+    /// Only that file can declare its members, which are therefore in its facts
+    /// and in no workspace index.
+    pub fn file_local(&self) -> Option<SemanticId> {
+        match self {
+            OwnerId::Local(file_id, range) => Some(SemanticId::decl(*file_id, *range)),
+            OwnerId::Table(file_id, range) => Some(SemanticId::member(*file_id, *range)),
+            _ => None,
+        }
+    }
 }
 
 /// Identity-level dependency key (P7).

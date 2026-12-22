@@ -37,8 +37,8 @@ impl Checker for DuplicateFieldChecker {
             Vec<&Member>,
         > = HashMap::new();
         for member in &facts.members {
-            let (owner, path) = match facts.member_receiver(member) {
-                Some(receiver) if receiver.is_exact() => (&receiver.root, receiver.keys.as_slice()),
+            let (owner, path) = match member.receiver() {
+                Some(receiver) if receiver.is_exact() => (receiver.root, receiver.keys),
                 Some(_) => continue,
                 None => (&member.owner, &[][..]),
             };

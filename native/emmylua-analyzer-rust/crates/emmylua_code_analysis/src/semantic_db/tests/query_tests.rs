@@ -1125,19 +1125,23 @@ M.x = 's'",
 }
 
 #[test]
-fn test_file_exports_identity_memo() {
+fn test_file_surface_follows_edits() {
     let mut db = setup();
     let fid1 = set_test_file(&mut db, 1, "a.lua", "M = {}\nM.x = 1");
     let fid2 = set_test_file(&mut db, 2, "b.lua", "N = {}");
 
-    let exports1 = db.analysis().file_exports(fid1).expect("exports1");
-    assert_eq!(exports1.file_id, fid1);
-    assert!(exports1.globals.iter().any(|g| g.name == "M"));
-    assert!(exports1.members.iter().any(|m| m.key.to_path() == "x"));
+    let has_member = |db: &SemanticDatabase, file_id, name: &str| {
+        let mut members = db.file_surface(file_id).expect("surface").members();
+        members.any(|export| export.member.key.to_path() == name)
+    };
+    let surface = db.file_surface(fid1).expect("surface");
+    assert_eq!(surface.file_id(), fid1);
+    assert!(surface.globals().any(|global| global.name == "M"));
+    assert!(has_member(&db, fid1, "x"));
+    assert!(!has_member(&db, fid2, "y"));
 
     set_test_file(&mut db, 2, "b.lua", "N = {}\nN.y = 2");
-    let edited = db.analysis().file_exports(fid2).expect("exports2");
-    assert!(edited.members.iter().any(|m| m.key.to_path() == "y"));
+    assert!(has_member(&db, fid2, "y"));
 }
 
 #[test]
@@ -1168,7 +1172,7 @@ fn test_module_and_deprecated_file_cache() {
     );
 }
 #[test]
-fn test_semantic_model_file_exports_and_signature_api() {
+fn test_semantic_model_signature_api_across_files() {
     let mut db = setup();
     let fid_impl = set_test_file(
         &mut db,
@@ -1179,14 +1183,6 @@ fn test_semantic_model_file_exports_and_signature_api() {
     let fid_use = set_test_file(&mut db, 2, "use.lua", "local n = 1");
 
     let model = SemanticModel::new(&db, fid_use);
-    let exports = model.file_exports(fid_impl).expect("exports");
-    assert!(exports.globals.iter().any(|g| g.name == "f"));
-    assert!(exports.members.iter().any(|m| m.key.to_path() == "v"));
-    assert_eq!(
-        model.file_exports_current().map(|e| e.file_id),
-        Some(fid_use)
-    );
-
     let facts = db.analysis().file_facts(fid_impl).expect("facts");
     let f_decl = facts
         .decls
@@ -2636,7 +2632,7 @@ end
     assert!(!dynamic.receiver.as_ref().unwrap().is_exact());
     assert_eq!(
         facts
-            .members_of_receiver_key(dynamic.receiver.as_ref().unwrap(), &dynamic.key)
+            .members_of_receiver_key(dynamic.receiver.as_ref().unwrap().borrowed(), &dynamic.key,)
             .count(),
         0
     );

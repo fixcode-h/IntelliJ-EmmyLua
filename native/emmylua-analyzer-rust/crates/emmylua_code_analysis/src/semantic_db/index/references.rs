@@ -14,7 +14,7 @@ use emmylua_parser::{LuaAstNode, LuaCallExpr, LuaExpr, LuaLiteralToken};
 use crate::FileId;
 use crate::semantic_db::SemanticDatabase;
 use crate::semantic_db::def::{
-    AccessPath, DeclKind, DependencyKey, LuaMemberKey, MemberPathKey, OwnerId, SemanticId,
+    AccessPathRef, DeclKind, DependencyKey, LuaMemberKey, MemberPathKey, OwnerId, SemanticId,
     TypeScope,
 };
 use crate::semantic_db::query::{
@@ -135,28 +135,28 @@ impl DependencyCollector {
     /// Whether only an edit of this file can change `owner`'s members. Such an
     /// edit rebuilds the file's references anyway, so it is no dependency.
     fn is_private(&self, owner: &OwnerId) -> bool {
-        match owner {
-            OwnerId::Local(file_id, _) | OwnerId::Table(file_id, _) => *file_id == self.file_id,
-            OwnerId::Concrete(SemanticId::Signature(key)) => key.file_id == self.file_id,
-            _ => false,
-        }
+        let owner = match owner {
+            OwnerId::Concrete(owner) => owner.file_id(),
+            owner => owner.file_local().and_then(|owner| owner.file_id()),
+        };
+        owner == Some(self.file_id)
     }
 
     fn insert_runtime_member(
         &mut self,
         db: &SemanticDatabase,
-        receiver: &AccessPath,
+        receiver: AccessPathRef<'_>,
         key: &LuaMemberKey,
     ) {
         if !receiver.is_exact() || key.is_none() {
             return;
         }
-        if let Some(root) = canonical_owner_id(db, &receiver.root)
+        if let Some(root) = canonical_owner_id(db, receiver.root)
             && !self.is_private(&root)
         {
             self.insert(DependencyKey::RuntimeMember(MemberPathKey::new(
                 root,
-                &receiver.keys,
+                receiver.keys,
                 key.clone(),
             )));
         }
@@ -194,7 +194,7 @@ pub(crate) fn build_file_references(db: &SemanticDatabase, file_id: FileId) -> F
     // Index expression use sites -> members.
     for member_use in facts.member_uses() {
         if let Some(receiver) = &member_use.receiver {
-            deps.insert_runtime_member(db, receiver, &member_use.key);
+            deps.insert_runtime_member(db, receiver.borrowed(), &member_use.key);
         }
         if member_use.has_direct_owner()
             && let Some(owner) = &member_use.owner
@@ -276,10 +276,10 @@ fn push_target_dependencies(
             if let Some(facts) = db.file_facts_of(key.file_id)
                 && let Some(member) = facts.member_by_id(target)
             {
-                if let Some(receiver) = facts.member_receiver(member) {
+                if let Some(receiver) = member.receiver() {
                     deps.insert_runtime_member(db, receiver, &member.key);
                 }
-                if facts.is_direct_member(member) {
+                if member.is_direct() {
                     insert_member_owner_dependencies(db, &member.owner, &member.key, deps);
                 }
             }

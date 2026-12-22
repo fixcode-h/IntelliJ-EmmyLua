@@ -24,12 +24,9 @@ pub use crate::semantic_db::SemanticDatabase;
 pub use crate::semantic_db::def::ModuleVisibility;
 /// Public types for the semantic layer.
 pub use crate::semantic_db::def::{
-    Decl, DeclKind, DocGenericParam, ExportKey, LuaMemberKey, Member, MemberRef, ModuleExport,
-    OwnerId, SemanticId, Signature, SignatureDoc, SignatureReturnCast, TypeDef, TypeDefKind,
-    TypeScope, TypeVisibility,
-};
-pub use crate::semantic_db::exports::{
-    FileExportContribution, FileExports, GlobalExport, MemberExport,
+    Decl, DeclKind, DocGenericParam, LuaMemberKey, Member, MemberRef, ModuleExport, OwnerId,
+    SemanticId, Signature, SignatureDoc, SignatureReturnCast, TypeDef, TypeDefKind, TypeScope,
+    TypeVisibility,
 };
 pub use crate::semantic_db::facts::FileFacts;
 pub use crate::semantic_db::memory::{MemoryReport, set_allocation_meter, set_resident_allocator};

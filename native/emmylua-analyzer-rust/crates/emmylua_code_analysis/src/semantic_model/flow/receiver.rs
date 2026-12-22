@@ -329,12 +329,8 @@ impl<'db> LocalTableFlow<'db> {
             else {
                 return None;
             };
-            (owner == self.decl
-                && key == field
-                && self
-                    .facts
-                    .is_direct_member(self.facts.member_by_id(member)?))
-            .then_some((*value_syntax, *result_slot))
+            (owner == self.decl && key == field && self.facts.member_by_id(member)?.is_direct())
+                .then_some((*value_syntax, *result_slot))
         })
     }
 }

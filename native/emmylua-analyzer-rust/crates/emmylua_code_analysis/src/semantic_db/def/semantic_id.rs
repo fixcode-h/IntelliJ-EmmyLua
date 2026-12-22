@@ -81,6 +81,16 @@ impl SemanticId {
         SemanticId::Name(name)
     }
 
+    /// The file this identity belongs to; `None` for named types and global names.
+    pub fn file_id(&self) -> Option<FileId> {
+        match self {
+            SemanticId::Decl(key) => Some(key.file_id),
+            SemanticId::Member(key) => Some(key.file_id),
+            SemanticId::Signature(key) => Some(key.file_id),
+            SemanticId::TypeDef(_) | SemanticId::Name(_) => None,
+        }
+    }
+
     /// `Member` identity's declaration position (member-key range); returns `None` for non-members.
     pub fn member_key_range(&self) -> Option<TextRange> {
         match self {

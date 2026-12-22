@@ -48,7 +48,6 @@ use crate::{
 
 use super::SemanticModel;
 use super::cache::{self, DeclTracePurpose};
-use super::member::find_self_return_cast_member;
 use crate::semantic_model::infer::infer_call_with_bindings;
 use crate::semantic_model::infer::unify::substitute;
 use crate::semantic_model::infer::vm::{binary_type, unary_type, widen_const};
@@ -775,7 +774,7 @@ fn member_type_at(
                 let receiver = usage.receiver.as_ref()?;
                 let facts = facts?;
                 facts
-                    .members_of_receiver_key(receiver, &usage.key)
+                    .members_of_receiver_key(receiver.borrowed(), &usage.key)
                     .filter(|candidate| runtime_member_matches_use(facts, candidate, usage))
                     .filter_map(|candidate| tree.latest_member_assignment(&candidate.id, offset))
                     .max_by_key(|(position, _)| *position)
@@ -5178,7 +5177,7 @@ fn return_cast_for_call_uncached(
             model
                 .resolve_member(index)
                 .and_then(|r| r.member_id)
-                .or_else(|| find_self_return_cast_member(model, &name))?
+                .or_else(|| model.self_cast_member(&name))?
         }
         _ => return None,
     };

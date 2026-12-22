@@ -259,15 +259,6 @@ impl<'db> SemanticModel<'db> {
     pub fn file_facts_of(&self, file_id: FileId) -> Option<&'db FileFacts> {
         self.analysis().file_facts(file_id)
     }
-    /// Exported facts for a file (types/globals/runtime_values/members/module identity layer).
-    /// Cross-file consumption entry: computed only on the defining file's facts, never entering the defining file's function bodies.
-    pub fn file_exports(&self, file_id: FileId) -> Option<&'db FileExports> {
-        self.analysis().file_exports(file_id)
-    }
-    /// Exported facts for the current file.
-    pub fn file_exports_current(&self) -> Option<&'db FileExports> {
-        self.file_exports(self.view.file_id())
-    }
     pub fn decls(&self) -> Option<&'db [Decl]> {
         self.view.decls()
     }
@@ -340,6 +331,9 @@ impl<'db> SemanticModel<'db> {
         }
     }
 
+    pub fn self_cast_member(&self, name: &str) -> Option<SemanticId> {
+        self.analysis().self_cast_member(name)
+    }
     pub fn members_of_receiver_key(&self, receiver: &AccessPath, key: &LuaMemberKey) -> MemberList {
         self.analysis().members_of_receiver_key(receiver, key)
     }

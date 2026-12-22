@@ -43,7 +43,7 @@ pub(crate) struct FileCache {
     /// IntelliJ-EmmyLua: built from the facts and the syntax tree on first use
     /// and droppable again (`release_file_caches`), like the syntax tree itself.
     flow: std::sync::OnceLock<flow::FlowTree>,
-    exports: Arc<exports::FileExportContribution>,
+    exports: exports::FileExports,
     references: query::FileReferences,
     /// Per-file module entry, replacing ModuleShard lookup during indexing.
     pub(crate) module_entry: Option<query::ModuleEntry>,
@@ -59,6 +59,15 @@ pub(crate) struct FileCache {
     /// The file's own code has been analysed since its facts were built (see
     /// `release_file_caches`).
     analysed: std::sync::atomic::AtomicBool,
+}
+
+impl FileCache {
+    fn surface(&self) -> exports::FileSurface<'_> {
+        exports::FileSurface {
+            facts: &self.facts,
+            exports: &self.exports,
+        }
+    }
 }
 
 pub struct SemanticDatabase {
@@ -176,14 +185,8 @@ impl SemanticDatabase {
             .map(|f| f.flow.get_or_init(|| flow::build_flow_tree(self, file_id)))
     }
 
-    pub(crate) fn file_exports_of(
-        &self,
-        file_id: FileId,
-    ) -> Option<&exports::FileExportContribution> {
-        match self.file_cache(file_id) {
-            Some(cache) => Some(cache.exports.as_ref()),
-            None => None,
-        }
+    pub(crate) fn file_surface(&self, file_id: FileId) -> Option<exports::FileSurface<'_>> {
+        self.file_cache(file_id).map(FileCache::surface)
     }
 
     pub(crate) fn release_file_caches(&mut self, keep: &[FileId]) -> usize {
@@ -256,9 +259,7 @@ impl SemanticDatabase {
                 memory::resident(|| {
                     cache.facts = cache.facts.compacted();
                     cache.references = cache.references.clone();
-                    if let Some(exports) = Arc::get_mut(&mut cache.exports) {
-                        *exports = exports.clone();
-                    }
+                    cache.exports = cache.exports.clone();
                 });
                 cache.compacted = true;
                 cache.fresh = false;
@@ -444,16 +445,14 @@ impl SemanticDatabase {
         &mut self,
         file_id: FileId,
         old_workspace: Option<WorkspaceId>,
-        old_exports: Option<Arc<exports::FileExportContribution>>,
-        old_references: Option<query::FileReferences>,
+        old_cache: Option<FileCache>,
         old_module_entry: Option<query::ModuleEntry>,
     ) {
         update::rebuild_file_after_remove(
             self,
             file_id,
             old_workspace,
-            old_exports,
-            old_references,
+            old_cache,
             old_module_entry,
         );
     }
@@ -470,18 +469,9 @@ impl SemanticDatabase {
         } else {
             None
         };
-        let (old_exports, old_references) = match self.files.remove(&file_id) {
-            Some(cache) => (Some(cache.exports), Some(cache.references)),
-            None => (None, None),
-        };
+        let old_cache = self.files.remove(&file_id);
         self.vfs.remove(file_id);
-        self.rebuild_file_after_remove(
-            file_id,
-            old_workspace,
-            old_exports,
-            old_references,
-            old_module_entry,
-        );
+        self.rebuild_file_after_remove(file_id, old_workspace, old_cache, old_module_entry);
     }
 
     // ---- Config ----
