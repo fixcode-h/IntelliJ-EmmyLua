@@ -92,6 +92,7 @@
 - **以前挂在 IDE 自带的 MCP 服务器上（2025.2–2026.11），2026-12-01 起不用了**（用户定）：IDE 的服务器每版接口都变（只能反射适配）、新版要令牌、默认把插件工具设成仅路由器（Agent 得经 `execute_tool` 转调），调用前还要先定项目，`lua_code` 一次查找常常要等好几秒。不要再加 `com.intellij.mcpServer` 依赖或反射适配。
 - 端口：设置「EmmyLua 调试 → MCP 端口」（`LuaDebugSettings.mcpPort`，默认 9330）。被占时往后顺延（最多 10 个）。
 - **多个 IDE**：每个 IDE 进程在 `~/.emmylua/mcp-instances/<pid>.json` 登记端口和打开的项目（`http/McpInstances`，进程没了的条目读时忽略并删掉）。请求头 `X-EmmyLua-Project` 指向的项目不在本进程而在别的 IDE 里时，`McpHttpHost` 把请求原样转过去（带 `X-EmmyLua-Forwarded` 防止来回转）。顺延到别的端口的 IDE 每 60 秒试一次挪回首选端口，所以项目配置一直写 9330。
+- **给别的程序读的两份文件**（Agent 面板用它们显示 EmmyLua 装没装、开没开）：`~/.emmylua/mcp-plugin.json` = `{v, version, port, ide, at}`（`http/McpPluginFile`，服务起来时写，IDE 退出不删，表示「装过」；`port` 是写进 Agent 配置的首选端口，`at` 是 ISO 时间；写失败只记日志，不影响服务），`~/.emmylua/mcp-instances/<pid>.json` = `{pid, port, projects}`（进程还在就是「正开着」，`port` 是实际监听的）。读它们的程序不跟着插件升级，所以文件名、位置不改，字段只加不改（不改名、不删、不换类型）。
 - **安装 MCP 到项目**（`LuaMcpInstallDialog` / `LuaMcpInstallPrompt`，安装器在 `modules/debugger-mcp` 的 `install/`）：把插件服务的地址写进项目里各 Agent 的配置，全组提交一份就能用。
   - 条目名 `emmylua`，地址 `http://127.0.0.1:<端口>/mcp`。安装时删掉旧条目（`McpInstaller.isLegacyEntry`）：旧版的 `emmylua-debug`，以及以前写的 IDE 自带 MCP 服务器那一项（条目名 `jetbrains` 或 IDE 产品名，且地址是本机的 `/sse` 或 `/stream`；指向别处的同名项不动）。
   - 安装位置：项目目录往上找版本管理根（`.git` 目录或文件、`.hg`、`.svn` 取连续最外层、`.plastic`、P4CONFIG 文件；都没有时问 `p4 info` 的 client root，包含项目才用）；找不到就往上找含 `.uproject` 的 UE 项目根，再没有用项目目录。版本管理根在 UE 项目里面（脚本目录单独成库）时以 UE 项目为准（`VcsRoot.installRoot`）。

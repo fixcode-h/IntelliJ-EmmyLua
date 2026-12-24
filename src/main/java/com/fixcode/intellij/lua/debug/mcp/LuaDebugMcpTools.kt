@@ -1,6 +1,7 @@
 package com.fixcode.intellij.lua.debug.mcp
 
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.ApplicationInfo
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
@@ -21,6 +22,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import com.fixcode.intellij.lua.debug.ui.settings.LuaDebugSettings
 import com.fixcode.intellij.lua.debugger.mcp.http.McpHttpHost
 import com.fixcode.intellij.lua.debugger.mcp.http.McpInstances
+import com.fixcode.intellij.lua.debugger.mcp.http.McpPluginFile
 import com.fixcode.intellij.lua.debugger.mcp.protocol.McpServer
 import com.intellij.ide.plugins.PluginManagerCore
 import com.intellij.openapi.extensions.PluginId
@@ -37,6 +39,7 @@ import java.util.concurrent.TimeUnit
  *
  * 开着几个 IDE 时：第一个占默认端口，后面的落在下一个端口，互相在 `~/.emmylua/mcp-instances` 登记开着的项目；
  * 请求带的项目不在这个 IDE 里就转给开着它的那个（[McpInstances]）。默认端口空出来时搬过去（[watchPort]）。
+ * 服务起来时另写一份 `~/.emmylua/mcp-plugin.json`（[McpPluginFile]），退出不删，别的程序据此知道装过这个插件。
  */
 @Service(Service.Level.APP)
 class LuaDebugMcpTools : Disposable {
@@ -77,6 +80,8 @@ class LuaDebugMcpTools : Disposable {
 
     private val instances = McpInstances(Path.of(System.getProperty("user.home"), ".emmylua", "mcp-instances"))
 
+    private val pluginFile = McpPluginFile(Path.of(System.getProperty("user.home"), ".emmylua", "mcp-plugin.json"))
+
     val server = McpServer("emmylua", pluginVersion(), mcp.dispatcher, EmmyLuaDebugMcp.INSTRUCTIONS)
 
     val host = McpHttpHost(server, ownsProject = ::ownsProject, instances = instances)
@@ -100,6 +105,7 @@ class LuaDebugMcpTools : Disposable {
             try {
                 val port = host.start(preferredPort())
                 log.info("mcp.server.started url=${McpHttpHost.url(port)}")
+                writePluginFile()
             } catch (e: IOException) {
                 log.warn("mcp.server.failed ${e.message}")
             }
@@ -107,6 +113,12 @@ class LuaDebugMcpTools : Disposable {
         }
         publish()
         watchPort()
+    }
+
+    /** 留一份「装过」给别的程序看（[McpPluginFile]）；写不进去只记日志，服务照常。 */
+    private fun writePluginFile() {
+        pluginFile.write(pluginVersion(), preferredPort(), ApplicationInfo.getInstance().fullApplicationName)
+            .onFailure { log.warn("mcp.plugin_file.failed $it") }
     }
 
     /** 改了端口：在新端口上重起。 */
